@@ -1975,8 +1975,12 @@ async function loadSecondBrainData(){
 function renderSecondBrain(data){
   const list=$('sb-entries');if(!list)return;
   list.replaceChildren();
-  const st=(data&&data.stats)||{total:0,links:0};
+  const st=(data&&data.stats)||{total:0,links:0,template_count:0,auto_learned:0,manual_count:0};
   if($('sb-count'))$('sb-count').textContent=String(st.total||0);
+  if(st.total){
+    const summary=node('p','muted empty-note',`${st.auto_learned||0} auto-learned · ${st.manual_count||0} saved by you · ${st.template_count||0} starter templates · ${st.links||0} links`);
+    list.append(summary);
+  }
   const entries=(data&&data.entries)||[];
   if(!entries.length){
     list.append(node('p','muted empty-note','No notes in this category yet. Click "+ Save a note or rule" above, or click "Add example templates".'));
@@ -1989,6 +1993,7 @@ function renderSecondBrain(data){
     meta.append(node('span','domain-badge',labels[e.domain]||e.domain));
     if(e.kind&&e.kind!=='note')meta.append(node('span','kind-tag',e.kind));
     if(String(e.source||'').startsWith('chat'))meta.append(node('span','kind-tag','Auto-learned'));
+    else if(String(e.source||'')==='framework-template')meta.append(node('span','kind-tag','Starter'));
     const body=node('div','brain-card-body');
     body.append(node('h4','',e.title),node('p','',String(e.content||'').slice(0,220)));
     const ask=node('button','secondary compact-btn','Ask Zeno');

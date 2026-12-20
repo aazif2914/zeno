@@ -196,7 +196,7 @@ class _SpeechGate:
                 self.context = samples[-64:].copy()
                 score, self.h, self.c = self.session.run(
                     None, {"input": batch, "h": self.h, "c": self.c})
-                return level > .0005 and float(score.max()) >= (.15 if active else .36)
+                return level > .002 and float(score.max()) >= (.22 if active else .50)
             except Exception:
                 self.session = None
         if not active and level < max(.006, self.floor * 2.1):
@@ -421,14 +421,18 @@ def wake_loop(max_cycles: int = 60, timeout_s: int = 5, culture: str = "en-US",
 
 _whisper_models: dict = {}
 _whisper_lock = threading.Lock()
-_ASR_NOISE = ("thank you.", "thanks for watching.", "thank you for watching.",
-              "please subscribe.", "bye.", "[music]", "(music)", "[applause]",
-              "...", "you")
+_ASR_NOISE = ("thank you.", "thank you", "thanks.", "thanks for watching.",
+              "thank you for watching.", "thank you very much.", "please subscribe.",
+              "bye.", "bye", "[music]", "(music)", "[applause]", "...", "you", "you.",
+              "uh", "um", "hmm", "huh", "ah", "oh", "the", "a", "and", "but", "so")
 
 
 def _clean_asr(text: str) -> str:
     t = " ".join((text or "").split()).strip()
-    if t.lower() in _ASR_NOISE:
+    low = t.lower().strip()
+    if not low or low in _ASR_NOISE:
+        return ""
+    if len(re.sub(r"[^a-zA-Z0-9]", "", low)) < 2:
         return ""
     return t
 
@@ -1194,6 +1198,9 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
         return
     seg_dir = DATA_DIR / "wake_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
+    # Skip tiny sub-0.35s clicks/rustles before hitting Whisper/Vosk.
+    if len(pcm_bytes) < int(_STREAM_RATE * 2 * 0.35):
+        return
     path = seg_dir / f"seg_{int(time.time() * 1000)}.wav"
     try:
         with _wave.open(str(path), "wb") as wf:
@@ -1202,7 +1209,8 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
             wf.setframerate(_STREAM_RATE)
             wf.writeframes(pcm_bytes)
         res = transcribe_file(str(path), allow_online=False)
-        text = (res.get("text") or "").strip() if res.get("ok") else ""
+        raw_text = (res.get("text") or "").strip() if res.get("ok") else ""
+        text = _clean_asr(raw_text)
         if stop.is_set() or not capture_is_current(epoch) or _manual_mic.locked():
             return
         _stream_state["segments"] += 1

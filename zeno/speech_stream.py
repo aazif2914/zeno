@@ -14,9 +14,20 @@ from .private_text import mask_secrets
 
 current_speech = ContextVar("current_early_speech", default=None)
 _END = re.compile(r'(?<=[.!?])(?:["”’])?\s+')
-_SPOKEN = re.compile(r"^[^\d<>\[\]{}@#*`]{12,240}$")
+_CITE_RE = re.compile(r"\s*\[S\d+(?:\s*,\s*S\d+)*\]")
+_MD_RE = re.compile(r"[*_`]+")
+_SPOKEN = re.compile(r"^[^<>{}@]{4,280}$")
 _ABBREVIATIONS = ("mr.", "ms.", "mrs.", "dr.", "vs.", "e.g.", "i.e.", "etc.")
-_BLOCKED_WORDS = ("http", "transcript", "password", "api key")
+_BLOCKED_WORDS = ("http://", "https://", "transcript", "password", "api key")
+
+
+def _clean_for_stream(line: str) -> str:
+    """Strip citations and light markdown so speech sounds natural and smooth."""
+    cleaned = _CITE_RE.sub("", line or "")
+    cleaned = _MD_RE.sub("", cleaned)
+    cleaned = re.sub(r"^\s*#{1,6}\s+", "", cleaned)
+    cleaned = re.sub(r"^\s*[-•]\s+", "", cleaned)
+    return " ".join(cleaned.split()).strip()
 
 
 def _feed_speakable(line: str) -> bool:
@@ -29,8 +40,7 @@ def _feed_speakable(line: str) -> bool:
 
 
 def _tail_speakable(line: str) -> bool:
-    """Final-reply sentences only need the safety screens, not the
-    streamed-speech shape rules (digits, short answers are fine here)."""
+    """Final-reply sentences only need the safety screens."""
     return bool(
         line
         and not is_persona_leak(line)
@@ -57,10 +67,13 @@ def _split_sentences(text: str) -> list[str]:
 
 def _strip_streamed_prefix(final: str, parts: list[str]) -> str | None:
     """Remove already-streamed sentences from the final reply, tolerating
-    whitespace differences between the streamed and final text."""
-    rest = final or ""
+    whitespace, markdown, and citation-tag differences so nothing repeats."""
+    rest = _clean_for_stream(final or "")
     for part in parts:
-        pattern = r"\s+".join(re.escape(word) for word in part.split())
+        cleaned_part = _clean_for_stream(part)
+        if not cleaned_part:
+            continue
+        pattern = r"\s+".join(re.escape(word) for word in cleaned_part.split())
         match = re.match(rf"\s*(?:{pattern})\s*", rest)
         if not match:
             return None
@@ -118,8 +131,9 @@ class EarlySpeech:
             # later valid sentences can still stream.
             self.buffer = self.buffer[boundary.end():]
             pos = 0
-            if _feed_speakable(line):
-                self._queue(line)
+            clean_line = _clean_for_stream(line)
+            if _feed_speakable(clean_line):
+                self._queue(clean_line)
 
     def _play(self) -> None:
         from . import ears
@@ -145,8 +159,9 @@ class EarlySpeech:
                 # corrected version (it replaces, not continues, the stream).
                 tail = final
             for line in _split_sentences(mask_secrets(tail)):
-                if _tail_speakable(line):
-                    self.queue.put(line)
+                clean_line = _clean_for_stream(line)
+                if _tail_speakable(clean_line):
+                    self.queue.put(clean_line)
         self.queue.put(None)
         if wait:
             self.thread.join()

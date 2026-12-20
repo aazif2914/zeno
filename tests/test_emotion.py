@@ -331,7 +331,8 @@ class SpeedPathTests(unittest.TestCase):
 
     def test_synthesize_stream_falls_back_when_no_edge(self):
         emitted = []
-        with mock.patch.object(voice, "_has_edge_tts", return_value=False), \
+        with mock.patch.object(voice, "kokoro_ready", return_value=False), \
+                mock.patch.object(voice, "_has_edge_tts", return_value=False), \
                 mock.patch.object(voice, "synthesize",
                                   return_value={"ok": True, "wav": "x"}) as synth:
             count = voice.synthesize_stream("Hello there, this is a test.", "zeno_whisper", emitted.append)
@@ -347,7 +348,8 @@ class SpeedPathTests(unittest.TestCase):
             emit(Path("seg1.wav"))
             emit(Path("seg2.wav"))
 
-        with mock.patch.object(voice, "_has_edge_tts", return_value=True), \
+        with mock.patch.object(voice, "kokoro_ready", return_value=False), \
+                mock.patch.object(voice, "_has_edge_tts", return_value=True), \
                 mock.patch.object(voice, "_has_miniaudio", return_value=True), \
                 mock.patch.object(voice, "_edge_stream_emit", side_effect=fake_edge), \
                 mock.patch.object(voice, "synthesize") as synth:
@@ -395,6 +397,7 @@ class VoiceCacheTests(unittest.TestCase):
                 return True
 
             with mock.patch.object(voice, "DATA_DIR", Path(folder)), \
+                    mock.patch.object(voice, "kokoro_ready", return_value=False), \
                     mock.patch.object(voice, "_ordered_engines",
                                       return_value=[("fake", fake_engine)]):
                 first = voice.synthesize("I'm here, what's on your mind?", "zeno_whisper")

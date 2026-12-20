@@ -172,7 +172,8 @@ def interaction_settings() -> dict:
             "prefer_ollama": block.get("prefer_ollama", False) is True,
             "adaptive_context": block.get("adaptive_context", True) is True,
             "strict_docs": block.get("strict_docs", False) is True,
-            "sound_cues": block.get("sound_cues", False) is True}
+            "sound_cues": block.get("sound_cues", False) is True,
+            "second_brain_ai_learn": block.get("second_brain_ai_learn", False) is True}
 
 
 @_mutates_settings

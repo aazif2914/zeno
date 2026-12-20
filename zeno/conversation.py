@@ -191,12 +191,26 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
 
                 sb = getattr(brain, "second_brain", None)
                 if isinstance(sb, SecondBrain):
+                    learned = []
                     try:
                         learned = sb.auto_learn_from_turn(text, reply, source=f"chat #{thread_id}")
                         if isinstance(learned, list) and learned:
                             turn["second_brain_saved"] = learned
                     except Exception:
                         pass
+                    if not learned and len(text) >= 28:
+                        try:
+                            from .config import interaction_settings
+                            if interaction_settings().get("second_brain_ai_learn", False):
+                                threading.Thread(
+                                    target=sb.ai_extract_from_turn,
+                                    args=(text, reply),
+                                    kwargs={"source": f"chat #{thread_id}"},
+                                    name="zeno-sb-ai-learn",
+                                    daemon=True,
+                                ).start()
+                        except Exception:
+                            pass
         return turn
     finally:
         if delivery_stream:

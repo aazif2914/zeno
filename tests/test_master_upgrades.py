@@ -174,6 +174,22 @@ class ContextSecondBrainMemoryTests(unittest.TestCase):
                 self.assertEqual(saved[0]["domain"], "trading")
                 self.assertEqual(sb.stats()["total"], before + 1)
                 self.assertGreaterEqual(sb.stats()["links"], 1)
+                self.assertEqual(sb.stats()["auto_learned"], 1)
+                self.assertEqual(sb.stats()["template_count"], before)
+                # Concept-expanded recall: "max loss" finds risk/drawdown/stop-loss entry
+                syn_hits = sb.recall("max loss")
+                self.assertTrue(any(h["domain"] == "trading" for h in syn_hits))
+                # AI extractor via mocked structured reply
+                ai_json = '{"notes": [{"domain": "marketing", "kind": "insight", "title": "Offer Clarity First", "content": "State the concrete outcome in the first 3 words of every ad hook.", "tags": "hooks,ads"}]}'
+                ai_saved = sb.ai_extract_from_turn(
+                    "We tested three versions of our landing video and noticed clear outcomes beat clever slogans.",
+                    "Great takeaway to apply on your next campaign.",
+                    source="chat #9",
+                    call_fn=lambda _p: ai_json,
+                )
+                self.assertEqual(len(ai_saved), 1)
+                self.assertEqual(sb.stats()["auto_learned"], 2)
+                self.assertEqual(sb.ai_extract_from_turn("My key is sk-1234567890abcdef1234567890", call_fn=lambda _p: ai_json), [])
             finally:
                 sb.close()
 

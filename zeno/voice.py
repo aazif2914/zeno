@@ -31,8 +31,10 @@ DEFAULT_PROFILE = "zeno"
 _BUILTIN_PROFILES = {
     "zeno_oliver": {
         "label": "Oliver",
-        "description": "British male \u00b7 Oliver. Calm, clear delivery.",
+        "description": "British male \u00b7 George (Kokoro offline) / Oliver (Edge). Calm, clear delivery.",
         "edge_voice": "en-GB-OliverNeural",
+        "kokoro_voice": "bm_george",
+        "kokoro_lang": "en-gb",
         "sapi_voice": "Microsoft George",
         "engine": "edge",
         "pitch": 1.0,
@@ -45,8 +47,10 @@ _BUILTIN_PROFILES = {
     },
     "zeno": {
         "label": "Zeno",
-        "description": "American male \u00b7 Guy. Warm, conversational delivery. Offline Windows or Piper fallback.",
-        "edge_voice": "en-US-GuyNeural",
+        "description": "American male \u00b7 Michael (Kokoro offline) / Brian (Edge). Warm, conversational delivery.",
+        "edge_voice": "en-US-BrianNeural",
+        "kokoro_voice": "am_michael",
+        "kokoro_lang": "en-us",
         "sapi_voice": "Microsoft David Desktop",
         "piper_model": "data/piper_models/en_GB-alan-medium.onnx",
         "engine": "edge",
@@ -62,8 +66,10 @@ _BUILTIN_PROFILES = {
     },
     "zeno_emily": {
         "label": "Emily",
-        "description": "Irish female \u00b7 Emily. Direct, natural delivery.",
+        "description": "British/Irish female \u00b7 Emma (Kokoro offline) / Emily (Edge). Direct, natural delivery.",
         "edge_voice": "en-IE-EmilyNeural",
+        "kokoro_voice": "bf_emma",
+        "kokoro_lang": "en-gb",
         "sapi_voice": "Microsoft Zira Desktop",
         "engine": "edge",
         "pitch": 1.0,
@@ -125,6 +131,68 @@ def _read_voice_state() -> dict:
         return {}
 
 
+KOKORO_VOICES: dict[str, dict[str, str]] = {
+    "am_michael": {"label": "Michael (US Male)", "lang": "en-us", "style": "Calm, warm, natural"},
+    "bm_george": {"label": "George (UK Male)", "lang": "en-gb", "style": "Crisp, poised, classic"},
+    "bf_emma": {"label": "Emma (UK Female)", "lang": "en-gb", "style": "Direct, clear"},
+    "bm_lewis": {"label": "Lewis (UK Male)", "lang": "en-gb", "style": "Warm, smooth"},
+    "bm_daniel": {"label": "Daniel (UK Male)", "lang": "en-gb", "style": "Balanced, clear"},
+    "am_adam": {"label": "Adam (US Male)", "lang": "en-us", "style": "Bright, crisp"},
+    "am_onyx": {"label": "Onyx (US Male)", "lang": "en-us", "style": "Deep, steady"},
+    "af_heart": {"label": "Heart (US Female)", "lang": "en-us", "style": "Warm, expressive"},
+    "bf_isabella": {"label": "Isabella (UK Female)", "lang": "en-gb", "style": "Smooth, natural"},
+}
+DEFAULT_KOKORO_SPEED = 1.08
+
+
+def kokoro_voice_catalog() -> list[dict]:
+    """Return all curated local Kokoro voices with labels and ready state."""
+    ready = kokoro_ready()
+    return [
+        {"id": vid, "label": meta["label"], "lang": meta["lang"], "style": meta["style"], "ready": ready}
+        for vid, meta in KOKORO_VOICES.items()
+    ]
+
+
+def current_kokoro_voice(profile_name: str | None = None) -> str:
+    state = _read_voice_state()
+    saved = str(state.get("kokoro_voice") or "").strip().lower()
+    if saved in KOKORO_VOICES:
+        return saved
+    _, prof = get_profile(profile_name or current_profile())
+    return str(prof.get("kokoro_voice") or "am_michael")
+
+
+def set_kokoro_voice(voice_id: str) -> bool:
+    vid = (voice_id or "").strip().lower()
+    if vid not in KOKORO_VOICES:
+        return False
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    state = _read_voice_state()
+    state["kokoro_voice"] = vid
+    state["chosen"] = True
+    (CONFIG_DIR / "voice_state.json").write_text(json.dumps(state), encoding="utf-8")
+    return True
+
+
+def current_kokoro_speed() -> float:
+    raw = _read_voice_state().get("kokoro_speed")
+    try:
+        val = float(raw) if raw is not None else DEFAULT_KOKORO_SPEED
+        return max(0.85, min(1.35, round(val, 2)))
+    except (TypeError, ValueError):
+        return DEFAULT_KOKORO_SPEED
+
+
+def set_kokoro_speed(speed: float) -> float:
+    val = max(0.85, min(1.35, round(float(speed), 2)))
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    state = _read_voice_state()
+    state["kokoro_speed"] = val
+    (CONFIG_DIR / "voice_state.json").write_text(json.dumps(state), encoding="utf-8")
+    return val
+
+
 def set_default_profile(name: str) -> bool:
     name = _normalize_profile_name(name or "")
     if name not in load_profiles():
@@ -133,6 +201,8 @@ def set_default_profile(name: str) -> bool:
     state = _read_voice_state()
     state["profile"] = name
     state["chosen"] = True
+    # Reset explicit Kokoro override when switching core persona profiles
+    state.pop("kokoro_voice", None)
     (CONFIG_DIR / "voice_state.json").write_text(json.dumps(state), encoding="utf-8")
     return True
 
@@ -188,8 +258,34 @@ def _has_piper() -> bool:
         return False
 
 
+def _kokoro_model_paths() -> tuple[Path, Path] | None:
+    """Locate downloaded Kokoro ONNX model and voices binary."""
+    for base in (DATA_DIR / "kokoro_models", ROOT / "data" / "kokoro_models"):
+        voices = base / "voices-v1.0.bin"
+        if not voices.is_file():
+            continue
+        for model_name in ("kokoro-v1.0.int8.onnx", "kokoro-v1.0.onnx", "kokoro-v1.0.fp16.onnx"):
+            model = base / model_name
+            if model.is_file():
+                return model, voices
+    return None
+
+
+def _has_kokoro() -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec("kokoro_onnx") is not None
+    except Exception:
+        return False
+
+
+def kokoro_ready() -> bool:
+    return _has_kokoro() and _kokoro_model_paths() is not None
+
+
 def available_engines() -> dict:
     return {
+        "kokoro-neural": kokoro_ready(),
         "edge-neural": _has_edge_tts() and (_has_miniaudio() or bool(shutil.which("ffmpeg"))),
         "piper": _has_piper(),
         "windows-sapi": sys.platform == "win32",
@@ -554,14 +650,17 @@ def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
             pass
 
 
-def _mp3_to_wav_samples(mp3_path: Path) -> list[float] | None:
-    """Decode mp3 to mono TARGET_SR samples (miniaudio preferred, ffmpeg fallback)."""
+EDGE_SR = 24000
+
+
+def _mp3_to_wav_samples(mp3_path: Path, sample_rate: int = TARGET_SR) -> list[float] | None:
+    """Decode mp3 to mono PCM samples (miniaudio preferred, ffmpeg fallback)."""
     if _has_miniaudio():
         try:
             import miniaudio
             decoded = miniaudio.decode_file(
                 str(mp3_path), output_format=miniaudio.SampleFormat.SIGNED16,
-                nchannels=1, sample_rate=TARGET_SR)
+                nchannels=1, sample_rate=sample_rate)
             raw = decoded.samples
             vals = struct.unpack("<" + "h" * (len(raw) // 2), raw)
             return [v / 32768.0 for v in vals]
@@ -570,7 +669,7 @@ def _mp3_to_wav_samples(mp3_path: Path) -> list[float] | None:
     if shutil.which("ffmpeg"):
         tmp = mp3_path.with_suffix(".ff.wav")
         r = subprocess.run(["ffmpeg", "-y", "-i", str(mp3_path),
-                            "-ar", str(TARGET_SR), "-ac", "1", str(tmp)],
+                            "-ar", str(sample_rate), "-ac", "1", str(tmp)],
                            capture_output=True, text=True, timeout=5, **hidden_subprocess_kwargs())
         if r.returncode == 0 and tmp.exists():
             samples, _ = read_wav_mono(tmp)
@@ -582,31 +681,40 @@ def _mp3_to_wav_samples(mp3_path: Path) -> list[float] | None:
 def _synth_edge(text: str, profile: dict, out_wav: Path) -> bool:
     if not _has_edge_tts():
         return False
-    try:
-        import edge_tts
+    mp3 = Path(str(out_wav) + ".mp3")
+    voice_name = str(profile.get("edge_voice") or "en-US-BrianNeural")
+    for attempt in range(2):
+        try:
+            import edge_tts
 
-        async def _run():
-            kwargs = {}
-            _, _, pitch, _ = _delivery_for_current()
-            rate = combined_edge_rate(profile)
-            if rate:
-                kwargs["rate"] = rate
-            if pitch:
-                kwargs["pitch"] = pitch
-            await edge_tts.Communicate(
-                text, str(profile.get("edge_voice") or "en-GB-OliverNeural"),
-                **kwargs).save(str(out_wav) + ".mp3")
+            async def _run():
+                kwargs = {}
+                _, _, pitch, _ = _delivery_for_current()
+                rate = combined_edge_rate(profile)
+                if rate:
+                    kwargs["rate"] = rate
+                if pitch:
+                    kwargs["pitch"] = pitch
+                await edge_tts.Communicate(text, voice_name, **kwargs).save(str(mp3))
 
-        asyncio.run(asyncio.wait_for(_run(), timeout=5))
-        mp3 = Path(str(out_wav) + ".mp3")
-        samples = _mp3_to_wav_samples(mp3)
-        mp3.unlink(missing_ok=True)
-        if samples is None:
-            return False
-        write_wav_mono(out_wav, samples, TARGET_SR)
-        return out_wav.exists()
-    except Exception:
-        return False
+            asyncio.run(asyncio.wait_for(_run(), timeout=12))
+            if not mp3.exists() or mp3.stat().st_size < 256:
+                continue
+            # Decode at Edge's native 24 kHz to avoid linear-resampling dullness.
+            samples = _mp3_to_wav_samples(mp3, sample_rate=EDGE_SR)
+            mp3.unlink(missing_ok=True)
+            if samples is None or not samples:
+                return False
+            write_wav_mono(out_wav, samples, EDGE_SR)
+            return out_wav.exists() and out_wav.stat().st_size > 256
+        except Exception:
+            try:
+                mp3.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if attempt == 0:
+                time.sleep(0.15)
+    return False
 
 
 def _resolve_model_path(model: str) -> Path:
@@ -651,6 +759,75 @@ def _synth_piper(text: str, profile: dict, out_wav: Path) -> bool:
     return False
 
 
+_KOKORO_LOCK = threading.Lock()
+_KOKORO_INSTANCE = None
+
+
+def _get_kokoro():
+    global _KOKORO_INSTANCE
+    with _KOKORO_LOCK:
+        if _KOKORO_INSTANCE is not None:
+            return _KOKORO_INSTANCE
+        paths = _kokoro_model_paths()
+        if paths is None:
+            return None
+        import os as _os
+        import onnxruntime as ort
+        from kokoro_onnx import Kokoro
+
+        opts = ort.SessionOptions()
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        opts.intra_op_num_threads = max(1, _os.cpu_count() or 1)
+        opts.inter_op_num_threads = 1
+        session = ort.InferenceSession(str(paths[0]), sess_options=opts, providers=["CPUExecutionProvider"])
+        _KOKORO_INSTANCE = Kokoro.from_session(session, str(paths[1]))
+        return _KOKORO_INSTANCE
+
+
+def _write_wav_fast(path: Path, samples, sr: int) -> None:
+    """Vectorized 16-bit PCM WAV writer (much faster than Python struct loop)."""
+    try:
+        import numpy as np
+
+        arr = np.asarray(samples, dtype=np.float32)
+        pcm = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(int(sr))
+            w.writeframes(pcm)
+        return
+    except Exception:
+        write_wav_mono(path, [float(s) for s in samples], int(sr))
+
+
+def _synth_kokoro(text: str, profile: dict, out_wav: Path) -> bool:
+    if not kokoro_ready():
+        return False
+    override = str(_read_voice_state().get("kokoro_voice") or "").strip().lower()
+    if override in KOKORO_VOICES:
+        voice_id = override
+        lang = KOKORO_VOICES[override]["lang"]
+    else:
+        voice_id = str(profile.get("kokoro_voice") or "am_michael")
+        lang = str(profile.get("kokoro_lang") or KOKORO_VOICES.get(voice_id, {}).get("lang", "en-us"))
+    _, edge_delta, _, _ = _delivery_for_current()
+    base_speed = current_kokoro_speed()
+    speed = max(0.80, min(1.40, base_speed + (_profile_edge_pct(profile) + int(edge_delta or 0)) / 200.0))
+    try:
+        model = _get_kokoro()
+        if model is None:
+            return False
+        with _KOKORO_LOCK:
+            samples, sr = model.create(text, voice=voice_id, speed=speed, lang=lang)
+        if samples is None or len(samples) == 0:
+            return False
+        _write_wav_fast(out_wav, samples, int(sr))
+        return out_wav.exists() and out_wav.stat().st_size > 256
+    except Exception:
+        return False
+
+
 def _synth_espeak(text: str, profile: dict, out_wav: Path) -> bool:
     if not shutil.which("espeak-ng"):
         return False
@@ -660,6 +837,7 @@ def _synth_espeak(text: str, profile: dict, out_wav: Path) -> bool:
 
 
 _ENGINE_FUNCS = {
+    "kokoro": ("kokoro-neural", _synth_kokoro),
     "edge": ("edge-neural", _synth_edge),
     "piper": ("piper", _synth_piper),
     "sapi": ("windows-sapi", _synth_sapi),
@@ -775,6 +953,11 @@ def warm() -> None:
                 __import__(module)
             except Exception:
                 pass
+        if kokoro_ready():
+            try:
+                _get_kokoro()
+            except Exception:
+                pass
 
     threading.Thread(target=load, name="zeno-voice-warm", daemon=True).start()
 
@@ -874,6 +1057,22 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
     from .config import interaction_settings
 
     local = interaction_settings().get("local_only")
+    explicit_kokoro = str(_read_voice_state().get("kokoro_voice") or "").strip().lower() in KOKORO_VOICES
+    if kokoro_ready() and profile.get("kokoro_voice") and (local or explicit_kokoro):
+        fd, tmp_k = tempfile.mkstemp(prefix="zeno-kokoro-", suffix=".wav")
+        import os as _os
+        _os.close(fd)
+        k_path = Path(tmp_k)
+        try:
+            if _synth_kokoro(clean, profile, k_path):
+                _emit(k_path)
+                return emitted
+        except Exception:
+            pass
+        try:
+            k_path.unlink(missing_ok=True)
+        except Exception:
+            pass
     if not local and _has_edge_tts() and _has_miniaudio():
         try:
             _edge_stream_emit(clean, profile, _emit)
@@ -917,7 +1116,7 @@ def synthesize(text: str, profile_name: str | None = None,
     if len(text or "") <= 240:
         try:
             payload = json.dumps(
-                [text, name, profile, spoken_delivery.get(), bool(local)],
+                [text, name, profile, current_kokoro_voice(name), current_kokoro_speed(), spoken_delivery.get(), bool(local)],
                 sort_keys=True, default=str)
             digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
             cache_path = DATA_DIR / "voice_cache" / f"{digest}.wav"
@@ -931,14 +1130,26 @@ def synthesize(text: str, profile_name: str | None = None,
             cache_path = None
     with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:
         raw = Path(folder) / "raw.wav"
-        for eng_name, fn in _ordered_engines(profile):
+        candidates = list(_ordered_engines(profile))
+        explicit_kokoro = str(_read_voice_state().get("kokoro_voice") or "").strip().lower() in KOKORO_VOICES
+        if kokoro_ready() and profile.get("kokoro_voice") and all(e != "kokoro-neural" for e, _ in candidates):
+            if local or explicit_kokoro:
+                candidates.insert(0, ("kokoro-neural", _synth_kokoro))
+            else:
+                # Online default: fast Edge BrianNeural first, Kokoro as offline/backup before SAPI.
+                idx = next((i for i, (e, _) in enumerate(candidates) if e in ("piper", "windows-sapi")), len(candidates))
+                candidates.insert(idx, ("kokoro-neural", _synth_kokoro))
+        for eng_name, fn in candidates:
             if local and eng_name == "edge-neural":
                 continue
             try:
                 if fn(text, profile, raw):
                     t0 = time.time()
-                    warp_wav(raw, out_wav, float(profile.get("pitch", 0.78)),
-                             float(profile.get("intensity", 0.65)))
+                    if eng_name == "kokoro-neural" and float(profile.get("pitch", 1.0)) == 1.0 and float(profile.get("intensity", 0.0)) == 0.0:
+                        shutil.copyfile(raw, out_wav)
+                    else:
+                        warp_wav(raw, out_wav, float(profile.get("pitch", 0.78)),
+                                 float(profile.get("intensity", 0.65)))
                     if cache_path is not None:
                         try:
                             cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -947,7 +1158,8 @@ def synthesize(text: str, profile_name: str | None = None,
                             tmp_cache.replace(cache_path)
                         except Exception:
                             pass
-                    secs = (out_wav.stat().st_size / (TARGET_SR * 2)) if out_wav.exists() else 0
+                    sr_div = EDGE_SR if eng_name == "kokoro-neural" else TARGET_SR
+                    secs = (out_wav.stat().st_size / (sr_div * 2)) if out_wav.exists() else 0
                     return {"ok": True, "engine": eng_name, "profile": name,
                             "wav": str(out_wav), "seconds": round(float(secs), 2),
                             "took_s": round(time.time() - t0, 2)}

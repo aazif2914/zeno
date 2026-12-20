@@ -248,6 +248,41 @@ def _normalize_kind(kind: str) -> str:
     return low if low in KINDS else "note"
 
 
+_CONCEPT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "risk": ("loss", "drawdown", "stop", "stoploss", "position", "sizing"),
+    "loss": ("risk", "drawdown", "stop", "stoploss"),
+    "stop": ("stoploss", "invalidation", "risk", "exit"),
+    "profit": ("margin", "markup", "revenue", "return", "target"),
+    "margin": ("profit", "markup", "breakeven", "cogs", "pricing"),
+    "price": ("pricing", "markup", "margin", "cost", "breakeven"),
+    "ads": ("roas", "cac", "ctr", "campaign", "funnel", "marketing"),
+    "ad": ("roas", "cac", "ctr", "campaign", "funnel", "marketing"),
+    "roas": ("ads", "marketing", "breakeven", "margin", "funnel"),
+    "hook": ("reel", "short", "shorts", "content", "ctr", "conversion"),
+    "sales": ("revenue", "deal", "crm", "conversion", "funnel", "client"),
+    "notice": ("circular", "policy", "parent", "parents", "admin", "school"),
+    "circular": ("notice", "policy", "parent", "parents", "admin", "school"),
+    "exam": ("quiz", "test", "revision", "flashcard", "flashcards", "study"),
+    "test": ("exam", "quiz", "revision", "flashcard", "study"),
+    "revise": ("revision", "flashcard", "flashcards", "recall", "study", "exam"),
+    "study": ("exam", "revision", "flashcards", "recall", "homework"),
+    "lesson": ("teaching", "classroom", "syllabus", "curriculum", "academics"),
+}
+
+
+def _expand_terms(terms: list[str]) -> tuple[list[str], list[str]]:
+    """Return (exact_terms, expanded_synonym_terms) without duplicates."""
+    exact = list(terms)
+    seen = set(exact)
+    expanded: list[str] = []
+    for t in exact:
+        for syn in _CONCEPT_SYNONYMS.get(t, ()):
+            if syn not in seen:
+                seen.add(syn)
+                expanded.append(syn)
+    return exact, expanded[:16]
+
+
 def _keywords(text: str) -> list[str]:
     words = re.findall(r"[a-zA-Z0-9][a-zA-Z0-9_-]{2,}", (text or "").lower())
     seen: list[str] = []
@@ -556,13 +591,14 @@ class SecondBrain:
         preferred_domains: tuple[str, ...] | list[str] = (),
         limit: int = 6,
     ) -> list[dict]:
-        q_terms = _keywords(query)
+        q_terms, syn_terms = _expand_terms(_keywords(query))
+        all_fts_terms = (q_terms + syn_terms)[:12]
         matched_domains = [_normalize_domain(domain)] if domain else detect_domains(query)
         preferred = {_normalize_domain(d) for d in preferred_domains or ()}
         with self._connect() as conn:
             fts_ids: list[int] = []
-            if q_terms and getattr(self, "_has_fts", False):
-                fts_q = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in q_terms[:8])
+            if all_fts_terms and getattr(self, "_has_fts", False):
+                fts_q = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in all_fts_terms)
                 try:
                     fts_rows = conn.execute(
                         "SELECT entry_id FROM domain_entries_fts WHERE domain_entries_fts MATCH ? "
@@ -606,6 +642,13 @@ class SecondBrain:
                     score += 2.2
                 if term in body:
                     score += 1.0
+            for syn in syn_terms:
+                if syn in title:
+                    score += 1.8
+                if syn in tags:
+                    score += 1.4
+                if syn in body:
+                    score += 0.6
             if item["status"] == "active":
                 score += 0.25
             if score >= (1.0 if (q_terms or domain) else 0.0):
@@ -644,6 +687,13 @@ class SecondBrain:
         with self._connect() as conn:
             total = int(conn.execute("SELECT COUNT(*) FROM domain_entries").fetchone()[0])
             links = int(conn.execute("SELECT COUNT(*) FROM domain_links").fetchone()[0])
+            template_count = int(conn.execute(
+                "SELECT COUNT(*) FROM domain_entries WHERE source='framework-template'"
+            ).fetchone()[0])
+            auto_learned = int(conn.execute(
+                "SELECT COUNT(*) FROM domain_entries WHERE source LIKE 'chat%' OR tags LIKE '%auto-learned%'"
+            ).fetchone()[0])
+            manual_count = max(0, total - template_count - auto_learned)
             by_domain = {
                 str(r[0]): int(r[1])
                 for r in conn.execute(
@@ -660,6 +710,9 @@ class SecondBrain:
             "path": str(self.db_path),
             "total": total,
             "links": links,
+            "template_count": template_count,
+            "auto_learned": auto_learned,
+            "manual_count": manual_count,
             "by_domain": {d: by_domain.get(d, 0) for d in DOMAINS if by_domain.get(d, 0)},
             "by_kind": by_kind,
         }
@@ -754,6 +807,88 @@ class SecondBrain:
         if prev_id and prev_id != entry_id:
             self.link(prev_id, entry_id, "evolved_into")
         return [{"id": entry_id, "domain": dom, "kind": kind, "title": title[0].upper() + title[1:]}]
+
+    def ai_extract_from_turn(
+        self,
+        user_text: str,
+        reply: str = "",
+        *,
+        source: str = "chat",
+        call_fn=None,
+    ) -> list[dict]:
+        """Optional AI-backed Second Brain extractor using schema-validated JSON.
+
+        Extracts 0-2 durable reusable notes (rules, strategies, insights,
+        lessons, policies, SOPs) from meaningful conversations even when no
+        explicit keyword rule matched. Never stores secrets or chatter.
+        """
+        u_clean = " ".join((user_text or "").split()).strip()
+        r_clean = " ".join((reply or "").split()).strip()
+        if len(u_clean) < 28:
+            return []
+        try:
+            from .private_text import mask_secrets
+            if mask_secrets(u_clean) != u_clean:
+                return []
+        except Exception:
+            pass
+        if call_fn is None:
+            def _default_call(prompt_text: str) -> str:
+                from .providers.router import call_brain
+                res = call_brain(
+                    prompt_text,
+                    system="Extract durable reusable personal/domain knowledge as strict JSON only.",
+                    purpose="chat",
+                    text_only=True,
+                )
+                return str(res.get("content") or "")
+            call_fn = _default_call
+
+        from .structured import call_structured
+
+        prompt = (
+            "Read this chat exchange and extract 0 to 2 durable, reusable knowledge notes "
+            "(strategies, rules, business metrics, lessons, school policies, or study insights). "
+            "If the exchange is small talk, a greeting, or has no reusable fact/rule, return {\"notes\": []}.\n"
+            f"User: {u_clean[:1600]}\n"
+            f"Assistant: {r_clean[:1200]}\n\n"
+            "Reply ONLY with JSON: "
+            '{"notes": [{"domain": "trading|ecommerce|marketing|business|automation|academics|admin|events|study|general", '
+            '"kind": "strategy|playbook|rule|insight|sop|checklist|policy|lesson|note", '
+            '"title": "short title", "content": "concise reusable note", "tags": "comma,separated"}]}'
+        )
+        res = call_structured(call_fn, prompt, {"notes": list}, max_retries=1)
+        if not res.get("ok"):
+            return []
+        raw_notes = res["data"].get("notes") or []
+        saved: list[dict] = []
+        for item in raw_notes[:2]:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()[:120]
+            content = str(item.get("content") or "").strip()[:2000]
+            if not title or len(content) < 12:
+                continue
+            dom = _normalize_domain(str(item.get("domain") or "general"))
+            kind = _normalize_kind(str(item.get("kind") or "insight"))
+            tags_raw = str(item.get("tags") or "")
+            tags = ",".join(dict.fromkeys(["auto-learned", "ai-extracted", dom, *[t.strip().lower() for t in tags_raw.split(",") if t.strip()][:5]]))
+            existing_same = self.list_entries(domain=dom, limit=1)
+            prev_id = int(existing_same[0]["id"]) if existing_same else 0
+            eid = self.save(
+                domain=dom,
+                kind=kind,
+                title=title,
+                content=content,
+                tags=tags,
+                source=str(source or "chat-ai")[:120],
+                confidence=0.80,
+                status="active",
+            )
+            if prev_id and prev_id != eid:
+                self.link(prev_id, eid, "related_to")
+            saved.append({"id": eid, "domain": dom, "kind": kind, "title": title})
+        return saved
 
     def export_obsidian_vault(self, out_dir: Path | str | None = None) -> dict:
         """Export Second Brain entries as Obsidian-compatible Markdown notes with YAML frontmatter."""

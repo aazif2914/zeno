@@ -2845,12 +2845,31 @@ class Brain:
             from .voice import voice_collection_report
             return voice_collection_report()
         if low.startswith("voice set "):
-            from .voice import set_default_profile
+            from .voice import set_default_profile, set_kokoro_voice
             name = t[10:].strip().lower()
             if set_default_profile(name):
                 self.voice_profile = name
-                return f"Voice profile set, Boss: {name}."
-            return f"Unknown profile {name!r}. `voice list` shows the collection."
+                return f"Voice profile set: {name}."
+            if set_kokoro_voice(name):
+                return f"Kokoro voice set to {name}."
+            return f"Unknown profile {name!r}. Try `voice list` or `voice kokoro list`."
+        if low in ("voice kokoro", "voice kokoro list"):
+            from .voice import current_kokoro_speed, current_kokoro_voice, kokoro_voice_catalog
+            cur = current_kokoro_voice(self.voice_profile)
+            lines = [f"Kokoro voices (active: {cur}, speed: {current_kokoro_speed()}x):"]
+            lines.extend(
+                f"• {v['id']} — {v['label']} ({v['style']}){' [active]' if v['id'] == cur else ''}"
+                for v in kokoro_voice_catalog()
+            )
+            lines.append("Switch with: voice set <id> | Adjust speed: voice speed <0.85-1.35>")
+            return "\n".join(lines)
+        if low.startswith("voice speed "):
+            from .voice import set_kokoro_speed
+            try:
+                val = set_kokoro_speed(float(t[12:].strip().rstrip("x")))
+                return f"Kokoro speech speed set to {val}x."
+            except ValueError:
+                return "Usage: voice speed <0.85-1.35>"
         if low == "voice setup":
             from .voice_setup import run_setup
             chosen = run_setup()

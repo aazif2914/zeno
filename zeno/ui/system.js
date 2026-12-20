@@ -39,6 +39,7 @@ function paintOps(data){
     if($('setting-adaptive'))$('setting-adaptive').checked=interaction.adaptive_context!==false;
     if($('setting-strict-docs'))$('setting-strict-docs').checked=!!interaction.strict_docs;
     if($('setting-sound-cues'))$('setting-sound-cues').checked=!!interaction.sound_cues;
+    if($('setting-sb-ai'))$('setting-sb-ai').checked=!!interaction.second_brain_ai_learn;
     $('ops-local').disabled=interaction.local_only;
   }
   $('ops-profile').textContent=`${voiceName(voice.profile)} · ${voice.phase||'idle'}`;
@@ -79,7 +80,7 @@ if($('setting-adaptive')){
     finally{input.disabled=false;opsSaving=false;}
   });
 }
-for(const [sid,skey] of [['setting-strict-docs','strict_docs'],['setting-sound-cues','sound_cues']]){
+for(const [sid,skey] of [['setting-strict-docs','strict_docs'],['setting-sound-cues','sound_cues'],['setting-sb-ai','second_brain_ai_learn']]){
   if($(sid)){
     $(sid).addEventListener('change',async event=>{
       const input=event.currentTarget,wanted=input.checked;

@@ -361,10 +361,26 @@ def make_handler(brain):
                 from .autostart import status
                 return self._json(status())
             if u.path == "/api/voice":
-                from .voice import available_engines, current_profile, load_profiles
+                from .voice import (
+                    available_engines,
+                    current_kokoro_speed,
+                    current_kokoro_voice,
+                    current_profile,
+                    kokoro_ready,
+                    kokoro_voice_catalog,
+                    load_profiles,
+                )
                 profiles = load_profiles()
-                return self._json({"profiles": list(profiles), "details": {key: {"label": value["label"], "description": value["description"]} for key, value in profiles.items()}, "current": current_profile(),
-                                   "engines": ", ".join(f"{k}={'ready' if v else 'off'}" for k, v in available_engines().items())})
+                return self._json({
+                    "profiles": list(profiles),
+                    "details": {key: {"label": value["label"], "description": value["description"]} for key, value in profiles.items()},
+                    "current": current_profile(),
+                    "kokoro_ready": kokoro_ready(),
+                    "kokoro_voice": current_kokoro_voice(),
+                    "kokoro_speed": current_kokoro_speed(),
+                    "kokoro_voices": kokoro_voice_catalog(),
+                    "engines": ", ".join(f"{k}={'ready' if v else 'off'}" for k, v in available_engines().items()),
+                })
             if u.path == "/api/agents":
                 from .orchestrator import agent_status
                 return self._json(agent_status(m))

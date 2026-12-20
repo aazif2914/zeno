@@ -312,7 +312,11 @@ class Brain:
             try:
                 with reply_budget(60 if purpose == "chat" else None):
                     if use_tools:
-                        res = call_brain(user_prompt, system=system, tools=CHAT_TOOLS, purpose=purpose)
+                        try:
+                            res = call_brain(user_prompt, system=system, tools=CHAT_TOOLS, purpose=purpose)
+                        except ProviderError:
+                            # If the active route rejected tool schemas, answer directly instead of failing.
+                            res = call_brain(user_prompt, system=system, purpose=purpose)
                     else:
                         res = call_brain(user_prompt, system=system, purpose=purpose)
             finally:

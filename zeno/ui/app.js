@@ -1822,25 +1822,32 @@ function renderSecondBrain(data){
   if($('sb-count'))$('sb-count').textContent=String(st.total||0);
   const entries=(data&&data.entries)||[];
   if(!entries.length){
-    list.append(node('p','muted empty-note','No matching entries yet. Add one above or click Load starter packs.'));
+    list.append(node('p','muted empty-note','No notes in this category yet. Click "+ Save a note or rule" above, or click "Add example templates".'));
     return;
   }
+  const labels={business:'Business',trading:'Trading',ecommerce:'Ecommerce',marketing:'Marketing',admin:'School Admin',academics:'Academics',study:'Study',events:'Events',automation:'Automation',general:'General'};
   for(const e of entries){
     const card=node('article','brain-card');
     const meta=node('div','brain-card-meta');
-    meta.append(node('span','domain-badge',e.domain),node('span','kind-tag',e.kind));
+    meta.append(node('span','domain-badge',labels[e.domain]||e.domain));
+    if(e.kind&&e.kind!=='note')meta.append(node('span','kind-tag',e.kind));
     const body=node('div','brain-card-body');
-    body.append(node('h4','',e.title),node('p','',String(e.content||'').slice(0,260)));
-    if(e.tags)body.append(node('p','muted brain-tags',e.tags));
+    body.append(node('h4','',e.title),node('p','',String(e.content||'').slice(0,220)));
+    const ask=node('button','secondary compact-btn','Ask Zeno');
+    ask.type='button';
+    ask.addEventListener('click',()=>{
+      const prompt=`Using my saved note "${e.title}", help me apply it right now.`;
+      if(typeof compose==='function')compose(prompt);else location.hash='#home';
+    });
     const del=node('button','text-button danger-link','Delete');
     del.type='button';
     del.addEventListener('click',async()=>{
       await fetch('/api/second-brain/delete',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:e.id})});
-      setModesMsg('Removed entry #'+e.id+'.');
+      setModesMsg('Deleted "'+e.title+'".');
       renderSecondBrain(await loadSecondBrainData());
     });
     const foot=node('div','brain-card-foot');
-    foot.append(node('span','muted','#'+e.id),del);
+    foot.append(ask,del);
     card.append(meta,body,foot);
     list.append(card);
   }
@@ -1986,7 +1993,13 @@ function renderSuite(s){
   }
 }
 document.querySelectorAll('.modes-tab').forEach(btn=>btn.addEventListener('click',()=>setModesTab(btn.dataset.mtab)));
-document.querySelectorAll('.suite-chip').forEach(btn=>btn.addEventListener('click',()=>setActiveSuitePane(btn.dataset.suite)));
+document.querySelectorAll('.suite-chip[data-suite]').forEach(btn=>btn.addEventListener('click',()=>setActiveSuitePane(btn.dataset.suite)));
+document.querySelectorAll('[data-sb-cat]').forEach(btn=>btn.addEventListener('click',async()=>{
+  const val=btn.dataset.sbCat||'';
+  if($('sb-domain-filter'))$('sb-domain-filter').value=val;
+  document.querySelectorAll('[data-sb-cat]').forEach(b=>b.setAttribute('aria-pressed',b===btn?'true':'false'));
+  renderSecondBrain(await loadSecondBrainData());
+}));
 if($('mode-guide-toggle'))$('mode-guide-toggle').addEventListener('click',()=>{
   const next=localStorage.getItem('zeno_hide_mode_guide')==='1'?'0':'1';
   localStorage.setItem('zeno_hide_mode_guide',next);syncGuideToggle();

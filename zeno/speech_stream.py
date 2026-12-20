@@ -14,7 +14,7 @@ from .private_text import mask_secrets
 
 current_speech = ContextVar("current_early_speech", default=None)
 _END = re.compile(r'(?<=[.!?])(?:["”’])?\s+')
-_SPOKEN = re.compile(r"^[^\d<>\[\]{}@#*`]{8,210}$")
+_SPOKEN = re.compile(r"^[^\d<>\[\]{}@#*`]{12,240}$")
 _ABBREVIATIONS = ("mr.", "ms.", "mrs.", "dr.", "vs.", "e.g.", "i.e.", "etc.")
 _BLOCKED_WORDS = ("http", "transcript", "password", "api key")
 
@@ -122,14 +122,17 @@ class EarlySpeech:
                 self._queue(line)
 
     def _play(self) -> None:
-        from .ears import _speak_reply
+        from . import ears
         from .voice import playback_epoch
 
+        if getattr(ears, "_REAL_SPEAK_REPLY", None) is ears._speak_reply and hasattr(ears, "_speak_stream_queue"):
+            ears._speak_stream_queue(self.brain, self.queue, self.delivery, self.epoch)
+            return
         while True:
             text = self.queue.get()
             if text is None or self.epoch != playback_epoch():
                 return
-            _speak_reply(self.brain, text, self.delivery)
+            ears._speak_reply(self.brain, text, self.delivery)
 
     def finish(self, reply: str | None, wait: bool = False) -> bool:
         if self.thread is None:

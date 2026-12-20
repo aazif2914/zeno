@@ -914,7 +914,7 @@ def synthesize(text: str, profile_name: str | None = None,
     from .config import interaction_settings
     local = interaction_settings().get("local_only")
     cache_path: Path | None = None
-    if len(text or "") <= 200:
+    if len(text or "") <= 240:
         try:
             payload = json.dumps(
                 [text, name, profile, spoken_delivery.get(), bool(local)],

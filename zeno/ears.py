@@ -727,13 +727,21 @@ def _speak_pipelined(sentences: list[str], brain, delivery: str, epoch: int) -> 
     (the Zoey/Ultron listen-while-generating pattern, for speech)."""
     import tempfile
     from pathlib import Path as _Path
-    from queue import SimpleQueue
+    from queue import Full as _Full, Queue
 
     from .voice import play_wav, playback_epoch, spoken_delivery, synthesize_stream
 
-    queue = SimpleQueue()
+    queue: Queue = Queue(maxsize=4)
     stop = threading.Event()
     profile = getattr(brain, "voice_profile", None)
+
+    def _safe_put(item) -> None:
+        while not stop.is_set():
+            try:
+                queue.put(item, timeout=0.2)
+                return
+            except _Full:
+                continue
 
     def produce() -> None:
         tone = spoken_delivery.set(delivery)
@@ -742,19 +750,22 @@ def _speak_pipelined(sentences: list[str], brain, delivery: str, epoch: int) -> 
                 if stop.is_set() or epoch != playback_epoch():
                     break
 
-                def emit(path, _queue=queue) -> None:
-                    _queue.put(({"ok": True, "wav": str(path)}, str(path)))
+                def emit(path) -> None:
+                    _safe_put(({"ok": True, "wav": str(path)}, str(path)))
 
                 try:
                     count = synthesize_stream(sentence, profile, emit)
                 except Exception:
                     count = 0
                 if not count:
-                    queue.put(({"ok": False}, ""))
+                    _safe_put(({"ok": False}, ""))
                     break
         finally:
             spoken_delivery.reset(tone)
-            queue.put(None)
+            try:
+                queue.put_nowait(None)
+            except _Full:
+                pass
 
     worker = threading.Thread(target=produce, name="zeno-tts-prefetch", daemon=True)
     worker.start()
@@ -774,12 +785,88 @@ def _speak_pipelined(sentences: list[str], brain, delivery: str, epoch: int) -> 
                     _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
                     break
             finally:
-                try:
-                    _Path(name).unlink(missing_ok=True)
-                except Exception:
-                    pass
+                if name:
+                    try:
+                        _Path(name).unlink(missing_ok=True)
+                    except Exception:
+                        pass
     finally:
         stop.set()
+
+
+def _speak_stream_queue(brain, text_queue, delivery: str, epoch) -> None:
+    """Continuously prefetch TTS audio while playing streamed sentences in one
+    locked speaking session so voice never stops/breaks between sentences."""
+    from pathlib import Path as _Path
+    from queue import Queue as _Queue
+
+    from .voice import play_wav, playback_epoch, playback_observer, spoken_delivery, synthesize_stream
+
+    if not _should_speak(brain):
+        return
+    with _reply_lock:
+        if not _should_speak(brain) or epoch != playback_epoch():
+            return
+        audio_queue: _Queue = _Queue(maxsize=4)
+        stop = threading.Event()
+        profile = getattr(brain, "voice_profile", None)
+        _speech_state.update(phase="preparing", error="")
+        observer = playback_observer.set(_begin_playback)
+        tone = spoken_delivery.set(delivery)
+
+        def produce() -> None:
+            ptone = spoken_delivery.set(delivery)
+            try:
+                while not stop.is_set() and epoch == playback_epoch():
+                    sentence = text_queue.get()
+                    if sentence is None:
+                        break
+                    sentence = " ".join(str(sentence).split())
+                    if not sentence:
+                        continue
+                    _speech_state["spoken"] = sentence
+
+                    def emit(path, _q=audio_queue) -> None:
+                        if not stop.is_set() and epoch == playback_epoch():
+                            _q.put(({"ok": True, "wav": str(path)}, str(path)))
+
+                    try:
+                        count = synthesize_stream(sentence, profile, emit)
+                    except Exception:
+                        count = 0
+                    if not count and not stop.is_set() and epoch == playback_epoch():
+                        audio_queue.put(({"ok": False}, ""))
+            finally:
+                spoken_delivery.reset(ptone)
+                audio_queue.put(None)
+
+        producer = threading.Thread(target=produce, name="zeno-early-tts-prefetch", daemon=True)
+        producer.start()
+        try:
+            while True:
+                item = audio_queue.get()
+                if item is None:
+                    break
+                result, name = item
+                try:
+                    if stop.is_set() or epoch != playback_epoch():
+                        continue
+                    if not result.get("ok"):
+                        _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+                        continue
+                    if not play_wav(_Path(name)):
+                        _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+                finally:
+                    if name:
+                        try:
+                            _Path(name).unlink(missing_ok=True)
+                        except Exception:
+                            pass
+        finally:
+            stop.set()
+            spoken_delivery.reset(tone)
+            playback_observer.reset(observer)
+            _speech_state.update(phase="idle", meter=(0.0, ()), echo=None, spoken="")
 
 
 def _speak_reply(brain, text: str, delivery: str = "natural") -> None:
@@ -813,6 +900,9 @@ def _speak_reply(brain, text: str, delivery: str = "natural") -> None:
             spoken_delivery.reset(tone)
             playback_observer.reset(observer)
             _speech_state.update(phase="idle", meter=(0.0, ()), echo=None, spoken="")
+
+
+_REAL_SPEAK_REPLY = _speak_reply
 
 
 def _followup_seconds() -> int:

@@ -22,9 +22,9 @@ from .opencode_service import call_service
 DIRECT_ORDER = ("gemini", "claude", "openai", "groq", "deepseek", "openrouter", "nvidia", "opencode", "custom")
 _CODING = re.compile(
     r"(?i)\b(?:debug|refactor|implement|compile|traceback|stack trace|pull request|"
-    r"code review|coding task|write (?:me )?(?:some )?code|"
-    r"(?:write|build|create|fix|update|review|design|edit)\b.{0,45}\b"
-    r"(?:script|code|function|tests?|repo(?:sitory)?|app|website|api|bug|database|architecture))\b"
+    r"code review|coding task|unit tests?|write (?:me )?(?:some )?(?:python|javascript|js|ts|html|css|sql|rust|go|java|c\+\+)?\s*code|"
+    r"(?:write|build|create|fix|update|review|design|edit)\b.{0,40}\b"
+    r"(?:python|javascript|typescript|code|function|module|tests?|repo(?:sitory)?|webapp|website|api endpoint|bug|database schema|architecture))\b"
 )
 _cooldown: dict[tuple[str, bytes], float] = {}
 
@@ -38,7 +38,14 @@ def route_status() -> dict:
         now = time.monotonic()
         paused = {name: math.ceil(end - now) for (name, _), end in _cooldown.items() if end > now}
         paused.update({name: math.ceil(end - now) for name, end in _service_cooldown.items() if end > now})
-        return {"activity": list(_route_history), "cooldowns": paused}
+        configured = [name for name in DIRECT_ORDER if resolve_key(name)]
+        last = _route_history[0] if _route_history else None
+        return {
+            "activity": list(_route_history),
+            "cooldowns": paused,
+            "configured_keys": configured,
+            "last_route": last,
+        }
 
 
 def _record(route, outcome, since, result=None):
@@ -126,7 +133,7 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             errors.append("Ollama: offline model unavailable")
             if mode == "ollama":
                 raise ProviderError(getattr(error, "kind", "unavailable"), errors[-1]) from error
-    if mode == "direct" or (mode == "auto" and purpose != "complex"):
+    def try_direct_keys() -> dict | None:
         for name in DIRECT_ORDER:
             key = resolve_key(name)
             if not key:
@@ -134,8 +141,6 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             identity = (name, hashlib.sha256(key.encode()).digest())
             if _cooldown.get(identity, 0) > time.monotonic():
                 errors.append(f"{name}: rate limit cooldown")
-                if mode == "auto":
-                    break
                 continue
             try:
                 return ask_direct(name)
@@ -147,10 +152,16 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     with _route_lock:
                         _cooldown[identity] = time.monotonic() + max(1, delay)
                     errors.append(f"{name}: rate limited")
-                    if mode == "auto":
-                        break
-                else:
-                    errors.append(f"{name}: API request failed")
+                    continue
+                errors.append(f"{name}: API request failed")
+        return None
+
+    direct_attempted = False
+    if mode == "direct" or (mode == "auto" and purpose != "complex"):
+        direct_attempted = True
+        hit = try_direct_keys()
+        if hit is not None:
+            return hit
         if mode == "direct":
             raise ProviderError("unavailable", "Direct mode: no configured key worked. " + "; ".join(errors))
 
@@ -177,6 +188,10 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             errors.append(f"OpenCode local: {error}")
     elif mode == "local":
         errors.append("Local OpenCode does not support images")
+    if mode == "auto" and not direct_attempted:
+        hit = try_direct_keys()
+        if hit is not None:
+            return hit
     if mode == "auto" and offline_eligible and not offline_attempted:
         try:
             return offline()

@@ -339,13 +339,30 @@
         </section>
 
         <section id="mpanel-brain" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-brain" hidden>
+          <div class="brain-explainer">
+            <div>
+              <h3>Saved Knowledge (Second Brain)</h3>
+              <p class="muted">Save your own rules, checklists, strategies, or school policies here. Whenever you ask Zeno a related question, it automatically finds and uses these notes in its reply.</p>
+            </div>
+            <button type="button" class="secondary compact-btn" id="sb-seed-btn">Add example templates</button>
+          </div>
+          <div class="brain-pills" id="sb-category-pills" role="group" aria-label="Filter saved knowledge by category">
+            <button type="button" class="suite-chip" data-sb-cat="" aria-pressed="true">All</button>
+            <button type="button" class="suite-chip" data-sb-cat="business" aria-pressed="false">Business</button>
+            <button type="button" class="suite-chip" data-sb-cat="trading" aria-pressed="false">Trading</button>
+            <button type="button" class="suite-chip" data-sb-cat="ecommerce" aria-pressed="false">Ecommerce</button>
+            <button type="button" class="suite-chip" data-sb-cat="marketing" aria-pressed="false">Marketing</button>
+            <button type="button" class="suite-chip" data-sb-cat="admin" aria-pressed="false">School Admin</button>
+            <button type="button" class="suite-chip" data-sb-cat="academics" aria-pressed="false">Academics</button>
+            <button type="button" class="suite-chip" data-sb-cat="study" aria-pressed="false">Study</button>
+          </div>
           <div class="brain-toolbar">
             <form id="sb-search-form" class="search-form brain-search">
               <span data-icon="search"></span>
-              <label class="sr-only" for="sb-query">Search Second Brain</label>
-              <input type="search" id="sb-query" placeholder="Search strategies, playbooks, policies, notes…" autocomplete="off">
-              <select id="sb-domain-filter" aria-label="Filter by domain">
-                <option value="">All domains</option>
+              <label class="sr-only" for="sb-query">Search saved notes</label>
+              <input type="search" id="sb-query" placeholder="Search your saved rules, notes, or policies…" autocomplete="off">
+              <select id="sb-domain-filter" aria-label="Category" hidden>
+                <option value="">All categories</option>
                 <option value="business">Business</option>
                 <option value="ecommerce">Ecommerce</option>
                 <option value="marketing">Marketing</option>
@@ -359,42 +376,44 @@
               </select>
               <button type="submit" class="secondary">Search</button>
             </form>
-            <button type="button" class="secondary" id="sb-seed-btn">Load starter packs</button>
           </div>
           <details class="collapsible-form brain-add-box">
-            <summary>+ Add knowledge entry</summary>
+            <summary>+ Save a note or rule for Zeno to remember</summary>
             <form id="sb-add-form" class="studio-form clean-form">
               <div class="form-row-2">
-                <label>Domain<select name="domain" id="sb-add-domain">
+                <label>Title<input name="title" id="sb-add-title" required maxlength="180" placeholder="e.g. Risk 1% max per trade"></label>
+                <label>Category<select name="domain" id="sb-add-domain">
                   <option value="business">Business</option>
+                  <option value="trading">Trading</option>
                   <option value="ecommerce">Ecommerce</option>
                   <option value="marketing">Marketing</option>
-                  <option value="trading">Trading</option>
-                  <option value="automation">Automation</option>
-                  <option value="academics">Academics</option>
                   <option value="admin">School Admin</option>
-                  <option value="events">Events</option>
+                  <option value="academics">Academics</option>
                   <option value="study">Study</option>
+                  <option value="events">Events</option>
+                  <option value="automation">Automation</option>
                   <option value="general">General</option>
                 </select></label>
-                <label>Kind<select name="kind" id="sb-add-kind">
-                  <option value="strategy">Strategy</option>
-                  <option value="playbook">Playbook</option>
-                  <option value="sop">SOP</option>
-                  <option value="checklist">Checklist</option>
-                  <option value="policy">Policy</option>
-                  <option value="lesson">Lesson</option>
-                  <option value="rule">Rule</option>
-                  <option value="insight">Insight</option>
-                  <option value="note">Note</option>
-                </select></label>
               </div>
-              <div class="form-row-2">
-                <label>Title<input name="title" id="sb-add-title" required maxlength="180" placeholder="Q1 Client Follow-Up Rule"></label>
-                <label>Tags<input name="tags" id="sb-add-tags" maxlength="200" placeholder="sales,followup,sop"></label>
-              </div>
-              <label>Content<textarea name="content" id="sb-add-content" rows="4" required maxlength="12000" placeholder="Clear steps, rules, metrics, or notes Zeno should recall…"></textarea></label>
-              <button type="submit" class="primary">Save entry</button>
+              <label>What should Zeno remember?<textarea name="content" id="sb-add-content" rows="3" required maxlength="12000" placeholder="Write the rule, steps, formula, or policy in plain words…"></textarea></label>
+              <details class="optional-fields">
+                <summary>More options (note type &amp; keywords)</summary>
+                <div class="form-row-2">
+                  <label>Note type<select name="kind" id="sb-add-kind">
+                    <option value="note">Note</option>
+                    <option value="strategy">Strategy</option>
+                    <option value="playbook">Playbook</option>
+                    <option value="checklist">Checklist</option>
+                    <option value="policy">Policy</option>
+                    <option value="rule">Rule</option>
+                    <option value="sop">Procedure (SOP)</option>
+                    <option value="lesson">Lesson</option>
+                    <option value="insight">Insight</option>
+                  </select></label>
+                  <label>Search keywords (optional)<input name="tags" id="sb-add-tags" maxlength="200" placeholder="risk, stop-loss, bitcoin"></label>
+                </div>
+              </details>
+              <button type="submit" class="primary">Save note</button>
             </form>
           </details>
           <div id="sb-entries" class="brain-grid" aria-live="polite"></div>
@@ -582,27 +601,56 @@
         <div class="tool-filters"><label class="sr-only" for="tools-filter">Find a tool</label><input id="tools-filter" class="search-form" type="search" placeholder="Find a tool"><label class="sr-only" for="tool-group">Tool category</label><select id="tool-group"><option value="">All categories</option></select></div>
         <div id="tool-list" class="item-list"></div>
       </section>
-      <section class="view" id="view-settings" aria-labelledby="settings-heading" hidden>
-        <div class="page-heading"><h1 id="settings-heading">Settings Hub</h1><p>Select a section below to configure your Zeno environment.</p></div>
-        <div class="hub-grid" id="settings-hub">
-          <a class="hub-card" href="#devices"><span class="hub-icon" data-icon="plug"></span><strong>Devices</strong><span>Smart home, phone and connected hardware</span></a>
-          <a class="hub-card" href="#connections"><span class="hub-icon" data-icon="sliders"></span><strong>System &amp; Connect</strong><span>Providers, API keys and service tests</span></a>
-          <a class="hub-card" href="#voice"><span class="hub-icon" data-icon="mic"></span><strong>Voice &amp; Audio</strong><span>Microphone, companion mode and voice profiles</span></a>
+      <section class="view settings-view" id="view-settings" aria-labelledby="settings-heading" hidden>
+        <div class="page-heading">
+          <h1 id="settings-heading">Settings Hub</h1>
+          <p>Manage startup, appearance, memory depth, and model routing in one clean place.</p>
         </div>
-        <div class="setting-row"><div><h2>Start Zeno at sign-in</h2><p id="autostart-status">Checking your startup preference…</p></div><label class="switch"><input type="checkbox" id="autostart-switch" aria-label="Start Zeno at login"><span></span></label></div><p class="inline-error" id="autostart-error" role="alert" hidden></p>
-        <div class="setting-row"><div><h2>Appearance</h2><p class="muted">Choose an accent for Companion and the workspace.</p></div>
-          <label for="studio-theme">Palette</label><select id="studio-theme"><option value="original">Original</option><option value="amber">Amber</option><option value="ice">Ice</option></select>
+        <div class="hub-grid settings-hub-grid" id="settings-hub">
+          <a class="hub-card" href="#connections"><span class="hub-icon" data-icon="sliders"></span><strong>Connections &amp; Keys</strong><span>Add Gemini, Groq, OpenAI, or Claude keys</span></a>
+          <a class="hub-card" href="#voice"><span class="hub-icon" data-icon="mic"></span><strong>Voice &amp; Audio</strong><span>Microphone, wake word, and speaker presets</span></a>
+          <a class="hub-card" href="#modes"><span class="hub-icon" data-icon="cpu"></span><strong>Modes &amp; Brain</strong><span>Business, Trader, School &amp; Student modes</span></a>
+          <a class="hub-card" href="#devices"><span class="hub-icon" data-icon="plug"></span><strong>Devices</strong><span>Phone pairing and smart-home controls</span></a>
         </div>
-        <div class="setting-row"><div><h2>Adaptive context</h2><p class="muted">Scale chat memory between 4,500 chars on free/local models and 12,000+ chars when keyed. Turn off for full 12,000+ chars everywhere.</p></div><label class="switch"><input type="checkbox" id="setting-adaptive" aria-label="Adaptive context"><span></span></label></div>
-        <section class="model-panel" aria-labelledby="model-heading">
-          <div class="section-heading"><h2 id="model-heading">Brain model</h2><span class="muted" id="model-source">OpenCode desktop</span></div>
-          <p class="muted model-copy">Choose the OpenCode model Zeno tries for conversation and workflow planning.</p>
-          <div class="model-row">
-            <label class="autonomy-field"><span>Model</span><select id="model-select" aria-label="OpenCode desktop model"></select></label>
-            <button id="model-save" class="secondary" type="button">Use model</button>
-            <button id="model-test" class="secondary" type="button">Test model</button>
+
+        <section class="settings-card" aria-labelledby="prefs-heading">
+          <div class="settings-card-head">
+            <h2 id="prefs-heading">Preferences</h2>
+            <p class="muted">Changes save automatically.</p>
           </div>
-          <p class="model-active">Active: <strong id="model-current">–</strong></p>
+          <div class="settings-list">
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>Start Zeno at sign-in</h3><p id="autostart-status" class="muted">Checking your startup preference…</p></div>
+              <div class="setting-control"><label class="switch"><input type="checkbox" id="autostart-switch" aria-label="Start Zeno at login"><span></span></label></div>
+            </div>
+            <p class="inline-error" id="autostart-error" role="alert" hidden></p>
+
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>Adaptive context</h3><p class="muted">On: saves quota on free/local routes (4.5k chars) and uses 12k+ chars with API keys. Off: full 12k+ chars everywhere.</p></div>
+              <div class="setting-control"><label class="switch"><input type="checkbox" id="setting-adaptive" aria-label="Adaptive context"><span></span></label></div>
+            </div>
+
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>Appearance</h3><p class="muted">Accent palette across Companion and workspace views.</p></div>
+              <div class="setting-control"><label class="sr-only" for="studio-theme">Palette</label><select id="studio-theme" class="inline-select"><option value="original">Original</option><option value="amber">Amber</option><option value="ice">Ice</option></select></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-card model-panel" aria-labelledby="model-heading">
+          <div class="settings-card-head">
+            <div>
+              <h2 id="model-heading">Fallback &amp; Coding Model</h2>
+              <p class="muted model-copy">Chat uses your saved API keys first (with automatic failover). Coding tasks and keyless chat use this OpenCode model.</p>
+            </div>
+            <span class="model-active-pill" id="model-source">OpenCode desktop</span>
+          </div>
+          <div class="model-controls">
+            <label class="model-field"><span class="sr-only">Model</span><select id="model-select" class="inline-select" aria-label="OpenCode desktop model"></select></label>
+            <button id="model-save" class="primary compact-btn" type="button">Use model</button>
+            <button id="model-test" class="secondary compact-btn" type="button">Test model</button>
+          </div>
+          <p class="model-active muted">Active: <strong id="model-current">–</strong></p>
           <p id="model-result" class="muted" role="status"></p>
           <p id="model-error" class="inline-error" role="alert" hidden></p>
         </section>

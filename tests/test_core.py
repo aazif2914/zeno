@@ -238,7 +238,7 @@ class TestRouterFallback(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "rate_limit")
         with mock.patch.object(router, "_cooldown", {}), \
              mock.patch.object(router, "load_settings", return_value={"mode": "auto"}), \
-             mock.patch.object(router, "resolve_key", return_value="fixture-key"), \
+             mock.patch.object(router, "resolve_key", side_effect=lambda name: "fixture-key" if name == "gemini" else ""), \
              mock.patch.object(router, "call_direct", side_effect=[caught.exception, {"content": "Key"}]) as direct, \
              mock.patch.object(router, "call_service", return_value={"content": "OpenCode"}) as service, \
              mock.patch.object(router.time, "monotonic", side_effect=[100, 100, 110, 131]):

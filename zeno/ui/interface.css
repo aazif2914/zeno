@@ -491,4 +491,32 @@ body[data-view=home] .topbar{background:#040915;border-color:#81b9f61a}
 .danger-link{color:var(--warning);min-height:32px;padding:0 6px}
 .empty-note{font-size:13px;padding:6px 0}
 .backup-list{margin-top:8px}
+/* Clean aligned Settings Hub */
+.settings-view{display:flex;flex-direction:column;gap:20px}
+.settings-hub-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.settings-card{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:18px 20px;margin-top:0}
+.settings-card-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px;padding-bottom:14px;border-bottom:1px solid #1b2c40;margin-bottom:4px}
+.settings-card-head h2{font-size:16px;margin-bottom:2px}
+.settings-card-head p{font-size:13px;max-width:62ch}
+.settings-list{display:flex;flex-direction:column}
+.setting-row-aligned{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px 0;border-bottom:1px solid #182738}
+.setting-row-aligned:last-child{border-bottom:0;padding-bottom:2px}
+.setting-copy{flex:1 1 auto;min-width:0}
+.setting-copy h3{font-size:14.5px;margin:0 0 3px;color:var(--ink)}
+.setting-copy p{font-size:13px;line-height:1.4}
+.setting-control{flex:0 0 auto;min-width:128px;display:flex;justify-content:flex-end;align-items:center}
+.setting-control .inline-select{width:100%;min-width:128px}
+.model-active-pill{font:600 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.05em;padding:6px 10px;border-radius:999px;border:1px solid #35677b;background:#102939;color:var(--accent);white-space:nowrap}
+.model-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+.model-field{flex:1 1 240px;min-width:0}
+.model-field .inline-select{width:100%;min-height:42px}
+.model-active{margin-top:10px;font-size:13px}
+/* Plain-English Second Brain */
+.brain-explainer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:15px 18px}
+.brain-explainer h3{margin:0 0 4px;font-size:15px}
+.brain-explainer p{font-size:13px;max-width:66ch;line-height:1.45}
+.brain-pills{display:flex;flex-wrap:wrap;gap:7px}
+.optional-fields{margin-top:2px;font-size:12.5px;color:var(--muted)}
+.optional-fields>summary{cursor:pointer;margin-bottom:8px;color:var(--mint)}
+@media (max-width:560px){.setting-row-aligned{flex-direction:column;align-items:stretch;gap:10px}.setting-control{justify-content:flex-start;min-width:0}.setting-control .inline-select{max-width:220px}}
 @media (prefers-reduced-motion:reduce){.mode-card,.prompt-chip,.modes-tab{transition:none}}

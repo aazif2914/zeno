@@ -98,7 +98,12 @@ def _extract_price(html: str) -> float | None:
 
 
 def competitor_price(url: str) -> dict:
-    """Extract a visible price from a competitor product page."""
+    """Extract a visible price from a competitor product page (SSRF-safe)."""
+    from .security_shield import is_safe_public_url
+
+    safe, reason = is_safe_public_url(url)
+    if not safe:
+        raise RuntimeError(reason)
     r = requests.get(url, headers=HEADERS, timeout=25)
     html = r.text or ""
     price = _extract_price(html)
@@ -107,6 +112,31 @@ def competitor_price(url: str) -> dict:
     if price is None:
         raise RuntimeError("no machine-readable price found on that page")
     return {"url": url, "title": title, "price": price}
+
+
+def check_price_drop(url: str, target_price: float) -> dict:
+    """Check whether a public product URL is at or below ``target_price``."""
+    try:
+        info = competitor_price(url)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "url": url, "target_price": float(target_price), "detail": str(exc)[:200]}
+    current = float(info["price"])
+    target = float(target_price)
+    dropped = current <= target
+    return {
+        "ok": True,
+        "dropped": dropped,
+        "url": url,
+        "title": info.get("title", ""),
+        "price": current,
+        "target_price": target,
+        "diff": round(current - target, 2),
+        "detail": (
+            f"Price drop hit! {current:.2f} <= target {target:.2f}"
+            if dropped
+            else f"Current {current:.2f} is still above target {target:.2f}"
+        ),
+    }
 
 
 def scout(query: str, limit: int = 8) -> list[dict]:

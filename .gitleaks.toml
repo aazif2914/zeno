@@ -1,0 +1,35 @@
+# Secret-scanning rules for Zeno repositories.
+title = "Zeno Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "zeno-openai-key"
+description = "OpenAI / OpenCode style secret key"
+regex = '''sk-[A-Za-z0-9_-]{24,}'''
+tags = ["key", "secret"]
+
+[[rules]]
+id = "zeno-google-api-key"
+description = "Google AI API key"
+regex = '''AIza[0-9A-Za-z_-]{32,}'''
+tags = ["key", "google"]
+
+[[rules]]
+id = "zeno-groq-api-key"
+description = "Groq API key"
+regex = '''gsk_[A-Za-z0-9]{24,}'''
+tags = ["key", "groq"]
+
+[allowlist]
+description = "Ignore tests and synthetic fixtures"
+paths = [
+  '''^tests/''',
+  '''\.md$''',
+]
+regexes = [
+  '''sk-test''',
+  '''AIzaFake''',
+  '''REDACTED''',
+]

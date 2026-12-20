@@ -343,6 +343,32 @@ CHAT_TOOLS: list[dict] = [
             "required": ["text"],
         },
     },
+    {
+        "name": "news_headlines",
+        "description": "Fetch live public RSS news headlines (no API key required).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "Optional topic such as technology, markets, or world."},
+            },
+        },
+    },
+    {
+        "name": "define_word",
+        "description": "Look up a study or business term in Zeno's offline dictionary with fuzzy matching.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "word": {"type": "string", "description": "Word or term to define."},
+            },
+            "required": ["word"],
+        },
+    },
+    {
+        "name": "run_doctor",
+        "description": "Run Zeno's health diagnostic report (runtime, disk, key slots, backups, profiles).",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
 
 _TOOL_INTENT_RE = re.compile(
@@ -356,7 +382,8 @@ _TOOL_INTENT_RE = re.compile(
     r"breakeven|marketing|ad|ads|campaign|funnel|seo|business|playbook|sop|second brain|brain2|"
     r"mode|crm|deal|deals|pipeline|follow-?up|school|circular|notice|lesson|attendance|"
     r"flashcard|flashcards|quiz|exam|exams|assignment|study|report|backup|"
-    r"council|brief|briefing|pattern|patterns|decision|decisions|sim|simulator|viva|pitch|ingest)\b",
+    r"council|brief|briefing|pattern|patterns|decision|decisions|sim|simulator|viva|pitch|ingest|"
+    r"news|headlines|define|definition|doctor|health check|recipes|profiles|artifacts)\b",
     re.I,
 )
 
@@ -689,4 +716,21 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
             suite=brain.suite,
         )
         return str(res.get("detail") or "Could not ingest content.")
+    if name == "news_headlines":
+        from .utilities import news_headlines
+
+        res = news_headlines(str(args.get("topic") or "world"), limit=5)
+        if not res.get("ok"):
+            return str(res.get("detail") or "Could not fetch headlines.")
+        return "\n".join(f"- {i['title']} ({i['url']})" for i in res.get("items", [])) or "No headlines found."
+    if name == "define_word":
+        from .utilities import define_word
+
+        res = define_word(str(args.get("word") or ""))
+        return f"{res['word']}: {res['definition']}" if res.get("ok") else str(res.get("detail") or "Not found.")
+    if name == "run_doctor":
+        from .doctor import format_doctor, run_doctor
+
+        data_dir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+        return format_doctor(run_doctor(brain, data_dir=data_dir))
     return f"Unknown tool: {name}"

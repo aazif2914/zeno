@@ -117,3 +117,26 @@ def restore_backup(filename: str, data_dir: Path | None = None, *, backup_dir: P
                     _snapshot_sqlite(tmp_db, target_db)
                     restored.append(name)
     return {"ok": True, "name": clean_name, "restored": restored}
+
+
+def list_artifacts(data_dir: Path | None = None, *, limit: int = 40) -> list[dict]:
+    """List generated reports, circulars, audio briefs, and JSONL exports in data/reports/."""
+    src_dir = Path(data_dir) if data_dir is not None else DATA_DIR
+    reports_dir = src_dir / "reports"
+    if not reports_dir.is_dir():
+        return []
+    allowed = {".md", ".html", ".txt", ".wav", ".mp3", ".jsonl", ".csv", ".json"}
+    items: list[dict] = []
+    for p in sorted(reports_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+        if p.is_file() and p.suffix.lower() in allowed:
+            st = p.stat()
+            items.append({
+                "name": p.name,
+                "ext": p.suffix.lower().lstrip("."),
+                "bytes": st.st_size,
+                "created_at": st.st_mtime,
+                "path": str(p),
+            })
+        if len(items) >= max(1, min(100, int(limit))):
+            break
+    return items

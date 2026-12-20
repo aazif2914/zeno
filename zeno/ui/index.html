@@ -483,6 +483,45 @@
               </details>
             </div>
           </div>
+          <div class="modes-grid">
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Zeno Doctor</h3><button type="button" class="secondary compact-btn" id="lab-doctor-btn">Run check</button></div>
+              <p id="lab-doctor-summary" class="muted" aria-live="polite">Verify runtime, disk space, key slots, OpenCode, and backup freshness.</p>
+              <div id="lab-doctor-list" class="suite-list"></div>
+            </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>1-Click Recipes</h3><span class="muted">Ready workflows</span></div>
+              <div id="lab-recipes-list" class="suite-list"></div>
+              <pre id="lab-recipe-out" class="calc-output lab-pre" hidden></pre>
+            </div>
+          </div>
+          <div class="modes-grid">
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Workspace Profiles</h3><span class="muted" id="lab-profile-active"></span></div>
+              <p class="muted">Keep School, Business, Trader, or Client vaults cleanly separated.</p>
+              <div id="lab-profiles-list" class="suite-list"></div>
+              <form id="lab-profile-form" class="studio-form clean-form">
+                <div class="form-row-2">
+                  <input id="profile-slug" required pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="profile-id (lowercase)">
+                  <input id="profile-label" maxlength="60" placeholder="Display label">
+                </div>
+                <button type="submit" class="secondary compact-btn">Create profile</button>
+              </form>
+            </div>
+            <div class="studio-panel suite-card">
+              <h3>Quick Utilities</h3>
+              <p class="muted">Offline glossary lookup (fuzzy spell-check) and live RSS headlines.</p>
+              <form id="lab-define-form" class="studio-form clean-form">
+                <div class="form-row-2">
+                  <input id="lab-define-word" required maxlength="60" placeholder="e.g. arbitrage, roas, osmosis">
+                  <button type="submit" class="secondary compact-btn">Define</button>
+                </div>
+              </form>
+              <p id="lab-define-out" class="muted" aria-live="polite"></p>
+              <div class="panel-head"><h4>Headlines</h4><button type="button" class="secondary compact-btn" id="lab-news-btn">Load news</button></div>
+              <div id="lab-news-list" class="suite-list"></div>
+            </div>
+          </div>
         </section>
 
         <section id="mpanel-backup" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-backup" hidden>
@@ -506,6 +545,26 @@
               <p class="muted">Snapshots personal memory, Second Brain, and suite databases consistently into <code>data/backups/</code>.</p>
               <button type="button" class="primary" id="backup-create-btn">Create backup now</button>
               <div id="suite-backups" class="suite-list backup-list"></div>
+            </div>
+          </div>
+          <div class="modes-grid">
+            <div class="studio-panel suite-card">
+              <h3>Vault &amp; Training Exports</h3>
+              <p class="muted">Export Second Brain as Obsidian Markdown notes, generate an audio brief, or export sanitized Q/A pairs as JSONL.</p>
+              <div class="form-row-2">
+                <button type="button" class="secondary compact-btn" id="export-obsidian-btn">Export Obsidian vault</button>
+                <button type="button" class="secondary compact-btn" id="export-audio-btn">Generate audio brief</button>
+              </div>
+              <div class="form-row-2" style="margin-top:8px;">
+                <button type="button" class="secondary compact-btn" id="export-alpaca-btn">Export JSONL (Alpaca)</button>
+                <button type="button" class="secondary compact-btn" id="export-sharegpt-btn">Export JSONL (ShareGPT)</button>
+              </div>
+              <p id="export-extra-out" class="muted" aria-live="polite"></p>
+            </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Artifacts Gallery</h3><button type="button" class="secondary compact-btn" id="artifacts-refresh-btn">Refresh</button></div>
+              <p class="muted">Generated Markdown reports, HTML circulars, audio briefs, and exports in <code>data/reports/</code>.</p>
+              <div id="artifacts-list" class="suite-list"></div>
             </div>
           </div>
         </section>
@@ -701,6 +760,27 @@
           <a class="hub-card" href="#modes"><span class="hub-icon" data-icon="cpu"></span><strong>Modes &amp; Brain</strong><span>Business, Trader, School &amp; Student modes</span></a>
           <a class="hub-card" href="#devices"><span class="hub-icon" data-icon="plug"></span><strong>Devices</strong><span>Phone pairing and smart-home controls</span></a>
         </div>
+
+        <section class="settings-card" aria-labelledby="setup-heading">
+          <div class="settings-card-head">
+            <h2 id="setup-heading">Quick Setup &amp; Updates</h2>
+            <p class="muted">Three steps to get Zeno ready for school, business, or daily use.</p>
+          </div>
+          <div class="settings-list">
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>1. Choose your workspace mode</h3><p class="muted">Business, Trader, School, Student, or General.</p></div>
+              <div class="setting-control"><a class="secondary compact-btn" href="#modes">Open Modes</a></div>
+            </div>
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>2. Connect an AI brain or OpenCode</h3><p class="muted">Add Gemini, Groq, OpenAI, or Claude keys, or use OpenCode/Ollama.</p></div>
+              <div class="setting-control"><a class="secondary compact-btn" href="#connections?keys=1">Connections</a></div>
+            </div>
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>3. Check voice &amp; app version</h3><p id="update-check-status" class="muted" aria-live="polite">Verify mic/speaker presets or check GitHub for a newer release.</p></div>
+              <div class="setting-control"><a class="secondary compact-btn" href="#voice">Voice</a> <button type="button" class="secondary compact-btn" id="update-check-btn">Check updates</button></div>
+            </div>
+          </div>
+        </section>
 
         <section class="settings-card" aria-labelledby="prefs-heading">
           <div class="settings-card-head">

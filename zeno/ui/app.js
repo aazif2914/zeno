@@ -1769,12 +1769,79 @@ function playChime(){
 }
 async function loadLab(){
   try{
-    const [ins,dec]=await Promise.all([
-      fetch('/api/patterns',{headers:modesHeaders()}).then(r=>r.json()),
-      fetch('/api/decisions',{headers:modesHeaders()}).then(r=>r.json())
+    const [ins,dec,rec,prof,arts]=await Promise.all([
+      fetch('/api/patterns',{headers:modesHeaders()}).then(r=>r.json()).catch(()=>({})),
+      fetch('/api/decisions',{headers:modesHeaders()}).then(r=>r.json()).catch(()=>({})),
+      fetch('/api/recipes',{headers:modesHeaders()}).then(r=>r.json()).catch(()=>({})),
+      fetch('/api/profiles',{headers:modesHeaders()}).then(r=>r.json()).catch(()=>({})),
+      fetch('/api/artifacts',{headers:modesHeaders()}).then(r=>r.json()).catch(()=>({}))
     ]);
-    renderLabPatterns(ins);renderDecisions(dec);
+    renderLabPatterns(ins);renderDecisions(dec);renderRecipes(rec);renderProfiles(prof);renderArtifacts(arts);
   }catch(_){}
+}
+function renderDoctor(data){
+  const sum=$('lab-doctor-summary'),list=$('lab-doctor-list');
+  if(sum)sum.textContent=data&&data.summary?`Result: ${data.summary}`:'Could not run doctor check.';
+  if(!list)return;
+  list.replaceChildren();
+  for(const c of (data&&data.checks)||[]){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    const tag=(c.status||'info').toUpperCase();
+    info.append(node('h4','',`[${tag}] ${c.name}`),node('p','muted',c.detail||''));
+    row.append(info);list.append(row);
+  }
+}
+function renderRecipes(data){
+  const list=$('lab-recipes-list');if(!list)return;
+  list.replaceChildren();
+  const rows=(data&&data.recipes)||[];
+  if(!rows.length){list.append(node('p','muted empty-note','No recipes available.'));return;}
+  for(const r of rows){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    info.append(node('h4','',r.title),node('p','muted',r.description));
+    const btn=node('button','secondary compact-btn','Run');
+    btn.type='button';
+    btn.addEventListener('click',async()=>{
+      const out=$('lab-recipe-out');if(out){out.hidden=false;out.textContent='Running '+r.title+'…';}
+      const res=await fetch('/api/recipes/run',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:r.id})}).then(x=>x.json()).catch(()=>({ok:false,detail:'Request failed.'}));
+      if(out)out.textContent=res.ok?(res.report||'Done.'):(res.detail||'Recipe failed.');
+    });
+    row.append(info,btn);list.append(row);
+  }
+}
+function renderProfiles(data){
+  const activeEl=$('lab-profile-active'),list=$('lab-profiles-list');
+  if(activeEl)activeEl.textContent=data&&data.active?('Active: '+data.active):'';
+  if(!list)return;
+  list.replaceChildren();
+  const rows=(data&&data.profiles)||[];
+  for(const p of rows){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    info.append(node('h4','',p.label+(p.active?' (active)':'')),node('p','muted',`${p.slug} · mode ${p.mode}`));
+    row.append(info);
+    if(!p.active){
+      const sw=node('button','secondary compact-btn','Switch');
+      sw.type='button';
+      sw.addEventListener('click',async()=>{
+        const r=await fetch('/api/profiles/use',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({slug:p.slug})}).then(x=>x.json());
+        if(r.ok){setModesMsg(`Switched to profile '${p.slug}'. Restart Zeno to load that vault.`);renderProfiles(r.profiles);}
+        else setModesMsg(r.error||r.detail||'Switch failed.',true);
+      });
+      row.append(sw);
+    }
+    list.append(row);
+  }
+}
+function renderArtifacts(data){
+  const list=$('artifacts-list');if(!list)return;
+  list.replaceChildren();
+  const rows=(data&&data.artifacts)||[];
+  if(!rows.length){list.append(node('p','muted empty-note','No generated artifacts yet.'));return;}
+  for(const a of rows.slice(0,20)){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    info.append(node('h4','',a.name),node('p','muted',`${a.ext.toUpperCase()} · ${a.bytes} bytes`));
+    row.append(info);list.append(row);
+  }
 }
 function renderLabPatterns(data){
   const el=$('lab-patterns-out');if(!el)return;
@@ -2173,6 +2240,62 @@ if($('lab-dec-form'))$('lab-dec-form').addEventListener('submit',async ev=>{
   const r=await fetch('/api/decisions',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({title:$('dec-title').value,rationale:$('dec-why').value,expected_outcome:$('dec-expected').value,review_date:$('dec-date').value})}).then(x=>x.json());
   if(r.ok){ev.target.reset();setModesMsg('Decision logged.');playChime();loadLab();}
   else setModesMsg(r.error||'Could not save decision.',true);
+});
+if($('lab-doctor-btn'))$('lab-doctor-btn').addEventListener('click',async()=>{
+  if($('lab-doctor-summary'))$('lab-doctor-summary').textContent='Running diagnostics…';
+  const r=await fetch('/api/doctor',{headers:modesHeaders()}).then(x=>x.json()).catch(()=>({summary:'Doctor request failed.',checks:[]}));
+  renderDoctor(r);
+});
+if($('lab-profile-form'))$('lab-profile-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const r=await fetch('/api/profiles/create',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({slug:$('profile-slug').value.trim(),label:$('profile-label').value.trim()})}).then(x=>x.json());
+  if(r.ok){ev.target.reset();setModesMsg(`Profile '${r.slug}' created.`);renderProfiles(r.profiles);}
+  else setModesMsg(r.error||'Could not create profile.',true);
+});
+if($('lab-define-form'))$('lab-define-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const w=encodeURIComponent($('lab-define-word').value.trim());
+  const r=await fetch('/api/utilities/define?word='+w,{headers:modesHeaders()}).then(x=>x.json());
+  if($('lab-define-out'))$('lab-define-out').textContent=r.ok?((r.fuzzy?`Did you mean '${r.word}'? `:`${r.word}: `)+r.definition):(r.detail||'Not found.');
+});
+if($('lab-news-btn'))$('lab-news-btn').addEventListener('click',async()=>{
+  const list=$('lab-news-list');if(!list)return;
+  list.replaceChildren(node('p','muted','Loading headlines…'));
+  const r=await fetch('/api/utilities/news?topic=world',{headers:modesHeaders()}).then(x=>x.json()).catch(()=>({ok:false,detail:'Offline.'}));
+  list.replaceChildren();
+  if(!r.ok||!(r.items||[]).length){list.append(node('p','muted empty-note',r.detail||'No headlines returned.'));return;}
+  for(const item of r.items.slice(0,5)){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    info.append(node('h4','',item.title));
+    row.append(info);list.append(row);
+  }
+});
+if($('export-obsidian-btn'))$('export-obsidian-btn').addEventListener('click',async()=>{
+  const r=await fetch('/api/export/obsidian',{method:'POST',headers:modesHeaders(true),body:'{}'}).then(x=>x.json());
+  if($('export-extra-out'))$('export-extra-out').textContent=r.ok?`Exported ${r.count} Markdown notes to obsidian-vault/.`:(r.error||'Export failed.');
+});
+if($('export-audio-btn'))$('export-audio-btn').addEventListener('click',async()=>{
+  const r=await fetch('/api/utilities/audio-brief',{method:'POST',headers:modesHeaders(true),body:'{}'}).then(x=>x.json());
+  if($('export-extra-out'))$('export-extra-out').textContent=r.ok?`Saved ${r.name} (${r.format}).`:(r.detail||r.error||'Audio brief failed.');
+  loadLab();
+});
+if($('export-alpaca-btn'))$('export-alpaca-btn').addEventListener('click',async()=>{
+  const r=await fetch('/api/export/jsonl',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({format:'alpaca'})}).then(x=>x.json());
+  if($('export-extra-out'))$('export-extra-out').textContent=r.ok?`Exported ${r.count} Q/A pairs to ${r.name}.`:(r.error||'Export failed.');
+  loadLab();
+});
+if($('export-sharegpt-btn'))$('export-sharegpt-btn').addEventListener('click',async()=>{
+  const r=await fetch('/api/export/jsonl',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({format:'sharegpt'})}).then(x=>x.json());
+  if($('export-extra-out'))$('export-extra-out').textContent=r.ok?`Exported ${r.count} Q/A pairs to ${r.name}.`:(r.error||'Export failed.');
+  loadLab();
+});
+if($('artifacts-refresh-btn'))$('artifacts-refresh-btn').addEventListener('click',async()=>{
+  renderArtifacts(await fetch('/api/artifacts',{headers:modesHeaders()}).then(x=>x.json()).catch(()=>({artifacts:[]})));
+});
+if($('update-check-btn'))$('update-check-btn').addEventListener('click',async()=>{
+  const el=$('update-check-status');if(el)el.textContent='Checking GitHub Releases…';
+  const r=await fetch('/api/update-check',{headers:modesHeaders()}).then(x=>x.json()).catch(()=>({ok:false,detail:'Could not reach GitHub.'}));
+  if(el)el.textContent=r.ok?(r.update_available?`Update available: v${r.latest} (current v${r.current}).`:`Up to date (v${r.current}).`):(r.detail||'Update check failed.');
 });
 queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();connectEventStream();fetch('/api/mode',{headers:modesHeaders()}).then(r=>r.json()).then(d=>{if(d&&d.active)document.body.dataset.mode=d.active;}).catch(()=>{});});
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);

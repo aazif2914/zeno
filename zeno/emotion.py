@@ -261,3 +261,18 @@ def emotion_for(message: str = "", reply: str = "", state: dict | None = None,
 
 def delivery_alias(emotion: str) -> str:
     return _DELIVERY_ALIASES.get(emotion or "natural", "natural")
+
+
+def auto_mood(now: float | None = None) -> str:
+    """Subtle time-aware baseline mood nudge when no stronger cue applies."""
+    import datetime
+
+    dt = datetime.datetime.fromtimestamp(float(now if now is not None else time.time()))
+    hour = dt.hour
+    if hour >= 23 or hour < 5:
+        return "sleepy"
+    if 5 <= hour < 10:
+        return "natural"
+    if dt.weekday() >= 5 and 10 <= hour < 20:
+        return "playful"
+    return "natural"

@@ -229,6 +229,12 @@ class Memory:
                     if column not in current:
                         raise
         self.conn.execute("CREATE INDEX IF NOT EXISTS conversation_thread_turns ON conversation(thread_id, id)")
+        if "pinned_model" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation_threads)")}:
+            try:
+                self.conn.execute("ALTER TABLE conversation_threads ADD COLUMN pinned_model TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                if "pinned_model" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation_threads)")}:
+                    raise
         if "local_time" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
             try:
                 self.conn.execute("ALTER TABLE jobs ADD COLUMN local_time TEXT NOT NULL DEFAULT ''")
@@ -465,9 +471,24 @@ class Memory:
 
     def get_thread(self, thread_id: int) -> dict | None:
         if thread_id == 0:
-            return {"id": 0, "title": "Inbox", "pinned": 0}
+            return {"id": 0, "title": "Inbox", "pinned": 0, "pinned_model": ""}
         row = self.conn.execute("SELECT * FROM conversation_threads WHERE id=?", (thread_id,)).fetchone()
         return dict(row) if row else None
+
+    def set_thread_model(self, thread_id: int, model_spec: str) -> dict | None:
+        if not thread_id:
+            return None
+        clean = str(model_spec or "").strip()[:120]
+        with self.conn:
+            self.conn.execute(
+                "UPDATE conversation_threads SET pinned_model=? WHERE id=?",
+                (clean, thread_id),
+            )
+        return self.get_thread(thread_id)
+
+    def get_thread_model(self, thread_id: int) -> str:
+        t = self.get_thread(thread_id) if thread_id else None
+        return str((t or {}).get("pinned_model") or "")
 
     def active_conversation(self) -> int:
         row = self.conn.execute("SELECT thread_id FROM companion_session WHERE id=1").fetchone()

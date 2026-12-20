@@ -291,8 +291,50 @@ class SecondBrain:
             self._mem_conn.row_factory = sqlite3.Row
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            self._init_fts(conn)
         if seed:
             self._seed_once()
+
+    def _init_fts(self, conn: sqlite3.Connection) -> None:
+        """Enable SQLite FTS5 full-text search when compiled in (fallback to keyword scoring)."""
+        self._has_fts = False
+        try:
+            conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS domain_entries_fts USING fts5("
+                "entry_id UNINDEXED, domain, title, tags, content)"
+            )
+            self._has_fts = True
+            # Backfill index once if entries exist without FTS rows
+            n_entries = int(conn.execute("SELECT COUNT(*) FROM domain_entries").fetchone()[0])
+            n_fts = int(conn.execute("SELECT COUNT(*) FROM domain_entries_fts").fetchone()[0])
+            if n_entries != n_fts:
+                conn.execute("DELETE FROM domain_entries_fts")
+                conn.execute(
+                    "INSERT INTO domain_entries_fts(entry_id, domain, title, tags, content) "
+                    "SELECT id, domain, title, tags, content FROM domain_entries"
+                )
+        except sqlite3.OperationalError:
+            self._has_fts = False
+
+    def _sync_fts(self, conn: sqlite3.Connection, entry_id: int, domain: str, title: str, tags: str, content: str) -> None:
+        if not getattr(self, "_has_fts", False):
+            return
+        try:
+            conn.execute("DELETE FROM domain_entries_fts WHERE entry_id=?", (int(entry_id),))
+            conn.execute(
+                "INSERT INTO domain_entries_fts(entry_id, domain, title, tags, content) VALUES (?,?,?,?,?)",
+                (int(entry_id), domain, title, tags, content),
+            )
+        except sqlite3.OperationalError:
+            pass
+
+    def _delete_fts(self, conn: sqlite3.Connection, entry_id: int) -> None:
+        if not getattr(self, "_has_fts", False):
+            return
+        try:
+            conn.execute("DELETE FROM domain_entries_fts WHERE entry_id=?", (int(entry_id),))
+        except sqlite3.OperationalError:
+            pass
 
     @contextmanager
     def _connect(self):
@@ -408,6 +450,7 @@ class SecondBrain:
                      str(source or "user")[:120], conf, str(status or "active")[:40], now, now),
                 )
                 entry_id = int(cur.lastrowid)
+            self._sync_fts(conn, entry_id, dom, clean_title, clean_tags, clean_content)
         return entry_id
 
     def get(self, entry_id: int) -> dict | None:
@@ -421,6 +464,7 @@ class SecondBrain:
         eid = int(entry_id)
         with self._connect() as conn:
             conn.execute("DELETE FROM domain_links WHERE from_id=? OR to_id=?", (eid, eid))
+            self._delete_fts(conn, eid)
             cur = conn.execute("DELETE FROM domain_entries WHERE id=?", (eid,))
             return cur.rowcount > 0
 
@@ -516,22 +560,41 @@ class SecondBrain:
         matched_domains = [_normalize_domain(domain)] if domain else detect_domains(query)
         preferred = {_normalize_domain(d) for d in preferred_domains or ()}
         with self._connect() as conn:
+            fts_ids: list[int] = []
+            if q_terms and getattr(self, "_has_fts", False):
+                fts_q = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in q_terms[:8])
+                try:
+                    fts_rows = conn.execute(
+                        "SELECT entry_id FROM domain_entries_fts WHERE domain_entries_fts MATCH ? "
+                        "ORDER BY bm25(domain_entries_fts) LIMIT 80",
+                        (fts_q,),
+                    ).fetchall()
+                    fts_ids = [int(r[0]) for r in fts_rows]
+                except sqlite3.OperationalError:
+                    fts_ids = []
             if domain:
                 rows = conn.execute(
                     "SELECT * FROM domain_entries WHERE domain=? ORDER BY updated_at DESC LIMIT 200",
                     (_normalize_domain(domain),),
                 ).fetchall()
+            elif fts_ids:
+                placeholders = ",".join("?" for _ in fts_ids)
+                rows = conn.execute(
+                    f"SELECT * FROM domain_entries WHERE id IN ({placeholders})",
+                    tuple(fts_ids),
+                ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT * FROM domain_entries ORDER BY updated_at DESC LIMIT 300"
                 ).fetchall()
+        fts_bonus = {eid: max(0.5, 2.5 - idx * 0.08) for idx, eid in enumerate(fts_ids)}
         scored: list[tuple[float, dict]] = []
         for raw in rows:
             item = dict(raw)
             title = str(item["title"]).lower()
             tags = str(item["tags"]).lower()
             body = str(item["content"]).lower()
-            score = 0.0
+            score = fts_bonus.get(int(item["id"]), 0.0)
             if item["domain"] in matched_domains:
                 score += 2.0
             if item["domain"] in preferred:
@@ -612,6 +675,41 @@ class SecondBrain:
                 for r in conn.execute("SELECT * FROM domain_links ORDER BY from_id, to_id").fetchall()
             ]
         return {"format": "zeno-second-brain-v1", "entries": entries, "links": links}
+
+    def export_obsidian_vault(self, out_dir: Path | str | None = None) -> dict:
+        """Export Second Brain entries as Obsidian-compatible Markdown notes with YAML frontmatter."""
+        target = Path(out_dir) if out_dir is not None else DATA_DIR / "reports" / "obsidian-vault"
+        target.mkdir(parents=True, exist_ok=True)
+        entries = self.list_entries(limit=200)
+        written = 0
+        for e in entries:
+            dom_dir = target / _normalize_domain(str(e.get("domain") or "general"))
+            dom_dir.mkdir(parents=True, exist_ok=True)
+            slug = re.sub(r"[^a-z0-9]+", "-", str(e.get("title") or "note").lower()).strip("-")[:56] or f"note-{e['id']}"
+            note_path = dom_dir / f"{e['id']}-{slug}.md"
+            tags_list = [t.strip() for t in str(e.get("tags") or "").split(",") if t.strip()]
+            yaml_tags = ", ".join(tags_list)
+            linked = self.neighbors(int(e["id"]))
+            links_md = ""
+            if linked:
+                links_md = "\n\n## Linked Notes\n" + "\n".join(
+                    f"- [[{n['id']}-{re.sub(r'[^a-z0-9]+', '-', str(n['title']).lower()).strip('-')[:56]}|{n['title']}]] ({n['relation']})"
+                    for n in linked
+                )
+            frontmatter = (
+                "---\n"
+                f"id: {e['id']}\n"
+                f"domain: {e['domain']}\n"
+                f"kind: {e['kind']}\n"
+                f"status: {e['status']}\n"
+                f"tags: [{yaml_tags}]\n"
+                "---\n\n"
+            )
+            title_clean = str(e["title"]).strip()
+            body = str(e["content"]).strip()
+            note_path.write_text(f"{frontmatter}# {title_clean}\n\n{body}{links_md}\n", encoding="utf-8")
+            written += 1
+        return {"ok": True, "path": str(target), "count": written}
 
     def format_markdown(self, domain: str | None = None) -> str:
         entries = self.list_entries(domain=domain, limit=200)

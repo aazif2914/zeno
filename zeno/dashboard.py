@@ -310,6 +310,53 @@ def make_handler(brain):
                 return self._json({"system": system_status(), "pending_approvals": len(m.pending_approvals()),
                                    "proactive": proactive_suggestions(m), "revenue_series": _revenue(),
                                    "entities": graph.get("entities", [])})
+            if u.path == "/api/doctor":
+                if not self._require_token("Reload the dashboard to run diagnostics."):
+                    return None
+                from .doctor import run_doctor
+
+                data_dir = m.db_path.parent if str(m.db_path) != ":memory:" else None
+                return self._json(run_doctor(brain, data_dir=data_dir))
+            if u.path == "/api/recipes":
+                if not self._require_token("Reload the dashboard to view recipes."):
+                    return None
+                from .recipes import list_recipes
+
+                return self._json({"recipes": list_recipes()})
+            if u.path == "/api/artifacts":
+                if not self._require_token("Reload the dashboard to view artifacts."):
+                    return None
+                from .backup import list_artifacts
+
+                data_dir = m.db_path.parent if str(m.db_path) != ":memory:" else None
+                return self._json({"artifacts": list_artifacts(data_dir) if data_dir else []})
+            if u.path == "/api/profiles":
+                if not self._require_token("Reload the dashboard to view profiles."):
+                    return None
+                from .profiles import list_profiles
+
+                data_dir = m.db_path.parent if str(m.db_path) != ":memory:" else None
+                return self._json(list_profiles(data_dir=data_dir))
+            if u.path == "/api/update-check":
+                if not self._require_token("Reload the dashboard to check updates."):
+                    return None
+                from .updater import check_for_update
+
+                return self._json(check_for_update())
+            if u.path == "/api/utilities/news":
+                if not self._require_token("Reload the dashboard to fetch news."):
+                    return None
+                from .utilities import news_headlines
+
+                topic = parse_qs(u.query).get("topic", ["world"])[0][:60]
+                return self._json(news_headlines(topic, limit=6))
+            if u.path == "/api/utilities/define":
+                if not self._require_token("Reload the dashboard to look up terms."):
+                    return None
+                from .utilities import define_word
+
+                word = parse_qs(u.query).get("word", [""])[0][:60]
+                return self._json(define_word(word))
             if u.path == "/api/autostart":
                 from .autostart import status
                 return self._json(status())
@@ -616,6 +663,76 @@ def make_handler(brain):
                 pack = str(body.get("pack") or "default").strip().lower()
                 added = brain.second_brain.seed_pack(pack)
                 return self._json({"ok": True, "added": added, "stats": brain.second_brain.stats()})
+            if path == "/api/recipes/run":
+                from .recipes import run_recipe
+
+                res = run_recipe(str(body.get("id") or ""), brain)
+                return self._json(res, 200 if res.get("ok") else 400)
+            if path == "/api/profiles/create":
+                from .profiles import create_profile, list_profiles
+
+                data_dir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+                try:
+                    res = create_profile(
+                        str(body.get("slug") or ""),
+                        str(body.get("label") or ""),
+                        str(body.get("mode") or "default"),
+                        data_dir=data_dir,
+                    )
+                    return self._json({**res, "profiles": list_profiles(data_dir=data_dir)}, 201)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/profiles/use":
+                from .profiles import list_profiles, set_active_profile
+
+                data_dir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+                try:
+                    res = set_active_profile(str(body.get("slug") or ""), data_dir=data_dir)
+                    return self._json({**res, "profiles": list_profiles(data_dir=data_dir)}, 200 if res.get("ok") else 404)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/threads/model":
+                tid = body.get("thread_id")
+                model_spec = str(body.get("model") or "").strip()[:120]
+                if type(tid) is not int or tid < 1:
+                    return self._json({"error": "Select a saved conversation thread."}, 400)
+                updated = brain.memory.set_thread_model(tid, model_spec)
+                if not updated:
+                    return self._json({"error": "Conversation not found."}, 404)
+                return self._json({"ok": True, "thread": updated})
+            if path == "/api/export/obsidian":
+                if str(brain.memory.db_path) == ":memory:":
+                    return self._json({"ok": False, "error": "Requires file-backed database."}, 400)
+                out_dir = brain.memory.db_path.parent / "reports" / "obsidian-vault"
+                return self._json(brain.second_brain.export_obsidian_vault(out_dir))
+            if path == "/api/export/jsonl":
+                from .utilities import export_training_jsonl
+
+                if str(brain.memory.db_path) == ":memory:":
+                    return self._json({"ok": False, "error": "Requires file-backed database."}, 400)
+                fmt = str(body.get("format") or "alpaca").strip().lower()
+                if fmt not in ("alpaca", "sharegpt"):
+                    fmt = "alpaca"
+                turns: list[dict] = []
+                for item in brain.memory.recent_turns(limit=200):
+                    turns.append({"role": "user", "content": item.get("text", "")})
+                    turns.append({"role": "assistant", "content": item.get("reply", "")})
+                res = export_training_jsonl(turns, fmt=fmt, out_dir=brain.memory.db_path.parent / "reports")
+                return self._json(res, 201)
+            if path == "/api/utilities/uptime":
+                from .utilities import check_site_uptime
+
+                res = check_site_uptime(str(body.get("url") or ""))
+                return self._json(res, 200 if res.get("ok") else 400)
+            if path == "/api/utilities/audio-brief":
+                from .modes import active_mode_id
+                from .utilities import export_audio_brief
+
+                if str(brain.memory.db_path) == ":memory:":
+                    return self._json({"ok": False, "error": "Requires file-backed database."}, 400)
+                raw_text = str(body.get("text") or "").strip() or brain.suite.briefing_text(active_mode_id(), second_brain=brain.second_brain)
+                res = export_audio_brief(raw_text, title=str(body.get("title") or "zeno-audio-brief"), out_dir=brain.memory.db_path.parent / "reports")
+                return self._json(res, 201 if res.get("ok") else 400)
             if path == "/api/suite/deal":
                 try:
                     did = brain.suite.deal_add(

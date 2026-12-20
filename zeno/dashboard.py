@@ -117,6 +117,23 @@ def make_handler(brain):
                     return None
                 from .initiative import suggestion
                 return self._json({"notice": suggestion(m)})
+            if u.path == "/api/patterns":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .insights import analyze_patterns
+
+                return self._json(analyze_patterns(brain.suite))
+            if u.path == "/api/brief":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .modes import active_mode_id
+
+                mid = active_mode_id()
+                return self._json({"mode": mid, "text": brain.suite.briefing_text(mid, second_brain=brain.second_brain)})
+            if u.path == "/api/decisions":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                return self._json({"decisions": brain.suite.decision_list(limit=30), "due": brain.suite.decision_due()})
             if u.path == "/api/mode":
                 if not self._require_token("Reload the dashboard."):
                     return None
@@ -521,6 +538,61 @@ def make_handler(brain):
                     return self._json(operate(brain.memory, path.removeprefix("/api/studio/"), body))
                 except (ValueError, OSError) as error:
                     return self._json({"error": str(error)}, 400)
+            if path == "/api/ingest/auto":
+                from .ingest_router import auto_ingest
+
+                res = auto_ingest(
+                    str(body.get("text") or ""),
+                    filename=str(body.get("filename") or ""),
+                    subject=str(body.get("subject") or "General"),
+                    second_brain=brain.second_brain,
+                    suite=brain.suite,
+                )
+                return self._json(res, 200 if res.get("ok") else 400)
+            if path == "/api/council":
+                from .council import run_council
+                from .modes import get_mode
+
+                res = run_council(
+                    str(body.get("topic") or ""),
+                    second_brain=brain.second_brain,
+                    preferred_domains=get_mode().domains,
+                )
+                return self._json(res, 200 if res.get("ok") else 503)
+            if path == "/api/decisions":
+                try:
+                    did = brain.suite.decision_add(
+                        str(body.get("title") or ""),
+                        str(body.get("rationale") or ""),
+                        str(body.get("expected_outcome") or ""),
+                        str(body.get("review_date") or ""),
+                        str(body.get("domain") or "business"),
+                    )
+                    return self._json({"ok": True, "id": did}, 201)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/decisions/review":
+                try:
+                    updated = brain.suite.decision_review(
+                        int(body.get("id") or 0),
+                        str(body.get("actual_outcome") or ""),
+                        second_brain=brain.second_brain,
+                    )
+                    return self._json({"ok": bool(updated), "decision": updated}, 200 if updated else 404)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/print/export":
+                from .printable import export_printable_html
+
+                title = str(body.get("title") or "Zeno Document").strip()
+                content = str(body.get("body") or "").strip()
+                subtitle = str(body.get("subtitle") or "").strip()
+                if not content:
+                    return self._json({"error": "Provide text to export."}, 400)
+                if str(brain.memory.db_path) == ":memory:":
+                    return self._json({"ok": True, "name": "preview.html"})
+                res = export_printable_html(title, content, subtitle=subtitle, out_dir=brain.memory.db_path.parent / "reports")
+                return self._json(res, 201)
             if path == "/api/mode":
                 from .modes import list_modes_payload, set_active_mode
 

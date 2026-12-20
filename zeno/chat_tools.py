@@ -282,6 +282,64 @@ CHAT_TOOLS: list[dict] = [
             "required": ["section"],
         },
     },
+    {
+        "name": "council_review",
+        "description": "Run a 3-angle Council review (Operator, Growth, Risk) grounded in the Second Brain.",
+        "parameters": {
+            "type": "object",
+            "properties": {"topic": {"type": "string", "description": "Decision or question to analyze."}},
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "mode_briefing",
+        "description": "Get a short spoken-friendly briefing tailored to the active workspace mode.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "weekly_patterns",
+        "description": "Run local Time Machine analytics over deals, trades, flashcards, and decisions.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "decision_log",
+        "description": "Log a decision for future outcome review or list open decisions.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "add or list."},
+                "title": {"type": "string", "description": "Decision title (for add)."},
+                "rationale": {"type": "string", "description": "Why this decision was made."},
+                "expected_outcome": {"type": "string", "description": "Expected result."},
+                "review_date": {"type": "string", "description": "YYYY-MM-DD review date."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "start_simulator",
+        "description": "Start an interactive voice/text exam viva, founder pitch, or parent-Q&A simulator.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "description": "exam, pitch, or parent."},
+                "topic": {"type": "string", "description": "Topic to practice."},
+            },
+            "required": ["kind"],
+        },
+    },
+    {
+        "name": "auto_ingest",
+        "description": "Auto-classify and import pasted CSV attendance, trade CSV, study notes, school notice, or URL.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Raw content to classify and import."},
+                "subject": {"type": "string", "description": "Optional subject label for study notes."},
+            },
+            "required": ["text"],
+        },
+    },
 ]
 
 _TOOL_INTENT_RE = re.compile(
@@ -294,7 +352,8 @@ _TOOL_INTENT_RE = re.compile(
     r"ecommerce|e-commerce|ecom|shopify|woocommerce|store|product|margin|profit|markup|"
     r"breakeven|marketing|ad|ads|campaign|funnel|seo|business|playbook|sop|second brain|brain2|"
     r"mode|crm|deal|deals|pipeline|follow-?up|school|circular|notice|lesson|attendance|"
-    r"flashcard|flashcards|quiz|exam|exams|assignment|study|report|backup)\b",
+    r"flashcard|flashcards|quiz|exam|exams|assignment|study|report|backup|"
+    r"council|brief|briefing|pattern|patterns|decision|decisions|sim|simulator|viva|pitch|ingest)\b",
     re.I,
 )
 
@@ -575,4 +634,51 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
             return body
         res = export_report_markdown(f"Zeno {sec.title()} Report", body, out_dir=brain.memory.db_path.parent / "reports")
         return f"Report saved to {res['path']} ({res['bytes']} bytes)."
+    if name == "council_review":
+        from .council import run_council
+        from .modes import get_mode
+
+        res = run_council(str(args.get("topic") or ""), second_brain=brain.second_brain, preferred_domains=get_mode().domains)
+        return res["reply"] if res.get("ok") else str(res.get("detail") or "Council unavailable.")
+    if name == "mode_briefing":
+        from .modes import active_mode_id
+
+        return brain.suite.briefing_text(active_mode_id(), second_brain=brain.second_brain)
+    if name == "weekly_patterns":
+        from .insights import analyze_patterns
+
+        return analyze_patterns(brain.suite)["summary"]
+    if name == "decision_log":
+        act = str(args.get("action") or "list").strip().lower()
+        if act == "add":
+            try:
+                did = brain.suite.decision_add(
+                    str(args.get("title") or ""),
+                    str(args.get("rationale") or ""),
+                    str(args.get("expected_outcome") or ""),
+                    str(args.get("review_date") or ""),
+                )
+                return f"Decision #{did} logged."
+            except ValueError as exc:
+                return str(exc)
+        rows = brain.suite.decision_list(limit=15)
+        if not rows:
+            return "No decisions logged yet."
+        return "\n".join(f"- #{d['id']} [{d['status']}] {d['title']} (review: {d['review_date'] or 'unset'})" for d in rows)
+    if name == "start_simulator":
+        return brain.simulator.start(
+            str(args.get("kind") or "exam"),
+            str(args.get("topic") or ""),
+            second_brain=brain.second_brain,
+        )
+    if name == "auto_ingest":
+        from .ingest_router import auto_ingest
+
+        res = auto_ingest(
+            str(args.get("text") or ""),
+            subject=str(args.get("subject") or "General"),
+            second_brain=brain.second_brain,
+            suite=brain.suite,
+        )
+        return str(res.get("detail") or "Could not ingest content.")
     return f"Unknown tool: {name}"

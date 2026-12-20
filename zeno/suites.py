@@ -81,6 +81,18 @@ CREATE TABLE IF NOT EXISTS assignments (
     notes TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain TEXT NOT NULL DEFAULT 'business',
+    title TEXT NOT NULL,
+    rationale TEXT NOT NULL DEFAULT '',
+    expected_outcome TEXT NOT NULL DEFAULT '',
+    review_date TEXT NOT NULL DEFAULT '',
+    actual_outcome TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at REAL NOT NULL,
+    reviewed_at REAL
+);
 """
 
 
@@ -553,6 +565,128 @@ class WorkspaceSuite:
                     (lim,),
                 ).fetchall()
         return [dict(r) for r in rows]
+
+    # ── Decision Log & Outcome Review ───────────────────────────────────────
+
+    def decision_add(
+        self,
+        title: str,
+        rationale: str = "",
+        expected_outcome: str = "",
+        review_date: str = "",
+        domain: str = "business",
+    ) -> int:
+        clean_title = (title or "").strip()[:180]
+        if not clean_title:
+            raise ValueError("Decision title is required.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO decisions(domain, title, rationale, expected_outcome, review_date, status, created_at) "
+                "VALUES (?,?,?,?,?,'open',?)",
+                ((domain or "business").strip().lower()[:40], clean_title,
+                 (rationale or "").strip()[:600], (expected_outcome or "").strip()[:400],
+                 (review_date or "").strip()[:20], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def decision_list(self, status: str | None = None, limit: int = 30) -> list[dict]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM decisions WHERE status=? ORDER BY created_at DESC LIMIT ?",
+                    (status.strip().lower(), lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM decisions ORDER BY created_at DESC LIMIT ?", (lim,)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def decision_due(self, today: str | None = None) -> list[dict]:
+        cutoff = today or date.today().isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM decisions WHERE status='open' AND review_date != '' "
+                "AND review_date <= ? ORDER BY review_date ASC",
+                (cutoff,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def decision_review(self, decision_id: int, actual_outcome: str, *, second_brain=None) -> dict | None:
+        outcome = (actual_outcome or "").strip()[:800]
+        if not outcome:
+            raise ValueError("Outcome summary is required.")
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM decisions WHERE id=?", (int(decision_id),)).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                "UPDATE decisions SET actual_outcome=?, status='reviewed', reviewed_at=? WHERE id=?",
+                (outcome, time.time(), int(decision_id)),
+            )
+            updated = dict(conn.execute("SELECT * FROM decisions WHERE id=?", (int(decision_id),)).fetchone())
+        if second_brain is not None:
+            try:
+                second_brain.save(
+                    domain=updated["domain"] or "business",
+                    kind="insight",
+                    title=f"Decision lesson: {updated['title']}"[:160],
+                    content=(
+                        f"Decision: {updated['title']}\n"
+                        f"Expected: {updated['expected_outcome'] or 'n/a'}\n"
+                        f"Actual outcome: {outcome}"
+                    ),
+                    tags="decision-log,lesson",
+                    source="decision-review",
+                )
+            except Exception:
+                pass
+        return updated
+
+    # ── Mode-Aware Briefing ─────────────────────────────────────────────────
+
+    def briefing_text(self, mode_id: str = "default", second_brain=None) -> str:
+        key = (mode_id or "default").strip().lower()
+        if key == "business":
+            ds = self.deal_summary()
+            due = self.deal_due()
+            due_part = f" Top follow-up: {due[0]['name']}." if due else ""
+            rev_due = self.decision_due()
+            dec_part = f" {len(rev_due)} decision review(s) due." if rev_due else ""
+            return (
+                f"Business briefing: {ds['total']} deal(s) tracked, open pipeline {ds['open_value']}, "
+                f"won {ds['won_value']}, {ds['due_today']} follow-up(s) due today.{due_part}{dec_part}"
+            )
+        if key == "trader":
+            js = self.journal_stats()
+            return (
+                f"Trading briefing: {js['open']} open trade(s), {js['closed']} closed, "
+                f"win rate {js['win_rate_pct']}%, net PnL {js['net_pnl']}. "
+                "Size your risk before every entry."
+            )
+        if key == "school":
+            notices = self.notice_list(limit=30)
+            drafts = sum(1 for n in notices if n.get("status") == "draft")
+            return (
+                f"School briefing: {len(notices)} notice(s)/lesson plan(s) saved, "
+                f"{drafts} draft(s) waiting for review and approval."
+            )
+        if key == "student":
+            cs = self.card_stats()
+            exams = self.assignment_list(include_done=False, limit=10)
+            next_exam = f" Next up: {exams[0]['subject']} — {exams[0]['title']}." if exams else ""
+            return (
+                f"Study briefing: {cs['due']} flashcard(s) due now, {cs['mastered']} mastered, "
+                f"{len(exams)} pending exam(s)/assignment(s).{next_exam}"
+            )
+        ds = self.deal_summary()
+        cs = self.card_stats()
+        js = self.journal_stats()
+        return (
+            f"Daily briefing: {ds['due_today']} business follow-up(s) due, "
+            f"{js['open']} open trade(s), {cs['due']} flashcard(s) due."
+        )
 
     # ── Reports ─────────────────────────────────────────────────────────────
 

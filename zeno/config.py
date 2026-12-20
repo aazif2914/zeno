@@ -119,6 +119,13 @@ def load_settings() -> dict:
     merged.setdefault("planner", "auto")
     merged.setdefault("critic_llm", False)
     merged.setdefault("active_mode", "default")
+    merged.setdefault("desk_presets", {
+        "default": {"apps": [], "urls": [], "smart_home": []},
+        "business": {"apps": ["code"], "urls": [], "smart_home": []},
+        "trader": {"apps": [], "urls": [], "smart_home": []},
+        "school": {"apps": [], "urls": [], "smart_home": []},
+        "student": {"apps": [], "urls": [], "smart_home": []},
+    })
     merged.setdefault("broker", {})
     merged.setdefault("ads", {})
     return merged
@@ -163,7 +170,9 @@ def interaction_settings() -> dict:
             "learn_routines": block.get("learn_routines", False) is True,
             "early_speech": block.get("early_speech", True) is True,
             "prefer_ollama": block.get("prefer_ollama", False) is True,
-            "adaptive_context": block.get("adaptive_context", True) is True}
+            "adaptive_context": block.get("adaptive_context", True) is True,
+            "strict_docs": block.get("strict_docs", False) is True,
+            "sound_cues": block.get("sound_cues", False) is True}
 
 
 @_mutates_settings

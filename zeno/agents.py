@@ -102,6 +102,8 @@ COMMAND_AGENT_PREFIXES: tuple[tuple[str, str], ...] = (
     ("risk", "trader"), ("journal", "trader"),
     ("circular", "operator"), ("lesson", "operator"), ("notice", "operator"), ("attendance", "operator"),
     ("card", "memory"), ("exam", "memory"), ("report", "operator"), ("backup", "guardian"),
+    ("council", "critic"), ("patterns", "critic"), ("decision", "operator"),
+    ("sim", "memory"), ("auto ingest", "memory"), ("print", "creator"), ("desk setup", "operator"),
     ("ad plan", "marketer"), ("ad insights", "marketer"),
     ("code summary", "architect"), ("git check", "builder"), ("dev task", "builder"),
     ("deploy", "builder"),

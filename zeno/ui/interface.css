@@ -518,5 +518,11 @@ body[data-view=home] .topbar{background:#040915;border-color:#81b9f61a}
 .brain-pills{display:flex;flex-wrap:wrap;gap:7px}
 .optional-fields{margin-top:2px;font-size:12.5px;color:var(--muted)}
 .optional-fields>summary{cursor:pointer;margin-bottom:8px;color:var(--mint)}
+/* Mode-colored living presence orb & lab output */
+body[data-mode=business]{--accent:#6ee7b7;--signal:#34d399}
+body[data-mode=trader]{--accent:#fbbf24;--signal:#f59e0b}
+body[data-mode=school]{--accent:#7dd3fc;--signal:#38bdf8}
+body[data-mode=student]{--accent:#c4b5fd;--signal:#a78bfa}
+.lab-pre{white-space:pre-wrap;font:12.5px/1.5 var(--sans);margin:0}
 @media (max-width:560px){.setting-row-aligned{flex-direction:column;align-items:stretch;gap:10px}.setting-control{justify-content:flex-start;min-width:0}.setting-control .inline-select{max-width:220px}}
 @media (prefers-reduced-motion:reduce){.mode-card,.prompt-chip,.modes-tab{transition:none}}

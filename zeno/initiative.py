@@ -26,6 +26,17 @@ def attention(memory):
         if job["status"] in ("failed", "partial", "interrupted") and now - job["updated_at"] < 86400:
             return {"text": f"Workflow #{job['id']} needs a look. Open Workflows to review its last recorded steps.",
                     "view": "workflows"}
+    try:
+        from .suites import WorkspaceSuite
+
+        if str(memory.db_path) != ":memory:":
+            sp = memory.db_path.parent / "workspace_suite.sqlite3"
+            if sp.is_file():
+                due_dec = WorkspaceSuite(sp).decision_due()
+                if due_dec:
+                    return {"text": f"Decision review due: {mask_secrets(due_dec[0]['title'])[:120]}.", "view": "modes"}
+    except Exception:
+        pass
     return None
 
 

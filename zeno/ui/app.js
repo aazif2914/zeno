@@ -1720,8 +1720,63 @@ function setModesTab(tabId){
     const on=btn.dataset.mtab===tabId;
     btn.setAttribute('aria-selected',on?'true':'false');
   });
-  for(const k of ['tools','brain','backup']){
+  for(const k of ['tools','brain','lab','backup']){
     const panel=$('mpanel-'+k);if(panel)panel.hidden=(k!==tabId);
+  }
+  if(tabId==='lab')loadLab();
+}
+function playChime(){
+  if(!$('setting-sound-cues')||!$('setting-sound-cues').checked)return;
+  try{
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type='sine';osc.frequency.value=660;gain.gain.value=0.04;
+    osc.connect(gain);gain.connect(ctx.destination);
+    osc.start();osc.stop(ctx.currentTime+0.09);
+  }catch(_){}
+}
+async function loadLab(){
+  try{
+    const [ins,dec]=await Promise.all([
+      fetch('/api/patterns',{headers:modesHeaders()}).then(r=>r.json()),
+      fetch('/api/decisions',{headers:modesHeaders()}).then(r=>r.json())
+    ]);
+    renderLabPatterns(ins);renderDecisions(dec);
+  }catch(_){}
+}
+function renderLabPatterns(data){
+  const el=$('lab-patterns-out');if(!el)return;
+  el.replaceChildren();
+  const rows=(data&&data.insights)||[];
+  if(!rows.length){el.append(node('p','muted empty-note','No patterns yet — log a few deals, trades, or flashcards first.'));return;}
+  for(const i of rows){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    info.append(node('h4','',`[${i.area}] ${i.title}`),node('p','muted',i.detail));
+    row.append(info);el.append(row);
+  }
+}
+function renderDecisions(data){
+  const list=$('lab-decisions-list');if(!list)return;
+  list.replaceChildren();
+  const rows=(data&&data.decisions)||[];
+  if($('lab-dec-count'))$('lab-dec-count').textContent=rows.length+' logged';
+  if(!rows.length){list.append(node('p','muted empty-note','No decisions logged yet.'));return;}
+  for(const d of rows.slice(0,12)){
+    const row=node('div','suite-row'),info=node('div','suite-row-main');
+    info.append(node('h4','',`${d.title} (${d.status})`),node('p','muted',`Review: ${d.review_date||'unset'}${d.actual_outcome?' · Outcome: '+d.actual_outcome:''}`));
+    row.append(info);
+    if(d.status==='open'){
+      const rev=node('button','secondary compact-btn','Review');
+      rev.type='button';
+      rev.addEventListener('click',async()=>{
+        const actual=window.prompt('What actually happened with "'+d.title+'"?');
+        if(!actual)return;
+        const r=await fetch('/api/decisions/review',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:d.id,actual_outcome:actual})}).then(x=>x.json());
+        if(r.ok){setModesMsg('Lesson saved to Second Brain.');playChime();loadLab();}
+      });
+      row.append(rev);
+    }
+    list.append(row);
   }
 }
 function setActiveSuitePane(suiteId){
@@ -1792,13 +1847,14 @@ async function loadModes(keepSuite=false){
         card.append(head,node('span','mode-card-desc',m.tagline));
         card.addEventListener('click',async()=>{
           const res=await fetch('/api/mode',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({mode:m.id})}).then(r=>r.json());
-          if(res.ok){setModesMsg(m.label+' mode active.');modesCardRevealed=false;loadModes(false);}
+          if(res.ok){document.body.dataset.mode=m.id;playChime();setModesMsg(m.label+' mode active.');modesCardRevealed=false;loadModes(false);}
           else setModesMsg(res.error||'Could not switch mode.',true);
         });
         bar.append(card);
       }
     }
     if(cur){
+      document.body.dataset.mode=cur.id||'default';
       renderModeGuide(cur);
       if(!keepSuite)setActiveSuitePane(['business','trader','school','student'].includes(cur.id)?cur.id:'business');
     }
@@ -2061,7 +2117,32 @@ if($('suite-exam-form'))$('suite-exam-form').addEventListener('submit',async ev=
   const res=await fetch('/api/suite/assignment',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({subject:$('exam-subject').value||'General',title:$('exam-title').value,due_date:$('exam-due').value,priority:$('exam-priority').value})}).then(r=>r.json());
   if(res.ok){ev.target.reset();setModesMsg('Exam/assignment added.');loadModes(true);}else setModesMsg(res.error||'Could not add item.',true);
 });
-queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();connectEventStream();});
+if($('lab-brief-btn'))$('lab-brief-btn').addEventListener('click',async()=>{
+  const r=await fetch('/api/brief',{headers:modesHeaders()}).then(x=>x.json());
+  if($('lab-brief-out'))$('lab-brief-out').textContent=r.text||'No briefing available.';
+});
+if($('lab-patterns-btn'))$('lab-patterns-btn').addEventListener('click',async()=>{
+  renderLabPatterns(await fetch('/api/patterns',{headers:modesHeaders()}).then(x=>x.json()));
+});
+if($('lab-council-form'))$('lab-council-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const out=$('lab-council-out');if(out){out.hidden=false;out.textContent='Consulting Operator, Growth, and Risk…';}
+  const r=await fetch('/api/council',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({topic:$('lab-council-topic').value})}).then(x=>x.json());
+  if(out)out.textContent=r.ok?r.reply:(r.detail||'Council unavailable.');
+});
+if($('lab-ingest-form'))$('lab-ingest-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const r=await fetch('/api/ingest/auto',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({text:$('lab-ingest-text').value,subject:$('lab-ingest-subject').value||'General'})}).then(x=>x.json());
+  if($('lab-ingest-out'))$('lab-ingest-out').textContent=r.detail||r.error||'Done.';
+  if(r.ok){ev.target.reset();playChime();loadModes(true);}
+});
+if($('lab-dec-form'))$('lab-dec-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const r=await fetch('/api/decisions',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({title:$('dec-title').value,rationale:$('dec-why').value,expected_outcome:$('dec-expected').value,review_date:$('dec-date').value})}).then(x=>x.json());
+  if(r.ok){ev.target.reset();setModesMsg('Decision logged.');playChime();loadLab();}
+  else setModesMsg(r.error||'Could not save decision.',true);
+});
+queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();connectEventStream();fetch('/api/mode',{headers:modesHeaders()}).then(r=>r.json()).then(d=>{if(d&&d.active)document.body.dataset.mode=d.active;}).catch(()=>{});});
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);
 setInterval(()=>{if(!document.hidden&&!sseConnected){loadStatus();if(activeView==='home')loadReminders();}},30000);
 setInterval(()=>{if(!document.hidden&&!sseConnected&&activeView==='tools')loadJobs();},4000);

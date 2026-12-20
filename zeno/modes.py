@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .config import load_settings, _mutates_settings, _read_json, _write_settings, CONFIG_DIR
+from . import config as _cfg
+from .config import load_settings, _mutates_settings, _read_json, _write_settings
 
 
 @dataclass(frozen=True)
@@ -184,7 +185,7 @@ def set_active_mode(mode_id: str) -> Mode:
     resolved = resolve_mode(mode_id)
     if not resolved:
         raise ValueError("Choose one of: default, business, trader, school, or student.")
-    cfg = _read_json(CONFIG_DIR / "config.json")
+    cfg = _read_json(_cfg.CONFIG_DIR / "config.json")
     cfg["active_mode"] = resolved
     _write_settings(cfg)
     return MODES[resolved]

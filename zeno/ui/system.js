@@ -37,6 +37,8 @@ function paintOps(data){
   if(!opsSaving){
     for(const [id,key] of Object.entries(interactionControls))$(id).checked=interaction[key];
     if($('setting-adaptive'))$('setting-adaptive').checked=interaction.adaptive_context!==false;
+    if($('setting-strict-docs'))$('setting-strict-docs').checked=!!interaction.strict_docs;
+    if($('setting-sound-cues'))$('setting-sound-cues').checked=!!interaction.sound_cues;
     $('ops-local').disabled=interaction.local_only;
   }
   $('ops-profile').textContent=`${voiceName(voice.profile)} · ${voice.phase||'idle'}`;
@@ -76,6 +78,19 @@ if($('setting-adaptive')){
     }catch(error){input.checked=!wanted;notify(error.message);}
     finally{input.disabled=false;opsSaving=false;}
   });
+}
+for(const [sid,skey] of [['setting-strict-docs','strict_docs'],['setting-sound-cues','sound_cues']]){
+  if($(sid)){
+    $(sid).addEventListener('change',async event=>{
+      const input=event.currentTarget,wanted=input.checked;
+      input.disabled=true;opsSaving=true;
+      try{
+        const result=await api('/api/system-console/settings',{[skey]:wanted});
+        input.checked=!!result.interaction[skey];
+      }catch(error){input.checked=!wanted;notify(error.message);}
+      finally{input.disabled=false;opsSaving=false;}
+    });
+  }
 }
 setInterval(()=>{if(activeView==='system'&&!document.hidden)loadSystemConsole();},4500);
 

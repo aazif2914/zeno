@@ -118,6 +118,9 @@ class Brain:
         self.voice_profile: str | None = None
         self._emotion_state: dict | None = None
         self._last_emotion = "natural"
+        from .simulator import Simulator
+
+        self.simulator = Simulator()
 
     def _load_emotion_state(self) -> dict:
         from .emotion import decay_state, load_state
@@ -255,13 +258,32 @@ class Brain:
         system = load_system_prompt()
         if active_mode.prompt_hint:
             system = f"{system}\n\n{active_mode.prompt_hint}"
+        from .config import interaction_settings
+
+        strict_docs = (
+            interaction_settings().get("strict_docs", False)
+            and active_mode.id in ("school", "student")
+        )
         if use_screen:
+            coach_hint = (
+                "Compare what is visible on screen against any relevant saved rules, checklists, or "
+                "playbooks in SOURCES above, pointing out matches and gaps. "
+                if domain_sources else ""
+            )
             user_prompt = (
                 f"SOURCES:\n{block or '(none)'}\n\n"
                 f"SCREEN (vision):\n{screen_text or '(not captured)'}\n\n"
                 f"User: {user_text}\n\n"
-                "Answer using ONLY the sources/screen above. Cite [S#] tags. "
+                f"{coach_hint}Answer using ONLY the sources/screen above. Cite [S#] tags. "
                 "If the answer is not in them, say you do not have a source for it."
+            )
+        elif strict_docs:
+            user_prompt = (
+                f"SOURCES (strict document lock is ON):\n{block or '(none)'}\n\n"
+                f"User: {user_text}\n\n"
+                "STRICT DOCUMENT LOCK: Answer ONLY from the SOURCES above and cite [S#] tags. "
+                "If a date, fee, rule, or syllabus detail is missing from the sources, state clearly "
+                "that you do not have a source for it instead of guessing."
             )
         elif block:
             user_prompt = (
@@ -455,6 +477,104 @@ class Brain:
 
         if low in ("", "exit", "quit"):
             return "I’ll be here."
+        if self.simulator.active and low not in ("sim stop", "sim status", "stop simulator", "exit simulator"):
+            return self.simulator.answer(t, suite=self.suite)
+        if low in ("sim stop", "stop simulator", "exit simulator"):
+            return self.simulator.stop()
+        if low == "sim status":
+            return self.simulator.status()
+        if low.startswith("sim start"):
+            parts = t[9:].strip().split(None, 1)
+            sim_kind = parts[0] if parts else "exam"
+            sim_topic = parts[1] if len(parts) > 1 else ""
+            return self.simulator.start(sim_kind, sim_topic, second_brain=self.second_brain)
+        if low in ("brief me", "mode briefing", "daily brief"):
+            from .modes import active_mode_id
+
+            return self.suite.briefing_text(active_mode_id(), second_brain=self.second_brain)
+        if low.startswith("council "):
+            from .council import run_council
+            from .modes import get_mode
+
+            res = run_council(t[8:].strip(), second_brain=self.second_brain, preferred_domains=get_mode().domains)
+            return res["reply"] if res.get("ok") else str(res.get("detail") or "Council unavailable.")
+        if low in ("patterns", "time machine", "weekly insights"):
+            from .insights import analyze_patterns
+
+            return analyze_patterns(self.suite)["summary"]
+        if low == "decisions":
+            rows = self.suite.decision_list(limit=20)
+            if not rows:
+                return "No decisions logged yet. Use: decision add <title> | <why> | <expected> | <YYYY-MM-DD>"
+            return "\n".join(
+                f"• #{d['id']} [{d['status']}] {d['title']} (review: {d['review_date'] or 'unset'})"
+                for d in rows
+            )
+        if low.startswith("decision add "):
+            parts = [p.strip() for p in t[13:].split("|")]
+            if not parts or not parts[0]:
+                return "Usage: decision add <title> | <why> | <expected> | <YYYY-MM-DD>"
+            try:
+                did = self.suite.decision_add(
+                    parts[0],
+                    parts[1] if len(parts) > 1 else "",
+                    parts[2] if len(parts) > 2 else "",
+                    parts[3] if len(parts) > 3 else "",
+                )
+                return f"Decision #{did} logged: {parts[0]}."
+            except ValueError as exc:
+                return str(exc)
+        if low.startswith("decision review "):
+            parts = [p.strip() for p in t[16:].split("|", 1)]
+            if len(parts) < 2 or not parts[0].isdigit():
+                return "Usage: decision review <id> | <actual outcome>"
+            updated = self.suite.decision_review(int(parts[0]), parts[1], second_brain=self.second_brain)
+            if not updated:
+                return f"Decision #{parts[0]} not found."
+            return f"Decision #{updated['id']} reviewed and lesson saved to Second Brain."
+        if low.startswith("auto ingest "):
+            from .ingest_router import auto_ingest
+
+            res = auto_ingest(t[12:].strip(), second_brain=self.second_brain, suite=self.suite)
+            return str(res.get("detail") or "Could not ingest content.")
+        if low.startswith("print notice "):
+            from .printable import export_printable_html
+
+            nid = t[13:].strip()
+            if not nid.isdigit():
+                return "Usage: print notice <id>"
+            rows = [n for n in self.suite.notice_list(limit=100) if n["id"] == int(nid)]
+            if not rows:
+                return f"Notice #{nid} not found."
+            n = rows[0]
+            out_dir = self.memory.db_path.parent / "reports" if str(self.memory.db_path) != ":memory:" else None
+            res = export_printable_html(n["title"], n["body"], subtitle=f"To: {n['audience']}", out_dir=out_dir)
+            return f"Printable HTML saved: {res['path']}"
+        if low == "print study" or low.startswith("print study "):
+            from .printable import export_printable_html
+
+            subj = t[11:].strip() or None
+            cards = self.suite.card_due(subject=subj, limit=50)
+            body = "\n".join(f"Q: {c['question']}\nA: {c['answer']}\n" for c in cards) or "No study cards found."
+            out_dir = self.memory.db_path.parent / "reports" if str(self.memory.db_path) != ":memory:" else None
+            res = export_printable_html(f"Study Sheet — {subj or 'All Subjects'}", body, out_dir=out_dir)
+            return f"Printable study sheet saved: {res['path']}"
+        if low == "desk setup" or low.startswith("desk setup "):
+            from .modes import active_mode_id, resolve_mode
+
+            req_mode = resolve_mode(t[10:].strip()) if low.startswith("desk setup ") else None
+            mid = req_mode or active_mode_id()
+            preset = (load_settings().get("desk_presets") or {}).get(mid) or {}
+            apps = [str(a) for a in (preset.get("apps") or []) if str(a).strip()]
+            urls = [str(u) for u in (preset.get("urls") or []) if str(u).strip()]
+            if not apps and not urls:
+                return f"No Desk Autopilot apps/URLs configured for {mid} mode yet (set `desk_presets.{mid}` in config/config.json)."
+            detail = f"Run {mid} desk preset: apps={apps or 'none'}, urls={urls or 'none'}"
+            return self._request_approval("desktop_control", detail, {"do": "open_url", "url": urls[0]} if urls and not apps else {"do": "wait", "seconds": 0, "apps": apps, "urls": urls, "preset_mode": mid})
+        if m_auto := re.match(r"^every\s+(morning|evening|day|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(.+)$", t, re.I):
+            when_word, when_time, action_cmd = m_auto.group(1), m_auto.group(2).strip(), m_auto.group(3).strip()
+            detail = f"Save schedule: every {when_word} at {when_time} -> {action_cmd}"
+            return self._request_approval("automation_rule", detail, {"when": when_word.lower(), "time": when_time, "command": action_cmd})
         from .initiative import greeting, local_request
         local = local_request(self, t)
         if local is not None:
@@ -2555,11 +2675,37 @@ class Brain:
                 return f"Approved, but the post failed: {str(e)[:300]}"
         if kind == "desktop_control":
             from .hands import arrange_windows, describe_action, perform
+            if data.get("preset_mode"):
+                from .workstation import open_app
+                import webbrowser
+
+                launched = []
+                for app_name in (data.get("apps") or []):
+                    res = open_app(self.memory.resolve_app_alias(str(app_name)))
+                    launched.append(f"{app_name}: {'ok' if res.get('ok') else res.get('detail')}")
+                for url in (data.get("urls") or []):
+                    webbrowser.open(str(url))
+                    launched.append(str(url))
+                return f"Desk preset ({data['preset_mode']}): " + ", ".join(launched)
             if data.get("do") == "arrange":
                 r = arrange_windows(data.get("preset", ""))
                 return f"Workspace: {r['detail']}" if r["ok"] else f"Workspace failed: {r['detail']}"
             r = perform(data)
             return f"Desktop: {r['detail']}" if r["ok"] else f"Desktop action failed: {r['detail']}"
+        if kind == "automation_rule":
+            from datetime import datetime as _dt
+
+            raw_time = str(data.get("time") or "08:00").strip().lower().replace(" ", "")
+            norm_time = raw_time
+            for fmt in ("%I%p", "%I:%M%p", "%H:%M", "%H"):
+                try:
+                    norm_time = _dt.strptime(raw_time, fmt).strftime("%H:%M")
+                    break
+                except ValueError:
+                    continue
+            cmd = str(data.get("command") or "briefing").strip()
+            job_id = self.memory.add_job(cmd, 86400, local_time=norm_time)
+            return ActionResult(f"Scheduled rule #{job_id}: {cmd} @ {norm_time}.", "done")
         if kind == "kasa_switch":
             from .kasa_devices import contact
 

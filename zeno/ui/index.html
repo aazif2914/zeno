@@ -202,6 +202,7 @@
         <div class="modes-tabs" role="tablist" aria-label="Modes workspace sections">
           <button type="button" role="tab" id="mtab-tools" class="modes-tab" data-mtab="tools" aria-selected="true" aria-controls="mpanel-tools">Workspace Tools</button>
           <button type="button" role="tab" id="mtab-brain" class="modes-tab" data-mtab="brain" aria-selected="false" aria-controls="mpanel-brain">Second Brain <span class="tab-badge" id="sb-count">0</span></button>
+          <button type="button" role="tab" id="mtab-lab" class="modes-tab" data-mtab="lab" aria-selected="false" aria-controls="mpanel-lab">Insights &amp; Lab</button>
           <button type="button" role="tab" id="mtab-backup" class="modes-tab" data-mtab="backup" aria-selected="false" aria-controls="mpanel-backup">Reports &amp; Backup</button>
         </div>
 
@@ -419,6 +420,56 @@
           <div id="sb-entries" class="brain-grid" aria-live="polite"></div>
         </section>
 
+        <section id="mpanel-lab" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-lab" hidden>
+          <div class="modes-grid">
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Mode Briefing</h3><button type="button" class="secondary compact-btn" id="lab-brief-btn">Brief me</button></div>
+              <p id="lab-brief-out" class="muted">Click "Brief me" for a quick summary of your active mode.</p>
+              <div class="panel-head"><h3>Time Machine Patterns</h3><button type="button" class="secondary compact-btn" id="lab-patterns-btn">Scan patterns</button></div>
+              <div id="lab-patterns-out" class="suite-list"><p class="muted empty-note">Local analysis over your deals, trades, flashcards, and decisions.</p></div>
+            </div>
+            <div class="studio-panel suite-card">
+              <h3>Council Mode (3-Angle Review)</h3>
+              <p class="muted">Ask one tough question and get Operator, Growth, and Risk viewpoints in a single call.</p>
+              <form id="lab-council-form" class="studio-form clean-form">
+                <input id="lab-council-topic" required maxlength="300" placeholder="e.g. Raise pilot price by 20% for schools?">
+                <button type="submit" class="primary compact-btn">Ask Council</button>
+              </form>
+              <pre id="lab-council-out" class="calc-output lab-pre" hidden></pre>
+            </div>
+          </div>
+          <div class="modes-grid">
+            <div class="studio-panel suite-card">
+              <h3>Smart Paste &amp; Auto-Importer</h3>
+              <p class="muted">Paste attendance CSV (`Name,P|A|L`), trade CSV, `Q:/A:` study notes, a school notice, or a product link.</p>
+              <form id="lab-ingest-form" class="studio-form clean-form">
+                <textarea id="lab-ingest-text" rows="4" required maxlength="12000" placeholder="Alice,P&#10;Bob,A&#10;Cara,L"></textarea>
+                <div class="form-row-2">
+                  <input id="lab-ingest-subject" maxlength="80" placeholder="Subject (optional, for notes)">
+                  <button type="submit" class="primary compact-btn">Auto-detect &amp; import</button>
+                </div>
+              </form>
+              <p id="lab-ingest-out" class="muted" aria-live="polite"></p>
+            </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Decision Log &amp; Reviews</h3><span class="muted" id="lab-dec-count"></span></div>
+              <div id="lab-decisions-list" class="suite-list"></div>
+              <details class="collapsible-form">
+                <summary>+ Log a decision</summary>
+                <form id="lab-dec-form" class="studio-form clean-form">
+                  <input id="dec-title" required maxlength="180" placeholder="Decision title">
+                  <input id="dec-why" maxlength="400" placeholder="Why we decided this">
+                  <div class="form-row-2">
+                    <input id="dec-expected" maxlength="300" placeholder="Expected result">
+                    <input id="dec-date" type="date" aria-label="Review date">
+                  </div>
+                  <button type="submit" class="secondary compact-btn">Save decision</button>
+                </form>
+              </details>
+            </div>
+          </div>
+        </section>
+
         <section id="mpanel-backup" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-backup" hidden>
           <div class="modes-grid">
             <div class="studio-panel suite-card">
@@ -628,6 +679,16 @@
             <div class="setting-row-aligned">
               <div class="setting-copy"><h3>Adaptive context</h3><p class="muted">On: saves quota on free/local routes (4.5k chars) and uses 12k+ chars with API keys. Off: full 12k+ chars everywhere.</p></div>
               <div class="setting-control"><label class="switch"><input type="checkbox" id="setting-adaptive" aria-label="Adaptive context"><span></span></label></div>
+            </div>
+
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>Strict document lock</h3><p class="muted">In School &amp; Student modes, answer only from saved documents and flag anything unverified.</p></div>
+              <div class="setting-control"><label class="switch"><input type="checkbox" id="setting-strict-docs" aria-label="Strict document lock"><span></span></label></div>
+            </div>
+
+            <div class="setting-row-aligned">
+              <div class="setting-copy"><h3>Subtle sound cues</h3><p class="muted">Play a soft local chime when switching modes or finishing saved actions.</p></div>
+              <div class="setting-control"><label class="switch"><input type="checkbox" id="setting-sound-cues" aria-label="Subtle sound cues"><span></span></label></div>
             </div>
 
             <div class="setting-row-aligned">

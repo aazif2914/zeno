@@ -187,6 +187,16 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                         brain.memory.remember(fact, source=f"chat #{thread_id}", topic="user-profile")
                 except Exception:
                     pass
+                from .second_brain import SecondBrain
+
+                sb = getattr(brain, "second_brain", None)
+                if isinstance(sb, SecondBrain):
+                    try:
+                        learned = sb.auto_learn_from_turn(text, reply, source=f"chat #{thread_id}")
+                        if isinstance(learned, list) and learned:
+                            turn["second_brain_saved"] = learned
+                    except Exception:
+                        pass
         return turn
     finally:
         if delivery_stream:

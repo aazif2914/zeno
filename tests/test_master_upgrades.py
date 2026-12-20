@@ -156,6 +156,65 @@ class ContextSecondBrainMemoryTests(unittest.TestCase):
             finally:
                 sb.close()
 
+    def test_second_brain_auto_grows_from_chat_and_skips_noise(self):
+        with tempfile.TemporaryDirectory() as td:
+            sb = SecondBrain(Path(td) / "domain_brain.sqlite3", seed=True)
+            try:
+                before = sb.stats()["total"]
+                # Noise, pure questions, and secrets must never be stored
+                self.assertEqual(sb.auto_learn_from_turn("hi"), [])
+                self.assertEqual(sb.auto_learn_from_turn("What is my trading stop loss strategy?"), [])
+                self.assertEqual(sb.auto_learn_from_turn("My trading API key is sk-1234567890abcdef1234567890"), [])
+                # Real declarative domain knowledge grows entries + links
+                saved = sb.auto_learn_from_turn(
+                    "My trading rule is to never risk more than 1 percent per trade with a hard stop loss.",
+                    source="chat #4",
+                )
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0]["domain"], "trading")
+                self.assertEqual(sb.stats()["total"], before + 1)
+                self.assertGreaterEqual(sb.stats()["links"], 1)
+            finally:
+                sb.close()
+
+    def test_natural_greetings_dailybriefing_and_gone_key_cooldown(self):
+        from zeno import initiative
+        from zeno.brain import Brain
+        from zeno.providers import router
+        from zeno.providers.base import ProviderError
+
+        for pool in (initiative._GREETING_LINES, initiative._REPEAT_GREETING_LINES, initiative._HOW_LINES, initiative._INTRO_LINES):
+            for line in pool:
+                self.assertNotIn("Boss", line)
+                self.assertNotIn("Standing by here", line)
+                self.assertNotIn("Present and accounted for", line)
+
+        with tempfile.TemporaryDirectory() as td:
+            mem = Memory(Path(td) / "b.db")
+            try:
+                br = Brain(mem)
+                with patch("zeno.brain.build_briefing", return_value="Brief ready") as mb:
+                    self.assertEqual(br.handle("dailybriefing"), "Brief ready")
+                    self.assertTrue(mb.called)
+            finally:
+                mem.close()
+
+        router._cooldown.clear()
+        calls = {"n": 0}
+        def fake_direct(name, prompt, system=None, **kw):
+            calls["n"] += 1
+            raise ProviderError("gone", "nvidia HTTP 410")
+        with patch.object(router, "resolve_key", side_effect=lambda p: "fake-key-1234" if p == "nvidia" else ""), \
+             patch.object(router, "call_direct", side_effect=fake_direct), \
+             patch.object(router, "interaction_settings", return_value={"local_only": False, "prefer_ollama": False}):
+            with self.assertRaises(ProviderError):
+                router.call_brain("hello", mode="direct")
+            self.assertEqual(calls["n"], 1)
+            with self.assertRaises(ProviderError):
+                router.call_brain("hello again", mode="direct")
+            self.assertEqual(calls["n"], 1)  # cooled down, not retried!
+        router._cooldown.clear()
+
     def test_memory_thread_model_pinning(self):
         with tempfile.TemporaryDirectory() as td:
             mem = Memory(Path(td) / "zeno.db")

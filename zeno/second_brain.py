@@ -676,6 +676,85 @@ class SecondBrain:
             ]
         return {"format": "zeno-second-brain-v1", "entries": entries, "links": links}
 
+    def auto_learn_from_turn(
+        self,
+        user_text: str,
+        reply: str = "",
+        *,
+        source: str = "chat",
+    ) -> list[dict]:
+        """Automatically grow the Second Brain from substantive domain chats.
+
+        Captures strategies, rules, insights, metrics, decisions, SOPs, study
+        notes, and school policies mentioned in normal conversation, links them
+        to the newest related entry in the same domain, and skips secrets,
+        greetings, fragments, and pure questions.
+        """
+        raw = " ".join((user_text or "").split()).strip()
+        if len(raw) < 24 or len(raw) > 4000:
+            return []
+        try:
+            from .private_text import mask_secrets
+            if mask_secrets(raw) != raw:
+                return []
+        except Exception:
+            pass
+        # Skip pure questions with no declarative learning/rule statement
+        if raw.endswith("?") and len(raw.split(".")) <= 1:
+            return []
+        domains = detect_domains(raw)
+        if not domains:
+            return []
+        dom = domains[0]
+        signal_re = re.compile(
+            r"\b(?:my (?:strategy|rule|playbook|sop|plan|goal|policy|margin|target|setup|lesson|process)|"
+            r"i (?:learned|noticed|discovered|decided|prefer|always|never|use|risk|charge|price|sell|trade|study|teach)|"
+            r"we (?:decided|switched|launched|changed|set|policy|require|always|never)|"
+            r"remember (?:that|this)?|note (?:that|this)?|key (?:takeaway|rule|insight|metric|formula)|"
+            r"stop[- ]?loss|take[- ]?profit|win rate|risk[- ]reward|breakeven|roas|cac|ltv|"
+            r"deadline|exam (?:is|on)|circular|attendance|syllabus|chapter)\b",
+            re.I,
+        )
+        if not signal_re.search(raw):
+            return []
+        low = raw.lower()
+        if any(k in low for k in ("strategy", "setup", "entry", "breakout", "swing", "scalp")):
+            kind = "strategy"
+        elif any(k in low for k in ("rule", "always", "never", "stop loss", "stop-loss", "risk")):
+            kind = "rule"
+        elif any(k in low for k in ("policy", "circular", "require", "attendance")):
+            kind = "policy"
+        elif any(k in low for k in ("sop", "process", "checklist", "workflow")):
+            kind = "sop"
+        elif any(k in low for k in ("learned", "noticed", "discovered", "takeaway", "lesson")):
+            kind = "lesson"
+        else:
+            kind = "insight"
+
+        # Build a readable title from the leading words of the insight
+        words = [w.strip(" ,;:\"'") for w in raw.split() if w.strip(" ,;:\"'")]
+        title = " ".join(words[:7])
+        if len(title) > 72:
+            title = title[:69].rsplit(" ", 1)[0] + "..."
+        if not title:
+            return []
+        tags = ",".join(dict.fromkeys(["auto-learned", dom, kind, *_keywords(raw)[:4]]))
+        existing_same = self.list_entries(domain=dom, limit=1)
+        prev_id = int(existing_same[0]["id"]) if existing_same else 0
+        entry_id = self.save(
+            domain=dom,
+            kind=kind,
+            title=title[0].upper() + title[1:],
+            content=raw[:1200],
+            tags=tags,
+            source=str(source or "chat")[:120],
+            confidence=0.85,
+            status="active",
+        )
+        if prev_id and prev_id != entry_id:
+            self.link(prev_id, entry_id, "evolved_into")
+        return [{"id": entry_id, "domain": dom, "kind": kind, "title": title[0].upper() + title[1:]}]
+
     def export_obsidian_vault(self, out_dir: Path | str | None = None) -> dict:
         """Export Second Brain entries as Obsidian-compatible Markdown notes with YAML frontmatter."""
         target = Path(out_dir) if out_dir is not None else DATA_DIR / "reports" / "obsidian-vault"

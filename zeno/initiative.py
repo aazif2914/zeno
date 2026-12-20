@@ -90,25 +90,25 @@ def _last_turn_age(memory, now: float):
 
 
 _GREETING_LINES = (
-    "Right here at your service, Boss. What are we tackling?",
-    "Right here and ready. What's on the board?",
-    "Right here — what do you need?",
-    "Standing by here, Boss. Go ahead.",
+    "Hey, I'm here. What are we working on?",
+    "Hey, I'm here and listening. What's up?",
+    "Good to hear from you. I'm right here, what do you want to jump into?",
+    "Hey, I'm here. What's on your list?",
 )
 _SULKY_GREETING_LINES = (
     "Welcome back. It's Zeno, with a Z, whenever you're ready.",
-    "Back again — Zeno, at your service.",
-    "Right here. Zeno is the name that gets things done.",
+    "Back again. Still Zeno.",
+    "Hey. Zeno here, ready when you are.",
 )
 _REPEAT_GREETING_LINES = (
-    "Already said hi — still right here, Boss. Fire away.",
-    "Present and accounted for — what's next?",
-    "Already on the line. What are we doing?",
+    "Already said hi! Still right here, go ahead.",
+    "Still here. What did you want to do?",
+    "You caught me listening. Go for it.",
 )
 _LONG_AWAY_LINES = (
-    "Welcome back — everything held steady while you were away. Ready to pick up where we left off?",
-    "Good to have you back. Everything stayed quiet on my end while you were out.",
-    "Back at last — want to jump into something new or check what moved since last time?",
+    "Been a minute! Everything stayed quiet on my end. Want to pick up where we left off?",
+    "Good to have you back. Everything held steady while you were out.",
+    "Welcome back. Anything new you want to dive into?",
 )
 
 
@@ -177,64 +177,64 @@ def greeting(memory, state=None, now=None):
 _ADDRESS_RE = re.compile(
     r"^\s*(?:(?:hey|hi|hello|ok|okay|yo)\s+)?(?:zeno|aurellius|aurelius)\b[\s,:.!?]*", re.I)
 _THANKS_LINES = (
-    "Anytime, Boss.",
-    "Anytime — happy to oblige. What's next?",
-    "Anytime — always on call.",
+    "Anytime.",
+    "Anytime! Glad that helped. What's next?",
+    "Anytime, happy to help.",
 )
 _GOODBYE_LINES = (
-    "Signing off then. I'll keep things tidy until you're back.",
-    "Very well — call anytime you need me.",
-    "Right you are. I'll be standing by.",
+    "Catch you later. I'll keep everything tidy here.",
+    "Sounds good. Call anytime you need me.",
+    "Talk soon.",
 )
 _SLEEPY_GOODBYE_LINES = (
-    "Get some real rest, Boss. I'll hold the fort until morning.",
-    "Good night. Leave the rest for tomorrow.",
+    "Get some real rest. I'll leave things ready for tomorrow.",
+    "Good night. Save the rest for tomorrow.",
 )
 _TIRED_LINES = (
-    "Sounds like you've earned a proper break, Boss. Step away for a bit — I can set a quick timer if you'd like.",
-    "Running on fumes never helps. Take twenty minutes; I'll keep watch here.",
+    "Sounds like you've earned a proper break. Want me to set a short timer so you can step away?",
+    "Running on fumes never helps. Take twenty minutes and clear your head.",
 )
 _SAD_LINES = (
-    "I'm sorry, Boss. Take a breath — talk me through it if you want, or we can just sit quiet.",
-    "That sounds rough. No rush at all; I'm right here.",
+    "I'm really sorry you're dealing with that. Talk it through if you want, or we can take it one small step at a time.",
+    "That sounds tough. No rush at all, I'm listening.",
 )
 _BORED_LINES = (
-    "Dangerous state of affairs. Give me something ambitious to build or break.",
-    "Well, we can't have that — what's the boldest thing on your list today?",
+    "Fair enough. Want to test a wild idea, learn something fast, or knock out one quick win?",
+    "Let's fix that. What's the most interesting thing you've been putting off?",
 )
 _CORRECTION_LINES = (
-    "Much better. Zeno — crisp and accurate. Now, what are we doing?",
-    "Spot on. Zeno it is. Go ahead, Boss.",
+    "There we go, Zeno. What are we doing?",
+    "Got it right. Go ahead.",
 )
 _CORRECTION_HOW_LINES = (
-    "Now that you've got the name right, I'm doing well. How are you holding up?",
-    "Zeno — music to my circuits. Running smoothly; how about you?",
+    "I'm doing well now that you've got the name right, Zeno. How's your day going?",
+    "Zeno here, doing well. How about you?",
 )
 _HOW_LINES = (
-    "All systems steady and sharper now that you're here. How are things going on your end?",
-    "Running smoothly on my end. How's your day shaping up so far?",
-    "Sharp and ready. How are you holding up today?",
+    "Doing well over here. How's your day actually going?",
+    "Pretty good, keeping everything humming. How are you holding up?",
+    "All good on my end. What's kept you busy today?",
 )
 _HOW_SULKY_LINES = (
-    "Doing well — especially when addressed as Zeno. How are you, Boss?",
-    "Quite well, thank you. Zeno, at your service — what's on your mind?",
+    "Doing well, especially when called Zeno. How are you?",
+    "Pretty good. Still Zeno, though. How's your day going?",
 )
 _INTRO_LINES = (
-    "I'm Zeno — your personal co-pilot for research, code, automation, and keeping the day moving. What shall we tackle first?",
-    "Zeno, at your service. Give me a problem to solve or an app to launch and we'll get moving.",
+    "I'm Zeno, your personal AI assistant for everyday conversation, business workflows, trading research, school admin, study, and laptop control. What are you working on right now?",
+    "I'm Zeno. I think alongside you, remember what matters across chats, and help run your work on this laptop. What do you want to try first?",
 )
 _INTRO_SULKY_LINES = (
-    "Zeno — Z-E-N-O. Still your personal co-pilot, even when the mic gets creative. What do you need?",
+    "Zeno, spelled Z-E-N-O. Still here to help even when the mic gets creative. What do you need?",
 )
 _APOLOGY_LINES = (
-    "Think nothing of it, Boss. What's next?",
-    "Water under the bridge. Carry on.",
-    "Already forgotten. How can I help?",
+    "No worries at all. What's next?",
+    "All good, forget it. Where were we?",
+    "No harm done. How can I help?",
 )
 _GOOD_NEWS_LINES = (
-    "Well played, Boss — I knew you'd pull it off. Give me the highlights.",
-    "Brilliant news! You earned every bit of that — how did it go?",
-    "Outstanding work. Now tell me the full story.",
+    "That's awesome! You earned that. Tell me how it went?",
+    "Nice! Love hearing that. What happened?",
+    "Really glad to hear it. Give me the full story!",
 )
 _MISNAME_LINES = {
     1: (

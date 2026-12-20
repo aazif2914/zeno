@@ -191,7 +191,10 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         except Exception as error:
             errors.append("Ollama: offline model unavailable")
             if mode == "ollama":
-                raise ProviderError(getattr(error, "kind", "unavailable"), errors[-1]) from error
+                raise ProviderError(
+                    getattr(error, "kind", "unavailable"),
+                    "Ollama isn't running locally. Turn off Local-only in Settings or add an API key in Connections.",
+                ) from error
     def try_direct_keys() -> dict | None:
         for name in DIRECT_ORDER:
             key = resolve_key(name)
@@ -212,7 +215,13 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                         _cooldown[identity] = time.monotonic() + max(1, delay)
                     errors.append(f"{name}: rate limited")
                     continue
-                errors.append(f"{name}: API request failed")
+                if isinstance(error, ProviderError) and error.kind in ("auth", "gone"):
+                    if len(key) >= 8:
+                        with _route_lock:
+                            _cooldown[identity] = time.monotonic() + 600
+                    errors.append(mask_secrets(str(error))[:80])
+                    continue
+                errors.append(mask_secrets(str(error))[:80] if isinstance(error, ProviderError) else f"{name}: API request failed")
         return None
 
     direct_attempted = False

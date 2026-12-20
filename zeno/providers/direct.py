@@ -41,7 +41,12 @@ def _check_status(response, provider: str) -> None:
                     pass
         raise ProviderError("rate_limit", f"{provider} HTTP 429", retry_after_s=delay)
     if status >= 400:
-        kind = "auth" if status in (401, 403) else "unavailable"
+        if status in (401, 403):
+            kind = "auth"
+        elif status in (404, 410):
+            kind = "gone"
+        else:
+            kind = "unavailable"
         raise ProviderError(kind, f"{provider} HTTP {status}")
 
 

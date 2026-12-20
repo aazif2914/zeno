@@ -1755,7 +1755,9 @@ function setModesTab(tabId){
   for(const k of ['tools','brain','lab','backup']){
     const panel=$('mpanel-'+k);if(panel)panel.hidden=(k!==tabId);
   }
+  if(tabId==='brain')loadSecondBrainData().then(renderSecondBrain).catch(()=>{});
   if(tabId==='lab')loadLab();
+  if(tabId==='backup')fetch('/api/artifacts',{headers:modesHeaders()}).then(r=>r.json()).then(renderArtifacts).catch(()=>{});
 }
 function playChime(){
   if(!$('setting-sound-cues')||!$('setting-sound-cues').checked)return;
@@ -1986,6 +1988,7 @@ function renderSecondBrain(data){
     const meta=node('div','brain-card-meta');
     meta.append(node('span','domain-badge',labels[e.domain]||e.domain));
     if(e.kind&&e.kind!=='note')meta.append(node('span','kind-tag',e.kind));
+    if(String(e.source||'').startsWith('chat'))meta.append(node('span','kind-tag','Auto-learned'));
     const body=node('div','brain-card-body');
     body.append(node('h4','',e.title),node('p','',String(e.content||'').slice(0,220)));
     const ask=node('button','secondary compact-btn','Ask Zeno');

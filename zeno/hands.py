@@ -48,7 +48,8 @@ def perform(action: dict) -> dict:
             time.sleep(float(action.get("seconds", 1)))
         elif do == "open_url":
             import webbrowser
-            webbrowser.open(str(action.get("url") or ""))
+            if not webbrowser.open(str(action.get("url") or "")):
+                return {"ok": False, "detail": "No browser accepted the link."}
         else:
             return {"ok": False, "detail": f"unknown action {do!r}"}
         return {"ok": True, "detail": f"performed {do}"}
@@ -235,7 +236,7 @@ def arrange_windows(preset: str) -> dict:
 
 def hands_capabilities() -> dict:
     return {"pyautogui": _pyautogui() is not None,
-            "pygetwindow": shutil.which("python") is not None and _has_pygetwindow(),
+            "pygetwindow": _has_pygetwindow(),
             "browser": bool(shutil.which("chrome") or shutil.which("google-chrome"))}
 
 

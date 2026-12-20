@@ -124,7 +124,7 @@ def welcome(memory, state=None, now=None):
     elif _last_turn(memory):
         detail = "We can pick up where we left off."
     else:
-        detail = "Good to see you. I’m listening."
+        detail = "Good to see you. What’s on your mind?"
     return {"title": hello, "detail": detail}
 
 

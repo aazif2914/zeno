@@ -200,28 +200,33 @@ def call_service(prompt: str, system: str | None, model_id: str,
     if not base:
         raise ProviderError("unavailable", "desktop service not discovered")
     auth = service_auth()
-    framed = frame_for_service(system, prompt)
+    from ..tool_bridge import proposal_prompt, proposal_result
+    from .base import report_model
+    framed, allowed = proposal_prompt(frame_for_service(system, prompt), tools)
     errors: list[str] = []
-    if not image_b64 and not video_b64 and not tools:
+    if not image_b64 and not video_b64:
         models = (model_id, "") if model_id and allow_default else (model_id,)
         for candidate in models:
             try:
+                report_model(candidate or "(service default)")
                 text = _generate_call(base, auth, framed, candidate,
                                       timeout=min(deadline_s or 25, 25))
                 if is_persona_leak(text):
                     raise ProviderError("persona_leak", "service generate returned another persona")
                 if text:
-                    return finish(text, candidate or "(service default)", "service-generate")
+                    return proposal_result(finish(text, candidate or "(service default)", "service-generate"), allowed)
                 errors.append("generate returned empty")
             except (ProviderError, requests.RequestException, ValueError) as error:
                 errors.append(f"{candidate or 'default'}: {error}")
 
-    if text_only:
+    if text_only or allowed:
+        # Proposals require text generation. Never hand these commands to a native agent session.
         raise ProviderError("unavailable", "No text generation route answered.")
 
     # Sessions support attachments and service versions without generation.
     if model_id:
         try:
+            report_model(model_id)
             text = _session_call(
                 base, auth, framed, model_id, image_b64=image_b64,
                 video_b64=video_b64, video_mime=video_mime,
@@ -229,7 +234,7 @@ def call_service(prompt: str, system: str | None, model_id: str,
             if text and not tools and is_persona_leak(text):
                 raise ProviderError("persona_leak", f"session leak: {text[:120]}")
             if text:
-                return finish(text, model_id, "service-session")
+                return proposal_result(finish(text, model_id, "service-session"), allowed)
             errors.append("session returned empty")
         except ProviderError as e:
             errors.append(str(e))

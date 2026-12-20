@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from .actions import ActionResult
+
 
 @dataclass(frozen=True)
 class CommandSpec:
@@ -83,7 +85,6 @@ def _handle_workflow_run(brain, text: str, low: str, match) -> str:
     help_text="learn file <path> / read pdf <path>",
 )
 def _handle_document_ingest(brain, text: str, low: str, match) -> str:
-    from .actions import ActionResult
     from .office import ingest_document
 
     res = ingest_document(brain.memory, match.group(1).strip())
@@ -115,6 +116,30 @@ def _handle_youtube_explain(brain, text: str, low: str, match) -> str | None:
 
 
 @COMMAND_REGISTRY.register(
+    "spoken_desktop_request",
+    lambda t, low: re.fullmatch(
+        r"(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
+        r"(?:((?:open|launch|start|bring up|pull up|fire up))\s+(?:(?:up|my|the|app)\s+)?"
+        r"([a-z0-9 ._+-]{2,50}?)|(?:show|list|show me|what are)\s+(?:all\s+)?(?:my\s+)?"
+        r"(?:open|running)\s+(?:apps|windows|programs))"
+        r"(?: for me)?(?:,? please)?[.!?]*", low),
+    agent="operator", help_text="Could you open Calculator for me?",
+)
+def _spoken_desktop(brain, text, low, match):
+    from .chat_tools import execute_tool_call
+
+    if not match[1]:
+        return execute_tool_call(brain, "list_windows", {})
+    target = match[2].strip()
+    target = {"vs code": "vscode", "visual studio code": "vscode",
+              "file explorer": "explorer", "google chrome": "chrome"}.get(target, target)
+    # Keep the original Chrome profile handler for explicit Chrome commands.
+    if target == "chrome" and re.fullmatch(r"(?:open|launch|start) chrome", low):
+        return None
+    return _launch_known(brain, target)
+
+
+@COMMAND_REGISTRY.register(
     "chrome_profile_open",
     lambda t, low: re.match(r"^(?:open|launch|start)\s+chrome(?:\s+(?:with\s+)?(.+))?$", t, re.I),
     agent="operator",
@@ -124,7 +149,7 @@ def _handle_chrome_open(brain, text: str, low: str, match) -> str:
     from .workstation import open_chrome_profile
 
     res = open_chrome_profile((match.group(1) or "").strip())
-    return f"Right away — {res['detail']}." if res["ok"] else f"Boss, {res['detail']}"
+    return ActionResult(res["detail"], "done" if res["ok"] else "failed")
 
 
 @COMMAND_REGISTRY.register(
@@ -134,11 +159,47 @@ def _handle_chrome_open(brain, text: str, low: str, match) -> str:
     help_text="open <app>",
 )
 def _handle_known_app(brain, text: str, low: str, match) -> str | None:
+    return _launch_known(brain, match[1].strip())
+
+
+def _launch_known(brain, candidate):
     from .workstation import APP_ALIASES, open_app
 
-    candidate = match.group(1).strip()
     resolved = brain.memory.resolve_app_alias(candidate)
     if candidate not in APP_ALIASES and resolved == candidate:
         return None
     res = open_app(resolved)
-    return f"Right away — {res['detail']}." if res["ok"] else f"Boss, {res['detail']}"
+    return ActionResult(f"Right away — {res['detail']}." if res["ok"] else res["detail"],
+                        "done" if res["ok"] else "failed")
+
+
+_POLITE = r"(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
+_DURATION = r"(\d{1,5}\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h))"
+
+
+@COMMAND_REGISTRY.register(
+    "spoken_reminder",
+    lambda t, low: re.fullmatch(_POLITE + r"remind me (?:in " + _DURATION
+                                + r" to (.+?)|to (.+?) in " + _DURATION + r")[.?!]*", t, re.I),
+    agent="operator", help_text="Remind me to stretch in 10 minutes",
+)
+def _spoken_reminder(brain, text, low, match):
+    from .workstation import add_reminder, parse_duration
+
+    duration = match[1] or match[4]
+    seconds = parse_duration(duration)
+    if not seconds:
+        return ActionResult("How long should I wait before reminding you?", "clarify")
+    item = add_reminder((match[2] or match[3]).strip(), seconds)
+    return ActionResult(f"Reminder set. I’ll nudge you in {duration} to {item['text']}.", "done")
+
+
+@COMMAND_REGISTRY.register(
+    "spoken_scroll",
+    lambda t, low: re.fullmatch(_POLITE + r"scroll (up|down)(?: (?:a little|please|for me))?[.?!]*", low),
+    agent="operator", help_text="Could you scroll down?",
+)
+def _spoken_scroll(brain, text, low, match):
+    from .chat_tools import execute_tool_call
+
+    return execute_tool_call(brain, "desktop_control", {"do": "scroll", "amount": 5 if match[1] == "up" else -5})

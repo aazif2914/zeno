@@ -79,9 +79,9 @@ async function busy(button, label, fn) {
   const saved=Array.from(button.childNodes);button.disabled=true;button.setAttribute('aria-busy','true');button.textContent=label;
   try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
 }
-const titles={system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',modes:'Modes & Second Brain',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
+const titles={models:'Models',system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',modes:'Modes & Second Brain',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,modes:loadModes,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={models:loadRouting,system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,modes:loadModes,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -123,6 +123,16 @@ function route() {
     loadReminders();
   }
   if(viewLoaders[activeView]) viewLoaders[activeView]();
+  const query=new URLSearchParams(params);
+  if(activeView==='studio'&&query.get('tab')==='sequences')studioTab('sequences');
+  if(activeView==='connections'&&query.has('service'))document.querySelector('.connection-models').open=false;
+  if(activeView==='connections'&&query.has('keys')){
+    const keys=document.querySelector('.connection-models');
+    keys.open=true;
+    keys.querySelector('summary').focus({preventScroll:true});
+    requestAnimationFrame(()=>keys.scrollIntoView({block:'start'}));
+  }
+  if(activeView==='settings'&&query.has('model'))requestAnimationFrame(()=>$('model-heading').scrollIntoView({block:'center'}));
 }
 window.addEventListener('hashchange',()=>{route();$('main').focus({preventScroll:true});window.scrollTo(0,0);});
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette();}});
@@ -178,8 +188,9 @@ function refreshAppState(){
     speaking:['Speaking', companionSettings.mic_enabled===false||backendListening||chatBusy?'':'Press Talk to interrupt.'],
     thinking:['One moment','I’m working on your request.'],
     listening:['I’m listening','Go ahead.'],
-    online:[welcomeMessage?.title||'I’m here.',welcomeMessage?.detail||
-      (companionSettings.mic_enabled===false?'Microphone off. Open Conversation to type.':serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?')]
+    online:[welcomeMessage?.title||'I’m here.',companionSettings.mic_enabled===false
+      ?'Mic is off. Open Conversation to type or turn the mic back on.'
+      :welcomeMessage?.detail||(serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?')]
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
   $('presence-detail').textContent=(state==='online'&&presenceStream.error)|| (presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail);
@@ -187,6 +198,7 @@ function refreshAppState(){
   $('presence-link').textContent=appConnected?'Connected locally':'Disconnected';
   $('wake-label').textContent=serverWakeActive?'Wake word on':'Wake word off';
   $('speak-now').disabled=resumingThread||backendListening||chatBusy||companionSettings.mic_enabled===false;
+  $('speak-now').title=companionSettings.mic_enabled===false?'Turn the mic on below to talk':'Talk once without enabling the wake word';
   $('speak-now').setAttribute('aria-busy',String(backendListening));
   $('send').disabled=resumingThread||chatBusy||backendListening||readingFiles;
   $('attach-file').disabled=resumingThread||chatBusy||backendListening||readingFiles;
@@ -203,6 +215,7 @@ function setConnected(connected) {
 function updateInbox(count) {
   pendingApprovals = count; refreshAppState();
   $('approval-count').textContent=String(count);
+  $('stage-count').textContent=count||'';
   $('menu-toggle').classList.toggle('has-pending',count>0);
   $('review-title').textContent=count?`${count} action${count===1?'':'s'} to review`:'You’re all caught up';
   $('review-description').textContent=count?'Take a look before Zeno carries them out.':'No actions are waiting for your approval.';
@@ -275,7 +288,7 @@ async function loadMemory() {
     const {facts=[]}=await load('/api/memory');
     if(request!==memoryRequest)return;
     results.replaceChildren();
-    $('memory-count').textContent=`${facts.length} shown · ${query?'personal facts first':'newest first'}`;
+    $('memory-count').textContent=`${facts.length} shown · ${query?'pinned matches first':'pinned first, then newest'}`;
     if(!facts.length)empty(results,query?'No matching facts':'A fresh page','Save something useful with “remember:”, or learn from a source.','bookmark','remember: ');
     for(const fact of facts) {const row=node('article','item-row'),body=node('div','item-body'),meta=node('div','item-meta');body.append(node('p','',fact.text));meta.append(sourceNode(fact.source),node('span','',when(fact.created_at)));if(fact.topic)meta.append(node('span','',fact.topic));body.append(meta);
       const editor=node('details','fact-editor');
@@ -296,6 +309,9 @@ async function loadMemory() {
         }catch(error){status.textContent=error.message;}
         finally{save.disabled=forget.disabled=false;}
       }
+      const pin=action(fact.pinned?'Unpin':'Pin',()=>submit(fact.pinned?'unpin':'pin'),'secondary','bookmark');
+      pin.setAttribute('aria-pressed',String(!!fact.pinned));
+      meta.append(pin);
       body.append(editor);
       row.append(body);results.append(row);
     }
@@ -406,7 +422,7 @@ async function loadKeys() {
           if(!body.base_url){error.textContent='Add the custom base URL first — e.g. https://api.example.com/v1';urlInput.focus();return;}
           if(!input.value.trim()&&!hasKey){error.textContent='Paste a key, then Save endpoint.';input.focus();return;}
         }else if(!input.value.trim()){error.textContent='Paste a key to save it.';input.focus();return;}
-        input.readOnly=true;try{await busy(save,'Saving…',async()=>{const saved=await api('/api/keys',body);hasKey=true;if(provider==='custom'){hasKey=true;input.value='';info.querySelector(".provider-status").textContent=`Saved · ${saved.status?.custom||masked} · ${body.base_url}${body.model?' · '+body.model:''} · Not tested`;}else{input.value='';info.querySelector(".provider-status").textContent='Saved on this machine · Not tested';}});notify(provider==='custom'?'Custom endpoint saved. Use “Test saved keys” to connect.':`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
+        input.readOnly=true;try{await busy(save,'Saving…',async()=>{const saved=await api('/api/keys',body);hasKey=true;if(provider==='custom'){hasKey=true;input.value='';info.querySelector(".provider-status").textContent=`Saved · ${saved.status?.custom||masked} · ${body.base_url}${body.model?' · '+body.model:''} · Not tested`;}else{input.value='';info.querySelector(".provider-status").textContent='Saved on this machine · Not tested';}});loadRouting();notify(provider==='custom'?'Custom endpoint saved. Use “Check this key” to verify access.':`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
       $('keys').append(row);
     }
   }catch(error){errorIn($('keys'),error,loadKeys);}
@@ -720,6 +736,20 @@ function renderTranscript(){
           const link=node('a','text-link',turn.approval_id?`Review #${turn.approval_id}`:'Review approval');
           link.href='#approvals';receipt.append(link);
         }
+        if(turn.status==='failed'||turn.status==='clarify'){
+          if(turn.status==='failed'){
+            const setup=node('a','text-link','Check setup');
+            const guide=Object.keys(SERVICE_LABELS).find(key=>[key,SERVICE_LABELS[key]].some(label=>turn.reply.toLowerCase().includes(label.toLowerCase())));
+            const destination=guide?'#connections?service='+guide:/AI connection|provider/i.test(turn.reply)?'#models':
+              /microphone|recognizer/i.test(turn.reply)?'#voice':/credentials|API key/i.test(turn.reply)?'#connections?keys=1':'';
+            if(destination){setup.href=destination;receipt.append(setup);}
+          }
+          if(turn.text&&!turn.attachment_names?.length)receipt.append(action('Edit & retry',()=>{
+            if($('q').value.trim()||selectedFiles.length){notify('Finish your current draft first.');return;}
+            $('q').value=turn.text;
+            $('q').focus();
+          }));
+        }
         if(turn.action_output){const result=node('div','receipt-output');setMessageBody(result,turn.action_output);receipt.append(result);}
         pair.append(receipt);
       }
@@ -936,7 +966,7 @@ async function loadCompanion(){
     if(activeView!=='home')presenceStream=stream;
     if($('companion-status'))$('companion-status').textContent=companionSettings.mic_enabled===false?'Microphone off.':status.active
       ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
-      : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
+      : (companionSettings.always_listening?'Companion is starting or paused. Choose Enable wake word.':'Enable the wake word to listen in the background.');
     if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
     $('companion-heard').textContent=stream.error||stream.speech_error||
       (status.active&&stream.last_wake_check)||'Say “Hey Zeno” followed by a message.';
@@ -994,7 +1024,7 @@ $('speech-toggle').addEventListener('click',async e=>{
 async function loadWakeService(){
   const button = $('wake-service-toggle');
   await loadCompanion();
-  if (button) button.textContent = serverWakeActive ? 'Background ears ON — tap to stop' : 'Start background ears';
+  if (button) button.textContent = serverWakeActive ? 'Disable wake word' : 'Enable wake word';
 }
 async function loadModels(){
   try{
@@ -1030,7 +1060,7 @@ $('model-save').addEventListener('click',async()=>{
   if(!select||!select.value){setError('model-error','Start OpenCode desktop so Zeno can list models.');return;}
   try{
     await busy($('model-save'),'Saving…',()=>api('/api/models/set',{model:select.value}));
-    $('model-current').textContent=select.value;$('model-result').textContent='Saved. New conversations use '+select.value+'.';
+    loadRouting();$('model-current').textContent=select.value;$('model-result').textContent='Saved. New conversations use '+select.value+'.';
     notify('Brain model set to '+select.value);loadModels();
   }catch(error){setError('model-error',error.message);}
 });
@@ -1074,6 +1104,7 @@ $('wake-service-toggle').addEventListener('click', async e => {
 window.addEventListener('beforeunload',e=>{if($('q').value.trim()||Array.from(document.querySelectorAll('#keys input')).some(el=>el.value.trim())){e.preventDefault();e.returnValue='';}});
 document.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => { location.hash = '#' + btn.dataset.goto; }));
 const PALETTE_ITEMS = [
+  {label:'Models · live activity',hint:'Routing',run:()=>{location.hash='models';}},
   ...['home:Companion', 'approvals:Approvals', 'memory:Memory', 'automation:Automations', 'workflows:Workflows', 'tools:Tools', 'devices:Devices', 'settings:Settings Hub', 'connections:Connections', 'voice:Voice Studio', 'privacy:Privacy & Activity'].map(s => {
     const [hash, label] = s.split(':');
     return {label: 'Go to ' + label, hint: 'Page', run: () => { location.hash = '#' + hash; }};
@@ -1538,7 +1569,7 @@ for (const [id, key] of [['audio-in', 'input_device'], ['audio-out', 'output_dev
   });
 }
 function outcomeLabel(status) {
-  return {done:'Completed', failed:'Failed', waiting_approval:'Waiting for approval',
+  return {clarify:'Needs details',done:'Completed', failed:'Failed', waiting_approval:'Waiting for approval',
           partial:'Partially completed', queued:'Queued', running:'Running',
           denied:'Denied', interrupted:'Interrupted', unverified:'Unverified'}[status] || 'Unverified';
 }
@@ -1653,7 +1684,7 @@ function applyCompanionState(status){
   if(activeView!=='home')presenceStream=stream;
   if($('companion-status'))$('companion-status').textContent=companionSettings.mic_enabled===false?'Microphone off.':status.active
     ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
-    : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
+    : (companionSettings.always_listening?'Companion is starting or paused. Choose Enable wake word.':'Enable the wake word to listen in the background.');
   if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
   $('companion-heard').textContent=stream.error||stream.speech_error||
     (status.active&&stream.last_wake_check)||'Say “Hey Zeno” followed by a message.';
@@ -1694,6 +1725,7 @@ function connectEventStream(){
       sseConnected=true;
       try{
         const data=JSON.parse(ev.data||'{}');
+        if(data.routing_revision!==undefined && routeRevision!==data.routing_revision)loadRouting();
         if(data.status)applyStatusState(data.status);
         if(data.companion)applyCompanionState(data.companion);
         if(data.mic)applyMicStream(data.mic);

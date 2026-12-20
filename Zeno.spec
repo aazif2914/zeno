@@ -55,7 +55,7 @@ if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
     datas.append((str(model_path), "vosk_model"))
 datas += _webview_datas + _edge_datas + _yt_api_datas + _pypdf_datas
 hidden = (collect_submodules("zeno")
-          + ["PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio",
+          + ["pyautogui", "pygetwindow", "PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio",
              "yt_dlp", "discord", "openpyxl", "reportlab", "docx", "pptx"]
           + _webview_hidden + _edge_hidden + _yt_api_hidden + _pypdf_hidden)
 

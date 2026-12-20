@@ -8,3 +8,7 @@ sounddevice>=0.4.6           # continuous microphone stream
 onnxruntime>=1.17           # local voice matching and Whisper VAD
 discord.py>=2.3              # Discord direct-message companion in Windows builds
 numpy>=1.24                  # VAD level math (pulled by sounddevice)
+
+# Approved desktop actions and local window management in the Windows build.
+PyAutoGUI==0.9.54; sys_platform == "win32"
+PyGetWindow==0.0.9; sys_platform == "win32"

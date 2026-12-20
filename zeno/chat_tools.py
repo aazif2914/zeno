@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 
+from .actions import ActionResult
+
 CHAT_TOOLS: list[dict] = [
     {
         "name": "recall_memory",
@@ -98,6 +100,7 @@ CHAT_TOOLS: list[dict] = [
                 "y": {"type": "number", "description": "Screen Y coordinate (for click)."},
                 "text": {"type": "string", "description": "Text to type (for type)."},
                 "key": {"type": "string", "description": "Key or hotkey e.g. enter or ctrl+c (for key)."},
+                "seconds": {"type": "number", "description": "Duration for a brief wait, up to 10 seconds."},
                 "amount": {"type": "integer", "description": "Scroll amount (for scroll)."},
                 "url": {"type": "string", "description": "URL to open (for open_url)."},
             },
@@ -343,7 +346,7 @@ CHAT_TOOLS: list[dict] = [
 ]
 
 _TOOL_INTENT_RE = re.compile(
-    r"\b(?:open|launch|start|close|window|windows|laptop|desktop|click|type|press|hotkey|"
+    r"\b(?:open|launch|start|close|window|windows|apps|devices|laptop|desktop|click|type|press|hotkey|"
     r"scroll|remind|reminder|schedule|remember|recall|memory|workflow|automate|objective|"
     r"search|look up|google|internet|pdf|docx|document|file|chrome|profile|"
     r"home|smart|light|lights|lamp|fan|ac|switch|tuya|kasa|turn on|turn off|toggle|"
@@ -432,7 +435,9 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
             res = open_chrome_profile(target[7:].strip())
         else:
             res = open_app(mem.resolve_app_alias(target))
-        return res.get("detail") or ("Opened." if res.get("ok") else "Could not open app.")
+        if not res.get("ok"):
+            return ActionResult(res.get("detail") or "Could not open app.", "failed")
+        return res.get("detail") or "Opened."
     if name == "list_windows":
         from .hands import list_windows
 
@@ -448,9 +453,12 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
         for k in ("x", "y", "text", "key", "amount", "seconds", "url"):
             if args.get(k) is not None:
                 action[k] = args[k]
+        if action["do"] == "wait" and (type(action.get("seconds", 1)) not in (float, int)
+                                        or not 0 <= action.get("seconds", 1) <= 10):
+            return ActionResult("Choose a wait of up to 10 seconds.", "clarify")
         if action["do"] not in ("click", "type", "key", "scroll", "wait", "open_url"):
             return f"Unsupported desktop action: {action['do']!r}"
-        return str(brain._request_approval("desktop_control", describe_action(action), action))
+        return brain._request_approval("desktop_control", describe_action(action), action)
     if name == "home_devices":
         from .smarthome import home_status, list_entities, tuya_devices
 
@@ -473,16 +481,16 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
         if not target or action not in ("on", "off", "toggle"):
             return "Provide a device/entity target and action (on, off, or toggle)."
         if provider == "tuya":
-            return str(brain._request_approval(
+            return brain._request_approval(
                 "iot_action",
                 f"Turn Tuya {target} {action}",
                 {"op": "tuya", "device": target, "action": action},
-            ))
-        return str(brain._request_approval(
+            )
+        return brain._request_approval(
             "iot_action",
             f"Turn {target} {action}",
             {"op": "home", "entity": target, "action": action},
-        ))
+        )
     if name == "market_quote":
         from .market import fetch_quote
 
@@ -531,8 +539,8 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
         mins = max(1, int(args.get("minutes") or 10))
         if not what:
             return "No reminder text provided."
-        item = add_reminder(what, minutes=mins)
-        return f"Reminder #{item['id']} set for {mins} minute(s): {item['text']}"
+        item = add_reminder(what, mins * 60)
+        return ActionResult(f"Reminder set for {mins} minute(s): {item['text']}", "done")
     if name == "read_document":
         from .office import ingest_document
 

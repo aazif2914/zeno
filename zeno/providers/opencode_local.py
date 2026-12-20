@@ -62,15 +62,19 @@ def ensure_server(base_url: str) -> str:
     raise ProviderError("unavailable", f"local opencode serve did not come up on {base}")
 
 
-def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
+def _prompt_once(base: str, model_id: str, framed: str, deadline: float, *, proposing=False) -> str:
     headers = {"x-opencode-directory": "."}
+    # Zeno dispatches desktop tools after review. Disable the session's own tools.
+    session = {"model": {"providerID": "opencode", "id": model_id}}
+    if proposing:
+        session["permission"] = [{"permission": "*", "pattern": "*", "action": "deny"}]
     r = requests.post(f"{base}/session",
-                      json={"model": {"providerID": "opencode", "id": model_id}},
+                      json=session,
                       headers=headers, timeout=request_timeout(25, 12))
     if r.status_code >= 400:
         # Older/newer API variant: /api/session
         r = requests.post(f"{base}/api/session",
-                          json={"model": {"providerID": "opencode", "id": model_id}},
+                          json=session,
                           headers=headers, timeout=request_timeout(25, 12))
     r.raise_for_status()
     sid = ((r.json() or {}).get("data") or r.json() or {}).get("id")
@@ -102,7 +106,7 @@ def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
             for m in items if isinstance(items, list) else []:
                 info = m.get("info") or m
                 if info.get("role") == "assistant":
-                    for part in (info.get("parts") or m.get("content") or []):
+                    for part in (info.get("parts") or m.get("parts") or m.get("content") or []):
                         if isinstance(part, dict) and part.get("type") == "text" and part.get("text"):
                             text = part["text"]
             if text:
@@ -118,13 +122,16 @@ def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
 def call_local(prompt: str, system: str | None, models: list[str],
                base_url: str, tools=None) -> dict:
     base = ensure_server(base_url)
-    framed = frame_for_service(system, prompt)
+    from ..tool_bridge import proposal_prompt, proposal_result
+    from .base import report_model
+    framed, allowed = proposal_prompt(frame_for_service(system, prompt), tools)
     last_err = ""
     tried = 0
     for model_id in models:
         tried += 1
         try:
-            text = _prompt_once(base, model_id, framed, time.time() + TIMEOUT)
+            report_model(model_id)
+            text = _prompt_once(base, model_id, framed, time.time() + TIMEOUT, proposing=bool(allowed))
         except Exception as e:  # noqa: BLE001
             last_err = str(e)
             if is_free_limit_text(last_err):
@@ -134,7 +141,7 @@ def call_local(prompt: str, system: str | None, models: list[str],
             last_err = f"persona leak on {model_id}: {text[:120]}"
             continue
         if text:
-            return finish(text, model_id, "local-serve")
+            return proposal_result(finish(text, model_id, "local-serve"), allowed)
         last_err = f"{model_id} returned empty"
     kind = "free_limit" if is_free_limit_text(last_err) and tried >= 3 else "unavailable"
     raise ProviderError(kind, f"local ladder exhausted after {tried}: {last_err}")

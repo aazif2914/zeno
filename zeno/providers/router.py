@@ -12,7 +12,7 @@ from time import monotonic as trace_clock
 from ..config import interaction_settings, load_settings, resolve_key
 from ..persona import SYSTEM_PROMPT, is_persona_leak
 from ..private_text import mask_secrets
-from .base import ProviderError, is_free_limit_text, reply_budget, reply_text_sink
+from .base import active_attempt, ProviderError, is_free_limit_text, reply_budget, reply_text_sink
 from .direct import call_direct
 from .ollama import call_ollama
 from .streaming import call_streaming
@@ -30,17 +30,52 @@ _cooldown: dict[tuple[str, bytes], float] = {}
 
 _route_lock = threading.RLock()
 _route_history = deque(maxlen=16)
+_active = {}
+_revision = 0
+
+
+def route_revision():
+    with _route_lock:
+        return _revision
+
+
+def _model_label(value):
+    name = str(value or "")
+    if mask_secrets(name) != name or not re.fullmatch(r"[\w./:+() -]{1,120}", name):
+        return ""
+    return name
+
+
+def _direct_model(route):
+    from .direct import CLAUDE_DEFAULT, GEMINI_DEFAULT, OPENAI_COMPAT, custom_endpoint
+    if route == "custom":
+        return custom_endpoint()["model"]
+    return {"gemini": GEMINI_DEFAULT, "claude": CLAUDE_DEFAULT}.get(
+        route, OPENAI_COMPAT.get(route, ("", ""))[1])
+
 _service_cooldown: dict[str, float] = {}
 
 
 def route_status() -> dict:
+    from .ollama import MODEL
+    cfg = load_settings()
+    prefs = interaction_settings()
+    configured = [name for name in DIRECT_ORDER if resolve_key(name)]
+    models = {key: _model_label(_direct_model(key)) for key in configured}
+    desktop = _model_label(cfg.get("default_model") or "muse-ember-1.1-free")
+    models.update({"opencode-desktop": desktop, "ollama-local": MODEL,
+                   "opencode-local": ", ".join(_model_label(m) for m in (cfg.get("free_models") or [desktop]))})
     with _route_lock:
         now = time.monotonic()
         paused = {name: math.ceil(end - now) for (name, _), end in _cooldown.items() if end > now}
         paused.update({name: math.ceil(end - now) for name, end in _service_cooldown.items() if end > now})
-        configured = [name for name in DIRECT_ORDER if resolve_key(name)]
+
         last = _route_history[0] if _route_history else None
         return {
+            "active": [dict(item) for item in _active.values()],
+            "models": models, "revision": _revision,
+            "mode": "ollama" if prefs.get("local_only") else (cfg.get("mode") or "auto"),
+            "prefer_ollama": bool(prefs.get("prefer_ollama")),
             "activity": list(_route_history),
             "cooldowns": paused,
             "configured_keys": configured,
@@ -51,7 +86,7 @@ def route_status() -> dict:
 def _record(route, outcome, since, result=None):
     with _route_lock:
         _route_history.appendleft({"route": route, "outcome": outcome,
-                                   "model": str((result or {}).get("model", ""))[:80],
+                                   "model": _model_label((result or {}).get("model")),
                                    "ms": round((trace_clock() - since) * 1000),
                                    "at": time.time()})
 
@@ -69,17 +104,39 @@ def _pause_service(route: str, error) -> None:
             _service_cooldown[route] = time.monotonic() + 60
 
 
-def _try(route: str, call):
+def _try(route: str, call, model=""):
+    global _revision
     started = trace_clock()
+    key = object()
+    item = {"route": route, "model": _model_label(model), "at": time.time()}
+    with _route_lock:
+        _active[key] = item
+        _revision += 1
+
+    def update(candidate):
+        global _revision
+        with _route_lock:
+            item["model"] = _model_label(candidate)
+            _revision += 1
+
+    token = active_attempt.set(update)
+    result = None
+    outcome = "unavailable"
     try:
         result = call()
+        outcome = "partial" if result.get("incomplete") else "answered"
+        return result
     except Exception as error:
         if route.startswith("opencode-"):
             _pause_service(route, error)
-        _record(route, getattr(error, "kind", "unavailable"), started)
+        outcome = getattr(error, "kind", "unavailable")
         raise
-    _record(route, "partial" if result.get("incomplete") else "answered", started, result)
-    return result
+    finally:
+        active_attempt.reset(token)
+        with _route_lock:
+            _active.pop(key, None)
+            _record(route, outcome, started, result or item)
+            _revision += 1
 
 
 def routing_purpose(text: str) -> str:
@@ -99,20 +156,21 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
     errors: list[str] = []
 
     def ask_direct(name: str) -> dict:
-        result = _try(name, lambda: call_streaming(name, prompt, system)
+        def request():
+            result = (call_streaming(name, prompt, system)
                       if reply_text_sink.get() is not None and not tools and not image_b64
                       else call_direct(name, prompt, system, tools=tools, image_b64=image_b64))
-        if not result.get("content") and not result.get("tool_calls"):
-            raise ProviderError("bad_reply", f"{name}: empty reply")
-        if not tools and is_persona_leak(result.get("content", "")):
-            if reply_text_sink.get() is None:
+            if not result.get("content") and not result.get("tool_calls"):
+                raise ProviderError("bad_reply", f"{name}: empty reply")
+            if not tools and is_persona_leak(result.get("content", "")) and reply_text_sink.get() is None:
                 raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
-        return result
+            return result
+        return _try(name, request, _direct_model(name))
 
     if interaction_settings().get("local_only"):
         mode = "ollama"
     if provider and mode != "ollama":
-        return call_direct(provider, prompt, system, tools=tools, image_b64=image_b64)
+        return _try(provider, lambda: call_direct(provider, prompt, system, tools=tools, image_b64=image_b64), _direct_model(provider))
     purpose = purpose or routing_purpose(prompt)
     offline_eligible = not tools and not image_b64 and purpose != "complex"
     offline_attempted = False
@@ -122,7 +180,8 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         offline_attempted = True
         # An exhausted remote deadline must leave the offline fallback a chance to start.
         with reply_budget(32):
-            return _try("ollama-local", lambda: call_ollama(prompt, system))
+            from .ollama import MODEL
+            return _try("ollama-local", lambda: call_ollama(prompt, system), MODEL)
 
     if mode == "ollama" or (mode == "auto" and offline_eligible and interaction_settings()["prefer_ollama"]):
         if not offline_eligible:
@@ -172,8 +231,8 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             if _closed("opencode-desktop"):
                 raise ProviderError("cooldown", "OpenCode Desktop cooling down.")
             if text_only:
-                return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, text_only=True))
-            return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, image_b64=image_b64, tools=tools))
+                return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, text_only=True), model_id)
+            return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, image_b64=image_b64, tools=tools), model_id)
         except Exception as error:
             errors.append(f"OpenCode desktop: {error}")
             if mode == "service":

@@ -320,6 +320,7 @@ class Brain:
         _chat_started = time.perf_counter()
         try:
             from .chat_tools import CHAT_TOOLS, execute_tool_call, needs_tool_support
+            from .tool_bridge import ToolMenu
             from .providers.base import reply_budget, reply_text_sink
             from .speech_stream import current_speech
 
@@ -335,7 +336,7 @@ class Brain:
                 with reply_budget(60 if purpose == "chat" else None):
                     if use_tools:
                         try:
-                            res = call_brain(user_prompt, system=system, tools=CHAT_TOOLS, purpose=purpose)
+                            res = call_brain(user_prompt, system=system, tools=ToolMenu(CHAT_TOOLS, user_text), purpose=purpose)
                         except ProviderError:
                             # If the active route rejected tool schemas, answer directly instead of failing.
                             res = call_brain(user_prompt, system=system, purpose=purpose)
@@ -343,12 +344,25 @@ class Brain:
                         res = call_brain(user_prompt, system=system, purpose=purpose)
             finally:
                 reply_text_sink.reset(token)
+            if res.get("clarification"):
+                return ActionResult(res["content"], "clarify")
             if res.get("tool_calls"):
                 tool_notes: list[str] = []
+                receipts = []
                 for tc in (res.get("tool_calls") or [])[:4]:
                     out = execute_tool_call(self, str(tc.get("name") or ""), tc.get("arguments"))
+                    # Never rewrite an approval receipt or failure with a model.
+                    if isinstance(out, ActionResult) or res.get("proposed"):
+                        receipts.append(action_result(out))
                     tool_notes.append(f"[{tc.get('name', 'tool')}] {out}")
                     sources.append({"text": out[:1500], "source": f"tool:{tc.get('name', 'tool')}"})
+                if receipts:
+                    if len(tool_notes) == 1:
+                        return receipts[0]
+                    pending = next((r for r in receipts if r.status == "waiting_approval"), None)
+                    status = "waiting_approval" if pending else (
+                        "done" if all(r.status == "done" for r in receipts) else "partial")
+                    return ActionResult("\n".join(tool_notes), status, pending.approval_id if pending else 0)
                 if tool_notes:
                     followup = (
                         f"{user_prompt}\n\nTOOL RESULTS:\n"
@@ -1456,7 +1470,13 @@ class Brain:
             bits = t[6:].split()
             if len(bits) < 2:
                 return "Usage: click <x> <y>"
-            action = {"do": "click", "x": float(bits[0]), "y": float(bits[1])}
+            try:
+                x, y = float(bits[0]), float(bits[1])
+            except ValueError:
+                return ActionResult("Where should I click? Give the X and Y coordinates, like click 300 200.", "clarify")
+            if not (abs(x) <= 100000 and abs(y) <= 100000):
+                return ActionResult("Please give valid screen coordinates.", "clarify")
+            action = {"do": "click", "x": x, "y": y}
             ok_now, aid = m.request_action("desktop_control", f"click at ({bits[0]}, {bits[1]})",
                                            json.dumps(action))
             return ("Done." if ok_now else
@@ -2640,7 +2660,7 @@ class Brain:
             return (f"Spoken, Boss ({res.get('engine')})." if res.get("ok")
                     else "I could not speak that, Boss — no free engine available.")
         # default: grounded chat (screen only when Boss asks to see)
-        return self.chat(t, use_screen=("see" in low or "screen" in low))
+        return self.chat(t, use_screen=bool(re.search(r"\b(?:see|screen)\b", low)))
 
     def _execute_approved(self, approval_id: int) -> ActionResult:
         row = self.memory.claim_approval(approval_id)

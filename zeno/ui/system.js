@@ -64,7 +64,7 @@ for(const [id,key] of Object.entries(interactionControls)){
       input.checked=result.interaction[key];
       setError('ops-error');
     }catch(error){input.checked=!wanted;setError('ops-error',error.message);}
-    finally{input.disabled=false;opsSaving=false;loadSystemConsole();}
+    finally{input.disabled=false;opsSaving=false;loadSystemConsole();loadRouting();}
   });
 }
 if($('setting-adaptive')){
@@ -136,3 +136,73 @@ interruptOption.addEventListener('change',async()=>{
 });
 window.addEventListener('hashchange',()=>{if(location.hash==='#voice')speakerAction();});
 if(location.hash==='#voice')speakerAction();
+
+// Read the local router only. No model discovery, key probes or generation here.
+let routeRevision=-1, routingBusy=false, routingDirty=false, lastSnapshot='';
+function modelRow(name,model,state,extra=''){
+  const row=node('div','model-row');
+  row.append(node('strong','',name),node('code','',model||'Model unreported'),
+    node('span','model-outcome',state),node('span','muted',extra));
+  return row;
+}
+function paintRouting(data){
+  const {active,activity,models,cooldowns,configured_keys:keys,mode,prefer_ollama:local}=data;
+  const last=activity.find(row=>['answered','partial'].includes(row.outcome));
+  const current=active.at(-1)||last;
+  $('route-caption').textContent=active.length?'In progress':last?'Last response':'Model routing';
+  $('route-now').textContent=current?routeName(current.route):({auto:'Automatic',direct:'API only',local:'OpenCode local',service:'OpenCode Desktop',ollama:'Offline only'}[mode]||mode);
+  $('route-hint').textContent=current?.model||'View models ↗';
+  $('route-hint').title=current?.model||'';
+  const feature=(item,label)=>{
+    const wrap=node('div');
+    wrap.append(node('h2','',routeName(item.route)),node('code','',item.model||'Model unreported'),node('p','muted',label));
+    return wrap;
+  };
+  $('running-models').replaceChildren(...(active.length?active.map(a=>feature(a,'Waiting for a response')):
+    [node('h2','','Idle'),node('p','muted','No model is processing a request.')]));
+  $('last-model').replaceChildren(...(last?[feature(last,(last.outcome==='partial'?'Partial · ':'')+(last.ms/1000).toFixed(2)+' s · '+when(last.at))]:
+    [node('h2','','No replies yet'),node('p','muted','Your first model reply will appear here.')]));
+  const guide={
+    auto:(local?'For everyday chat, try Ollama first. ':'')+'Zeno tries saved keys in order, then OpenCode.'+(!local?' Ollama can answer offline.':'')+' Coding starts with OpenCode.',
+    direct:'Only configured API providers handle chat. Add a key in Connections.',
+    local:'Chat uses the local OpenCode service. Its models may still use the internet.',
+    service:'Chat uses OpenCode Desktop. Start it and sign in on this computer.',
+    ollama:'Offline only. Start Ollama and install the model listed below.'
+  };
+  $('routing-guide').textContent=(guide[mode]||mode)+' Saved settings do not confirm a working connection.';
+  const catalog=Object.entries(models).map(([route,model])=>{
+    const status=active.some(item=>item.route===route)?'Requesting':cooldowns[route]?'Paused · '+cooldowns[route]+'s':
+      keys.includes(route)?'Key saved':route==='ollama-local'?'Offline option':'Configured';
+    return modelRow(routeName(route),model,status,keys.includes(route)?'API '+(keys.indexOf(route)+1):'');
+  });
+  if(!keys.length)catalog.unshift(modelRow('API providers','No keys saved','Optional'));
+  $('model-catalog').replaceChildren(...catalog);
+  $('model-history').replaceChildren(...(activity.length?activity.map(a=>modelRow(
+    routeName(a.route),a.model,a.outcome.replaceAll('_',' '),new Date(a.at*1000).toLocaleTimeString()+' · '+a.ms+' ms')):
+    [node('p','muted','No requests recorded since Zeno started.')]));
+}
+async function loadRouting(){
+  if(routingBusy){routingDirty=true;return;}
+  routingBusy=true;
+  try{
+    const data=await api('/api/routing',undefined,5000);
+    const snapshot=JSON.stringify(data);
+    if(snapshot!==lastSnapshot)paintRouting(data);
+    lastSnapshot=snapshot;
+    routeRevision=data.revision;
+    setError('routing-error');
+  }catch{
+    routeRevision=-1;lastSnapshot='';
+    $('route-caption').textContent='Models';
+    $('route-now').textContent='Unavailable';
+    $('route-hint').textContent='Check connection';
+    $('running-models').textContent='Status unavailable';
+    setError('routing-error','Lost contact with the router. The last results may be out of date.');
+  }finally{
+    routingBusy=false;
+    if(routingDirty){routingDirty=false;loadRouting();}
+  }
+}
+queueMicrotask(loadRouting);
+setInterval(()=>{if(!document.hidden&&(activeView==='models'||(!sseConnected&&activeView==='home')))loadRouting();},2500);
+

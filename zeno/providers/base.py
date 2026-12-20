@@ -67,6 +67,16 @@ def is_free_limit_text(text: str) -> bool:
 def finish(text: str, model: str, via: str) -> dict:
     return {"content": (text or "").strip(), "model": model, "via": via, "tool_calls": []}
 
+# A transport can change model during fallback within one router attempt.
+active_attempt = ContextVar("active_attempt", default=None)
+
+
+def report_model(model):
+    update = active_attempt.get()
+    if update:
+        update(model)
+
+
 reply_text_sink = ContextVar("reply_text_sink", default=None)
 
 

@@ -182,6 +182,11 @@ def make_handler(brain):
                     "domains": list(DOMAINS),
                     "kinds": list(KINDS),
                 })
+            if u.path == "/api/routing":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Open Models in the local Zeno window."}, 403)
+                from .providers.router import route_status
+                return self._json(route_status())
             if u.path == "/api/system-console":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Open System in the local Zeno window."}, 403)
@@ -442,6 +447,7 @@ def make_handler(brain):
             if once:
                 self.close_connection = True
             stop_ev = getattr(self.server, "_stop_event", None)
+            from .providers.router import route_revision
             last_payload = ""
             last_ping = time.monotonic()
             while not (stop_ev and stop_ev.is_set()):
@@ -455,7 +461,7 @@ def make_handler(brain):
                         "pending_approvals": len(m.pending_approvals()),
                         "watchers": m.list_watchers(),
                     }
-                    payload = json.dumps({"mic": mic, "companion": comp, "jobs": jobs, "status": status})
+                    payload = json.dumps({"routing_revision": route_revision(), "mic": mic, "companion": comp, "jobs": jobs, "status": status})
                     if payload != last_payload:
                         self.wfile.write(f"event: state\ndata: {payload}\n\n".encode("utf-8"))
                         self.wfile.flush()
@@ -503,7 +509,7 @@ def make_handler(brain):
                 from .private_text import mask_secrets
 
                 fact_id, action = body.get("id"), body.get("action")
-                if type(fact_id) is not int or fact_id < 1 or action not in ("edit", "forget"):
+                if type(fact_id) is not int or fact_id < 1 or action not in ("edit", "forget", "pin", "unpin"):
                     return self._json({"error": "Select a saved fact."}, 400)
                 text = None
                 if action == "edit":
@@ -514,7 +520,10 @@ def make_handler(brain):
                     if mask_secrets(text) != text or private_input(text):
                         return self._json({"error": "Leave credentials out of saved memory."}, 400)
                 try:
-                    ok = brain.memory.change_fact(fact_id, text)
+                    if action in ("pin", "unpin"):
+                        ok = brain.memory.pin_fact(fact_id, action == "pin")
+                    else:
+                        ok = brain.memory.change_fact(fact_id, text)
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
                 if not ok:

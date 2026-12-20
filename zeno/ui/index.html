@@ -39,6 +39,7 @@
   </section>
   <p class="nav-label settings-label">Preferences</p>
   <nav aria-label="Preferences">
+    <a href="#models" data-view="models"><span data-icon="cpu"></span><span class="nav-text">Models</span></a>
     <a href="#settings" data-view="settings"><span data-icon="sliders"></span><span class="nav-text">Settings</span></a>
     <a href="#connections" data-view="connections"><span data-icon="plug"></span><span class="nav-text">Connections</span></a>
     <a href="#voice" data-view="voice"><span data-icon="wave"></span><span class="nav-text">Voice studio</span></a>
@@ -57,10 +58,10 @@
 </dialog>
 <div class="app">
   <header class="topbar">
-    <a class="wordmark" href="#home" aria-label="Zeno home"><span class="brand-mark" aria-hidden="true"></span><span>ZENO</span></a>
+    <a class="wordmark" href="#home" aria-label="Zeno home"><svg class="z-mark" viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="M9 4h28l-5 7H4zm18 10h7L15 33l-3-5zM6 26 23 9l5 2L10 30zM8 29h28l-5 7H3z"/></svg><span>ZENO</span></a>
     <a href="#home" class="back-core"><span data-icon="home"></span><span id="view-title">Companion</span></a>
     <nav class="main-links" aria-label="Shortcuts">
-      <a href="#memory">Memory</a><a href="#modes">Modes</a><a href="#workflows">Workflows</a><a href="#devices">Devices</a><a href="#settings">Settings</a>
+      <a href="#home" data-view="home">Companion</a><a href="#memory" data-view="memory">Memory</a><a href="#modes" data-view="modes">Modes</a><a href="#models" data-view="models">Models</a><a href="#devices" data-view="devices">Devices</a><a href="#settings" data-view="settings">Settings</a>
     </nav>
     <div class="topbar-right">
       <span class="state-badge" id="state-badge"><span class="status-dot"></span><span id="state-badge-text">CONNECTING</span></span>
@@ -76,9 +77,20 @@
         <h1 id="home-heading" class="sr-only">Zeno Companion</h1>
         <section class="presence-stage" aria-label="Zeno presence">
           <div class="core-field" aria-hidden="true"><canvas id="presence-core"></canvas></div>
+          <aside class="stage-wing stage-left">
+            <div class="local-time"><time id="home-clock"></time><time id="today"></time></div>
+            <a class="model-readout" href="#models"><span class="instrument"><span data-icon="cpu"></span><span id="route-caption">Models</span></span><strong id="route-now">Checking…</strong><span id="route-hint">View activity ↗</span></a>
+          </aside>
+          <nav class="stage-wing stage-right" aria-label="Quick access">
+            <span class="instrument">Quick access</span>
+            <a href="#approvals"><span data-icon="inbox"></span>Approvals <span id="stage-count"></span></a>
+            <a href="#workflows"><span data-icon="flow"></span>Workflows</a>
+            <a href="#tools"><span data-icon="layers"></span>Tools</a>
+            <a href="#connections"><span data-icon="plug"></span>Connections</a>
+          </nav>
           <div class="home-console">
           <div class="presence-caption">
-            <div class="local-time"><time id="today"></time><time id="home-clock"></time></div>
+
             <p id="presence-state" aria-live="polite">Connecting to Zeno</p>
             <p id="presence-detail">Checking the local connection.</p>
             <button type="button" id="attention-link" class="voice-line" hidden></button>
@@ -87,7 +99,7 @@
           </div>
         <div class="command-dock" aria-label="Companion controls">
           <button type="button" id="quick-open" class="dock-side" aria-haspopup="dialog"><span data-icon="flow"></span><span>Actions</span><span id="due-indicator" hidden></span></button>
-          <button type="button" id="speak-now" class="speak-now" aria-label="Talk to Zeno"><span data-icon="mic"></span><span>Talk</span></button>
+          <button type="button" id="speak-now" class="speak-now" aria-label="Talk to Zeno"><span data-icon="mic"></span><span>Talk to Zeno</span></button>
           <button type="button" id="transcript-open" class="dock-side" aria-haspopup="dialog"><span data-icon="chat"></span><span>Conversation</span></button>
         </div>
           </div>
@@ -101,10 +113,13 @@
         </div>
         <dialog class="drawer right-drawer" id="quick-panel" aria-labelledby="quick-heading">
           <header class="drawer-heading"><h2 id="quick-heading">Actions</h2><button type="button" class="icon-button" data-close="quick-panel" aria-label="Close actions"><span data-icon="close"></span></button></header>
+        <p class="muted">Choose an action or open Conversation and type a request. Try “Open Calculator” or “List my open windows”.</p>
         <div class="companion-shortcuts" aria-label="Quick actions">
           <button data-command="briefing"><span data-icon="sun"></span>Daily briefing</button>
           <button data-compose="look up "><span data-icon="search"></span>Look something up</button>
           <button id="reminder-open" type="button" aria-expanded="false" aria-controls="reminder-form"><span data-icon="clock"></span>Set a reminder</button>
+          <a class="secondary" href="#studio?tab=sequences"><span data-icon="flow"></span>Saved sequences</a>
+          <a class="secondary" href="#models"><span data-icon="cpu"></span>Model activity</a>
           <button id="all-commands"><span data-icon="cpu"></span>Explore tools</button>
         </div>
         <form id="reminder-form" class="quick-reminder" hidden>
@@ -164,7 +179,7 @@
         <div id="approvals" class="item-list" aria-live="polite"></div><pre id="approval-result" class="result" role="status" hidden></pre>
       </section>
       <section class="view" id="view-memory" aria-labelledby="memory-heading" hidden>
-        <div class="page-heading"><h1 id="memory-heading">Memory</h1><p>Find what you’ve told Zeno and the facts it’s saved.</p></div>
+        <div class="page-heading"><h1 id="memory-heading">Memory</h1><p>Search your conversations and saved facts. Pin a fact to put it first when it matches a search or request.</p></div>
         <form id="memory-search" class="search-form"><span data-icon="search"></span><label class="sr-only" for="memory-query">Search saved facts and conversations</label><input type="search" id="memory-query" name="query" placeholder="Search a name, place, or topic…" autocomplete="off"><button type="submit" class="secondary">Search</button></form>
         <div class="section-heading"><h2>Saved facts</h2><span class="muted" id="memory-count"></span></div><div id="memory-results" class="item-list" aria-live="polite"></div>
         <section id="memory-conversations" hidden><div class="section-heading"><h2>From your conversations</h2><span class="muted" id="memory-turn-count"></span></div><div id="memory-turns" class="item-list" aria-live="polite"></div></section>
@@ -652,13 +667,36 @@
         <div class="tool-filters"><label class="sr-only" for="tools-filter">Find a tool</label><input id="tools-filter" class="search-form" type="search" placeholder="Find a tool"><label class="sr-only" for="tool-group">Tool category</label><select id="tool-group"><option value="">All categories</option></select></div>
         <div id="tool-list" class="item-list"></div>
       </section>
+      <section class="view" id="view-models" aria-labelledby="models-title" hidden>
+        <div class="page-heading"><h1 id="models-title">Models</h1>
+          <p>Follow each request from the first attempt to the final reply. Local commands can run without a model.</p>
+        </div>
+        <div class="model-grid">
+          <article class="model-live"><span class="instrument"><span data-icon="wave"></span>In progress</span>
+            <div id="running-models" role="status">Checking activity…</div></article>
+          <article class="model-live"><span class="instrument"><span data-icon="check"></span>Last response</span>
+            <div id="last-model">Waiting for activity</div></article>
+        </div>
+        <p id="routing-error" role="alert" class="inline-error" hidden></p>
+        <div class="section-heading"><h2>Routing</h2><a class="text-link" href="#system">Routing preferences ↗</a></div>
+        <p class="muted" id="routing-guide"></p>
+        <div class="model-list" id="model-catalog"></div>
+        <div class="model-actions">
+          <a class="secondary" href="#connections?keys=1">Manage API keys</a>
+          <a class="secondary" href="#settings?model=1">Choose OpenCode model</a>
+          <a class="secondary" href="#system">Check offline setup</a>
+        </div>
+        <div class="section-heading"><h2>Recent attempts</h2><span class="muted">This session · latest first</span></div>
+        <div class="model-list" id="model-history"></div>
+      </section>
       <section class="view settings-view" id="view-settings" aria-labelledby="settings-heading" hidden>
         <div class="page-heading">
           <h1 id="settings-heading">Settings Hub</h1>
-          <p>Manage startup, appearance, memory depth, and model routing in one clean place.</p>
+          <p>Choose a section or scroll down to change startup, memory and model preferences.</p>
         </div>
         <div class="hub-grid settings-hub-grid" id="settings-hub">
-          <a class="hub-card" href="#connections"><span class="hub-icon" data-icon="sliders"></span><strong>Connections &amp; Keys</strong><span>Add Gemini, Groq, OpenAI, or Claude keys</span></a>
+          <a class="hub-card" href="#models"><span class="hub-icon" data-icon="cpu"></span><strong>Models</strong><span>See live requests, fallbacks and response times</span></a>
+          <a class="hub-card" href="#connections?keys=1"><span class="hub-icon" data-icon="sliders"></span><strong>Connections &amp; Keys</strong><span>Add Gemini, Groq, OpenAI, or Claude keys</span></a>
           <a class="hub-card" href="#voice"><span class="hub-icon" data-icon="mic"></span><strong>Voice &amp; Audio</strong><span>Microphone, wake word, and speaker presets</span></a>
           <a class="hub-card" href="#modes"><span class="hub-icon" data-icon="cpu"></span><strong>Modes &amp; Brain</strong><span>Business, Trader, School &amp; Student modes</span></a>
           <a class="hub-card" href="#devices"><span class="hub-icon" data-icon="plug"></span><strong>Devices</strong><span>Phone pairing and smart-home controls</span></a>
@@ -702,7 +740,7 @@
           <div class="settings-card-head">
             <div>
               <h2 id="model-heading">Fallback &amp; Coding Model</h2>
-              <p class="muted model-copy">Chat uses your saved API keys first (with automatic failover). Coding tasks and keyless chat use this OpenCode model.</p>
+              <p class="muted model-copy">Choose the model for OpenCode Desktop. In automatic mode it handles coding and can take over if keys fail. Test model sends one request.</p>
             </div>
             <span class="model-active-pill" id="model-source">OpenCode desktop</span>
           </div>
@@ -711,7 +749,7 @@
             <button id="model-save" class="primary compact-btn" type="button">Use model</button>
             <button id="model-test" class="secondary compact-btn" type="button">Test model</button>
           </div>
-          <p class="model-active muted">Active: <strong id="model-current">–</strong></p>
+          <p class="model-active muted">Selected for OpenCode: <strong id="model-current">–</strong></p>
           <p id="model-result" class="muted" role="status"></p>
           <p id="model-error" class="inline-error" role="alert" hidden></p>
         </section>
@@ -746,23 +784,23 @@
         </details>
       </section>
       <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
-        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Link your apps, devices, and model providers.</p></div>
+        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Expand AI models to add a key. For other services, choose an app below, follow its setup steps and test the connection.</p></div>
+        <details class="connection-models">
+          <summary><span>AI models &amp; API keys</span><small>Choose a provider, create a key, then save and check access</small></summary>
+          <div class="connection-models-body">
+            <div class="section-heading"><p class="muted">One key is enough to start. OpenCode Desktop can also use its own sign-in.</p><button id="test-keys" class="secondary" type="button">Test model keys</button></div>
+            <div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
+          </div>
+        </details>
         <section class="connection-console" aria-label="Apps and devices">
           <nav id="service-cards" class="connection-list" aria-label="Choose a connection"></nav>
           <article id="service-detail" class="connection-detail" aria-label="Connection setup"></article>
         </section>
-        <details class="connection-models">
-          <summary><span>AI models &amp; API keys</span><small>Choose a provider, create a key, then save and check access</small></summary>
-          <div class="connection-models-body">
-            <div class="section-heading"><p class="muted">OpenCode Desktop can work with its own sign-in.</p><button id="test-keys" class="secondary" type="button">Test model keys</button></div>
-            <div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
-          </div>
-        </details>
       </section>
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Choose Oliver, Zeno, or Emily. Each uses a different speaker. Neural voices need internet access; previews show the engine used.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
-        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Test input locally without running a command. Wake word listens in the background when enabled. Mic off in Companion stops capture.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Start background ears</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>
+        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Test input locally without running a command. Wake word listens in the background when enabled. Mic off in Companion stops capture.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Enable wake word</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>
         <section class="mic-panel" id="speaker-controls">
           <h2>Hands-free conversation</h2>
           <p class="muted">Enable Wake word and offline recognition. Say "Hey Zeno" with a new request during playback, or say "stop". Use headphones in noisy rooms.</p>

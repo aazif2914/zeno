@@ -47,7 +47,30 @@ def main():
                 page.add_init_script("window.__shifts=0; new PerformanceObserver(l=>{for(const e of l.getEntries())if(!e.hadRecentInput)window.__shifts+=e.value}).observe({type:'layout-shift',buffered:true});")
                 page.on("pageerror", lambda error: results["errors"].append(str(error)))
                 page.goto(base)
-                page.locator("#presence-state").get_by_text("I’m here.", exact=True).wait_for()
+                page.wait_for_function("document.body.dataset.state==='online'")
+                page.locator("#route-now").filter(has_text="Automatic").wait_for()
+                page.set_viewport_size({"width":1366,"height":768})
+                page.evaluate("document.fonts.ready")
+                page.screenshot(path=str(OUT/"companion.png"))
+                page.set_viewport_size({"width":1440,"height":1000})
+                from zeno.providers import router
+                import threading
+                release = threading.Event()
+                def fake_model():
+                    release.wait(12)
+                    return {"model": "fixture", "content": "Ready"}
+                worker = threading.Thread(target=router._try, args=("opencode-desktop", fake_model, "fixture"))
+                worker.start()
+                try:
+                    page.locator(".main-links a[href='#models']").click()
+                    page.locator("#running-models").get_by_text("fixture").wait_for(timeout=8000)
+                finally:
+                    release.set()
+                    worker.join()
+                page.locator("#last-model").get_by_text("fixture").wait_for()
+                page.locator("#running-models").get_by_text("Idle").wait_for()
+                page.goto(base+"/#home")
+                results["interactions"].append("Active model and completed response from router fixture")
                 expect(page.locator("#presence-core")).to_be_in_viewport()
                 expect(page.locator("#speak-now")).to_be_in_viewport()
                 expect(page.locator("#transcript-panel")).to_be_hidden()
@@ -61,24 +84,27 @@ def main():
                 assert results["layout_shift"] <= .1
                 for width,height in [(1440,1000),(1366,768),(1024,768),(768,1024),(390,844),(320,740)]:
                     page.set_viewport_size({"width":width,"height":height})
-                    for view in ["home","approvals","memory","automation","army","tools","devices","settings","connections","voice","privacy"]:
+                    for view in ["home","models","modes","studio","system","approvals","memory","automation","army","tools","devices","settings","connections","voice","privacy"]:
                         page.goto(base+"/#"+view)
                         page.locator("#view-"+view).wait_for(state="visible")
-                        if view == "connections":
+                        if view == "connections" and not page.locator(".connection-models").evaluate("el=>el.open"):
                             page.locator(".connection-models summary").click()
                         # Wait for view data, rather than arbitrary screenshot sleeps.
-                        selector={"home":"#presence-core","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","tools":"#tool-list .item-row","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
-                        page.locator(selector).first.wait_for()
+                        selector={"models":"#model-catalog .model-row","modes":".mode-card","studio":".studio-tabs","system":"#ops-current","home":"#presence-core","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","tools":"#tool-list .item-row","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
+                        page.locator(selector).first.wait_for(timeout=8000)
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overflow: {width}/{view}"
                         assert page.locator("h1:visible").count()==1
                         if width in [1440,390]:page.screenshot(path=str(OUT/f"{view}-{width}.png"),full_page=True)
-                    results["viewports"].append({"width":width,"height":height,"views":11,"overflow":False})
+                    results["viewports"].append({"width":width,"height":height,"views":15,"overflow":False})
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#menu-toggle").click()
-                page.locator('a[data-view="memory"]').click()
+                page.locator('#sidebar a[data-view="memory"]').click()
                 assert page.locator("#menu-toggle").get_attribute("aria-expanded")=="false"
                 assert page.locator("#memory-results").inner_text().find("<script>")>=0
                 assert not page.evaluate("window.INJECTED === true")
+                page.locator("#memory-results").get_by_role("button",name="Pin",exact=True).click()
+                page.locator("#memory-results").get_by_role("button",name="Unpin").wait_for()
+                assert memory.recall()[0]["pinned"] == 1
                 page.locator("#memory-query").fill("supplier")
                 page.locator('#memory-search button').click()
                 page.wait_for_url("**/#memory?q=supplier")
@@ -115,7 +141,7 @@ def main():
                 page.locator("#q").fill("")
                 page.unroute("**/api/chat")
                 results["interactions"].append("Failed command shows error and preserves submitted text")
-                page.goto(base+"/?keys-check#connections")
+                page.goto(base+"/?keys-check#connections?keys=1")
                 page.locator("#key-gemini").wait_for()
                 provider=page.locator("form.provider-row").filter(has=page.locator("#key-gemini"))
                 page.locator("#key-gemini").fill("fake-key-for-browser-check")
@@ -123,7 +149,7 @@ def main():
                     provider.get_by_role("button",name="Save key").click()
                     provider.locator(".provider-status").filter(has_text="Saved on this machine").wait_for()
                     save_key.assert_called_once_with("gemini","fake-key-for-browser-check")
-                page.route("**/api/keys/test",lambda route:route.fulfill(content_type="application/json",body=json.dumps({"ok":False,"report":"Gemini: unavailable"})))
+                page.route("**/api/keys/test?scope=models",lambda route:route.fulfill(content_type="application/json",body=json.dumps({"ok":False,"report":"Gemini: unavailable"})))
                 page.locator("#test-keys").click()
                 page.locator("#key-result").filter(has_text="Gemini: unavailable").wait_for()
                 results["interactions"].append("Key form submission mocked at persistence boundary; failed key report retained")
@@ -136,7 +162,7 @@ def main():
                     custom_row.get_by_role("button", name="Save endpoint").click()
                     custom_row.locator(".provider-status").filter(has_text="https://api.example.com/v1").wait_for()
                 results["interactions"].append("Custom endpoint row shows base-URL placeholder; saving URL + model + key stores the endpoint and the status line displays it")
-                page.goto(base+"/?startup-check#automation")
+                page.goto(base+"/?startup-check#settings")
                 page.locator("#autostart-status").filter(has_text="Start").wait_for()
                 page.route("**/api/autostart/set",lambda route:route.fulfill(status=500,content_type="application/json",body=json.dumps({"error":"Startup registration failed"})))
                 previous=page.locator("#autostart-switch").is_checked()
@@ -197,6 +223,7 @@ def main():
                 expect(page.locator("#sidebar")).to_be_hidden()
                 page.set_viewport_size({"width":390,"height":844})
                 results["interactions"].append("Command palette (Ctrl+K) navigates; workspace menu opens and closes")
+                page.route("**/api/events?*",lambda route:route.abort())
                 page.route("**/api/status",lambda route:route.abort())
                 page.goto(base+"/#home")
                 page.reload()
@@ -204,8 +231,10 @@ def main():
                 assert page.locator("#approval-count").evaluate("el => el.textContent")=="–"
                 results["interactions"].append("Offline status does not claim zero pending approvals")
                 page.unroute("**/api/status")
+                page.unroute("**/api/events?*")
                 page.emulate_media(reduced_motion="reduce")
-                page.goto(base)
+                page.goto(base+"/?reduced#home")
+                page.wait_for_function("document.body.dataset.state==='online'")
                 assert page.locator("#send").evaluate("el=>getComputedStyle(el).transitionDuration")=="0s"
                 assert page.locator("#presence-core").is_visible()
                 external=page.evaluate("performance.getEntriesByType('resource').filter(r=>!r.name.startsWith(location.origin)).map(r=>r.name)")

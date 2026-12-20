@@ -7,7 +7,7 @@
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const smallCPU = (navigator.hardwareConcurrency || 4) <= 4;
   const themes = {
-    online:    {edge:[19,211,255], shade:[80,74,255], speed:.24, twist:.08},
+    online:    {edge:[44,232,255], shade:[25,88,255], speed:.24, twist:.08},
     listening: {edge:[73,255,202], shade:[16,156,246], speed:.36, twist:.18},
     thinking:  {edge:[162,153,255], shade:[71,96,255], speed:1.08, twist:.58},
     speaking:  {edge:[100,239,255], shade:[91,129,255], speed:.56, twist:.24},
@@ -34,7 +34,7 @@
   function point(event) {
     const box=canvas.getBoundingClientRect();
     pointer.x=event.clientX-box.left-box.width*.5;
-    pointer.y=event.clientY-box.top-box.height*.51;
+    pointer.y=event.clientY-box.top-box.height*.50;
     pointer.inside=true;
   }
   canvas.addEventListener('pointermove',point);
@@ -105,6 +105,7 @@
   // Fold luminous strata around a dark interior. The depth of each band
   // changes its speed, refraction and response to the pointer.
   function corona(r) {
+    const strength=ctx.globalAlpha;
     const rows=smallCPU?46:70;
     const t=rotation*1.42;
     const tint=ctx.createLinearGradient(-r*.8,-r*.68,r*.72,r*.86);
@@ -125,7 +126,7 @@
     for(let i=0;i<rows;i++){
       const u=i/(rows-1), k=u*2-1;
       const density=Math.pow(Math.abs(k),4);
-      ctx.globalAlpha=(.075+.16*density)*(1+energy*.48);
+      ctx.globalAlpha=strength*(.052+.12*density)*(1+energy*.48);
       ctx.lineWidth=r*(.0035+.003*density);
       ctx.beginPath();
       for(const f of field){
@@ -162,13 +163,13 @@
       const z=grain.x*yawSin+grain.z*yawCos;
       const y=grain.y*cp-z*sp, depth=z*cp+grain.y*sp;
       const ripple=Math.sin(5*x+4*depth-rotation*2.1)*Math.cos(5*y+rotation*3);
-      const distance=r*(grain.r+ripple*(.041+twist*.065+energy*.093));
+      const distance=r*(grain.r+ripple*(.065+twist*.08+energy*.12));
       const dx=px-x*distance,dy=py-y*distance;
       const near=pull/(1+(dx*dx+dy*dy)/(r*r*.094));
       const force=near*(.22+grain.seed*.59);
       const front=clamp((depth+1)*.5);
       const shine=clamp(front*.48+grain.seed*.27+.13*(ripple+1)+near*.74);
-      const size=.36+shine*1.12+near*1.64+(grain.seed>.97?1.1:0);
+      const size=.26+shine*.76+near*1.64+(grain.seed>.97?.88:0);
       const level=Math.min(3,Math.floor(shine*4));
       buckets[level+(grain.seed>.73?4:0)].push(x*distance+dx*force,y*distance+dy*force,size);
     }
@@ -181,6 +182,68 @@
       ctx.fillStyle=rgba(j<4?edge:white,.1+(j%4)*.20+energy*.1);
       ctx.fill();
     }
+  }
+
+  // Project rippling bands on a rotating sphere. The near and far
+  // meridians move at different rates so folds pass behind one another.
+  function silk(r) {
+    const count=smallCPU?64:110;
+    const turn=rotation*1.35;
+    const pitch=.46*Math.sin(turn*.69)+py/r*pull*.55;
+    const cp=Math.cos(pitch),sp=Math.sin(pitch);
+    const spectrum=ctx.createLinearGradient(-r,-r*.26,r,r*.4);
+    [edge,white,edge,shade,edge,white].forEach((color,i)=>spectrum.addColorStop(i/5,rgba(color,1)));
+    ctx.save();
+    ctx.rotate(-.46+.18*Math.sin(turn*.74)+px/r*pull*.28);
+    ctx.strokeStyle=spectrum;
+    const amplitude=.27+energy*.14+twist*.08;
+    for(let i=0;i<count;i++){
+      const v=i/(count-1), angle=(v-.5)*Math.PI;
+      const y=Math.sin(angle), ring=Math.cos(angle);
+      const drift=turn+v*5;
+      ctx.beginPath();
+      for(const {a,cos,sin} of path){
+        const f=Math.sin(a*2+drift)+.43*Math.sin(a*3-turn*1.4+v*8);
+        const phi=angle+amplitude*ring*f+.066*Math.sin(a*5+turn*2+y*6)*ring;
+        const rad=(.91+.06*Math.cos(a*3-turn+v*9)+.035*Math.sin(a*6+drift))*r;
+        const horizontal=Math.cos(phi)*rad;
+        const x=cos*horizontal,z=sin*horizontal;
+        const projected=Math.sin(phi)*rad*cp+z*sp;
+        const dx=px-x,dy=py-projected;
+        const k=pull*.26/(1+(dx*dx+dy*dy)/(r*r*.12));
+        ctx.lineTo(x+dx*k,projected+dy*k);
+      }
+      const ridge=Math.pow(.5+.5*Math.sin(29*v+turn*1.2),6);
+      ctx.globalAlpha=(.091+ridge*.43+energy*.064)*(.45+.55*ring);
+      ctx.lineWidth=(i%9===0?1.3:.64);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Fine registration marks stay still while the signal moves over them.
+  function dial(r,state){
+    ctx.save();
+    const t=rotation*.35;
+    for(let k=0;k<4;k++){
+      const a=k*tau/4;
+      arc(r*1.19,a-.56,1.12,edge,.2,.7);
+      arc(r*1.24,a+t,.28,edge,.56,1.15);
+      arc(r*1.24,a+t,.019,white,.93,3);
+    }
+    for(let i=0;i<180;i++){
+      const a=i*tau/180;
+      const peak=energy*(.5+.5*Math.cos(a*16-clock*8))*9;
+      const long=i%15===0;
+      const len=long?8:i%3===0?4:2;
+      ctx.fillStyle=rgba(edge,(long?.72:i%3===0?.4:.18)+peak*.05);
+      ctx.fillRect(-.5,r*1.145,1,len+peak);
+      ctx.rotate(tau/180);
+    }
+    if(state==='thinking'){
+      for(let i=0;i<16;i++)arc(r*1.09,rotation*3-i*.046,.047,white,.62-i*.037,2);
+    }
+    ctx.restore();
   }
 
   function draw(now) {
@@ -215,7 +278,7 @@
       clock+=dt;
       rotation+=dt*(theme.speed+energy*.29);
     }
-    radius=Math.min(width*.367,height*.389,480);
+    radius=Math.min(width*(width>800?.227:.36),height*.373,480);
     const attraction=pointer.inside&&!reduced?clamp(2-Math.hypot(pointer.x,pointer.y)/radius):0;
     pull=mix(pull,attraction,smooth);
     px=mix(px,pointer.x,smooth);
@@ -229,7 +292,7 @@
     while(waves.length && clock-waves[0].start>1)waves.shift();
     const w=Math.round(width*ratio),h=Math.round(height*ratio);
     if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
-    ctx.setTransform(ratio,0,0,ratio,w*.5,h*.51);
+    ctx.setTransform(ratio,0,0,ratio,w*.5,h*.50);
     ctx.clearRect(-width,-height,width*2,height*2);
     ctx.save();
     ctx.globalCompositeOperation='lighter';
@@ -241,7 +304,10 @@
       arc(radius*(1.21+elapsed*.18),0,tau,feedbackColor,1-elapsed,2.5);
       bloom(0,0,radius*.9,feedbackColor,(1-elapsed)*.55);
     }
-    bloom(0,0,r*1.58,shade,.36);
+    dial(radius,state);
+    ctx.save();
+    ctx.translate(px*pull*.055,py*pull*.055);
+    bloom(0,0,r*1.6,shade,.25);
     const rim=ctx.createRadialGradient(0,0,0,0,0,r*1.1);
     rim.addColorStop(0,rgba(shade,.035));
     rim.addColorStop(.53,rgba(shade,.066));
@@ -257,22 +323,18 @@
     bloom(lx,ly,r*.66,edge,.46);
     bloom(-lx,-ly,r*.84,shade,.61);
     corona(r);
-    // Inner shell turns against the outer surface and follows the cursor.
+    silk(r);
+    // A second, narrower current wraps the front of the shell.
     ctx.save();
-    ctx.translate(px*pull*.17,py*pull*.17);
-    ctx.rotate(-rotation*.94);
-    ctx.scale(-1,.83+.12*Math.sin(rotation));
-    corona(r*(.48+energy*.12));
+    ctx.rotate(1.08+.3*Math.cos(rotation*.87));
+    ctx.scale(-1,.74+energy*.13);
+    ctx.globalAlpha=.58;
+    corona(.82*r);
     ctx.restore();
     shell(r);
-    const cx=px*pull*.25,cy=py*pull*.25;
-    bloom(cx,cy,r*.53,edge,.25+energy*.38);
-    bloom(cx,cy,r*.27,shade,.68);
-    bloom(cx,cy,r*(.095+energy*.13),white,1);
-    ctx.save();
-    ctx.translate(cx,cy);
-    ctx.scale(1,.028+energy*.039);
-    bloom(0,0,r*.64,edge,.85);
+    const cx=px*pull*.29,cy=py*pull*.29;
+    bloom(cx,cy,r*.5,edge,.17+energy*.42);
+    if(pull>.01)bloom(cx,cy,r*.1,white,pull*.6);
     ctx.restore();
     if(pull>.01)bloom(px,py,r*.29,edge,pull*.49);
     for(const wave of waves){

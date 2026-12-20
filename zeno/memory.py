@@ -208,6 +208,12 @@ class Memory:
             self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
+        if "pinned" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(facts)")}:
+            try:
+                self.conn.execute("ALTER TABLE facts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                if "pinned" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(facts)")}:
+                    raise
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation)")}
         for column, declaration in (
             ("thread_id", "INTEGER NOT NULL DEFAULT 0"),
@@ -355,15 +361,20 @@ class Memory:
             for w in words:
                 params += [f"%{w}%", f"%{w}%"]
             rows = self.conn.execute(
-                f"SELECT * FROM facts WHERE {likes} ORDER BY "
+                f"SELECT * FROM facts WHERE {likes} ORDER BY pinned DESC, "
                 "CASE source WHEN 'companion profile' THEN 0 WHEN 'boss' THEN 1 ELSE 2 END, "
                 "created_at DESC, id DESC LIMIT ?",
                 (*params, limit)).fetchall()
         else:
             rows = self.conn.execute(
-                "SELECT * FROM facts ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM facts ORDER BY pinned DESC, created_at DESC LIMIT ?",
                 (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def pin_fact(self, fact_id: int, pinned: bool) -> bool:
+        with self.conn:
+            return bool(self.conn.execute("UPDATE facts SET pinned=? WHERE id=?",
+                                          (int(pinned), fact_id)).rowcount)
 
     def change_fact(self, fact_id: int, text: str | None) -> bool:
         row = self.conn.execute("SELECT source FROM facts WHERE id=?", (fact_id,)).fetchone()

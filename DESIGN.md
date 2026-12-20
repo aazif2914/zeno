@@ -5,11 +5,24 @@ history in one place. The presence changes with microphone activity, reply
 generation, and playback. The audio animation uses amplitude and service state.
 Conversation search in Memory shows what the user said alongside sourced facts.
 
-The Windows companion opens maximized by default. Wide screens place the
-clock, current state, reply and controls beside the particle sphere. Narrow
-screens stack them. The sphere responds to pointer movement, taps and audio
-levels. Reduced motion stops the continuous animation. The menu and System
-overview open as drawers, keeping the main stage available for conversation.
+The Windows companion opens maximized by default. The sphere sits between
+the clock and quick links on wide screens. Narrow screens retain a model
+shortcut above the sphere and put navigation in the workspace menu. Talk
+and Conversation stay below the greeting. Pointer movement bends the shell,
+taps send waves, and microphone and playback levels change its shape.
+Reduced motion stops continuous animation. System overview scrolls separately.
+
+Models shows active router attempts, the last response and up to 16 recent
+attempts in this process. The local event stream signals changes. A token-
+protected endpoint returns route metadata without prompts or API keys. The
+model label represents the requested model or the model the provider returned.
+A service default can leave the actual model unknown. Reading the page does
+not invoke a model. Connection tests and model tests are separate controls.
+
+In Memory, pin a fact to move it above other matching facts. A pin persists
+in SQLite and does not force unrelated facts into future conversations.
+A failed turn can be reopened as an editable draft. The user submits it again
+explicitly. Sequences are available through Actions and still require approval.
 
 Talk and the manual listening hotkey can interrupt active playback. Zeno
 waits up to 800 ms for playback to release before the normal capture checks.
@@ -27,5 +40,9 @@ locally and has no build step or CDN dependency.
 Run the Python suite with `python -m unittest discover -s tests`. Run
 `python scripts/check_dashboard.py` with Playwright and a locally installed
 Chromium browser for responsive and interaction checks. The browser check
-uses a temporary workspace. See [feature verification](docs/USAGE.md#verifying-features)
+uses a temporary workspace. On Windows, run
+`python scripts/check_companion_preview.py dist/CompanionPreview/Zeno`
+to launch a temporary copy of the portable build with the mic muted, a
+loopback OpenCode fixture, and no scheduler. This checks native window startup
+and uses Chromium against the packaged HTTP server for interaction checks. See [feature verification](docs/USAGE.md#verifying-features)
 for checks that need an account, permission, or device.

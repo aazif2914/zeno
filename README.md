@@ -47,6 +47,10 @@ company mode, autostart, troubleshooting).
 - **Role Modes (`zeno business mode`, `trader`, `school`, `student`, `default`)** — switch Zeno by voice or text (or in **Modes & Second Brain**) to tailor its focus, Second Brain priority, and quick tools for Founders/SMBs, Traders, School Management/Teachers, or Students.
 - **Linked Second Brain ("Two Brains, One Body")** — separate domain knowledge base (`data/domain_brain.sqlite3`) linked to Zeno's main memory across `trading`, `ecommerce`, `marketing`, `business`, `automation`, `academics`, `admin`, `events`, and `study`, with knowledge-graph links, starter packs, file ingestion (`brain2 ingest`), and automatic grounded recall in chat.
 - **Operational Suites & Backup** — persistent SQLite tools in `data/workspace_suite.sqlite3`: Founder **CRM deal pipeline** (`crm`, `deal add`, `deal due`), Trader **risk/position sizing & trade journal** (`risk`, `journal`), School **circulars, lesson plans & CSV attendance** (`circular`, `lesson`, `attendance`), Student **Leitner flashcards & exam tracker** (`cards`, `card due`, `exams`), one-click **Markdown report export** (`report`), and verified **SQLite backup/restore** (`backup create`, `backup restore`).
+- **Doctor, 1-Click Recipes & Isolated Profiles** — run `doctor` (or **Lab → Zeno Doctor**) to check Python, disk space, configured key slots (names only), OpenCode, Second Brain, and backup freshness. Launch 5 ready workflows (`morning-digest`, `founder-weekly`, `trader-prep`, `school-admin-check`, `exam-sprint`) in one click, and separate School/Business/Trader/Client vaults via **Workspace Profiles** (`profiles`, `profile create`, `profile use`).
+- **Lab Utilities, Exports & Artifacts Gallery** — browse generated Markdown reports, HTML circulars, audio briefs, and sanitized JSONL exports in **Backup → Artifacts Gallery** (`artifacts`). Includes **Obsidian `.md` vault export** (`export obsidian`), **audio brief** generator (`audio brief`), **Alpaca/ShareGPT JSONL** export (`export jsonl`), key-free RSS **headlines** (`news [topic]`), offline **dictionary with fuzzy spell-check** (`define <word>`), SSRF-safe **site uptime probe** (`is down <url>`), and **price-drop check** (`price watch <url> <target>`).
+- **Security Shield, FTS5 Search & Context Compaction** — prompt-injection scanning on web/file/screen excerpts, SSRF blocking on private/loopback/metadata URLs, credential redaction on exports, runaway tool-loop guard, per-chat model pinning, SQLite **FTS5** search inside Second Brain (with automatic fallback), deterministic conversation compaction for long threads, and `.gitleaks.toml` secret-scanning rules.
+- **First-Person Persona, Ambient Context & Quick Setup** — grounded first-person voice with `full`/`lean` prompt profiles, silent memory recall, live date/time/part-of-day context, time-aware mood nudges, editable `config/persona.md`, and a **Quick Setup & Updates** card in **Settings Hub** with read-only GitHub Release update checking (`update check`).
 - **Voice & Text Tool Calling** — natural replies and tool execution work in both voice and text chat: launch apps/Chrome profiles, inspect windows, queue approval-gated laptop/smart-home actions, search the live web, fetch market quotes/backtests, calculate ecommerce margins, and update your Second Brain or suites.
 - **Companion** — an animated presence that responds to real listening,
   thinking, and speaking states. Talk or type, continue hands-free after
@@ -212,6 +216,13 @@ circular / lesson / attendance       # school management & teacher toolkit
 cards / card due / exams             # student flashcards (Leitner) & exam tracker
 report business|trader|school|student # export clean Markdown reports
 backup create / list / restore       # SQLite-safe backup & verified restore
+doctor                               # runtime, disk, key-slot, & backup health check
+recipes / recipe run <id>            # 1-click daily/weekly/prep workflows
+profiles / profile create|use <slug> # isolated School/Business/Client vaults
+news [topic] / define <word>         # free RSS headlines & offline fuzzy dictionary
+is down <url> / price watch <url> <target> # SSRF-safe uptime & price-drop checks
+audio brief / export obsidian / export jsonl # listenable brief, Obsidian vault & JSONL exports
+artifacts                            # list generated reports, briefs & exports
 ```
 
 ## Voice (free, no cloning) — best sound, your pick at setup

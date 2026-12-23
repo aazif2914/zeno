@@ -5,7 +5,7 @@ import logging
 import re
 import threading
 import time
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from queue import SimpleQueue
 
 from .emotion import emotion_for
@@ -23,7 +23,9 @@ _BLOCKED_WORDS = ("http://", "https://", "transcript", "password", "api key")
 
 def _clean_for_stream(line: str) -> str:
     """Strip citations and light markdown so speech sounds natural and smooth."""
-    cleaned = _CITE_RE.sub("", line or "")
+    from .private_text import hide_tool_markup
+
+    cleaned = _CITE_RE.sub("", hide_tool_markup(mask_secrets(line or "")))
     cleaned = _MD_RE.sub("", cleaned)
     cleaned = re.sub(r"^\s*#{1,6}\s+", "", cleaned)
     cleaned = re.sub(r"^\s*[-•]\s+", "", cleaned)
@@ -106,10 +108,13 @@ class EarlySpeech:
         self.queue.put(line)
         if self.thread is None:
             self.thread = threading.Thread(
-                target=self._play, name="zeno-early-reply", daemon=True)
+                target=copy_context().run, args=(self._play,), name="zeno-early-reply", daemon=True)
             self.thread.start()
 
     def feed(self, chunk: str) -> None:
+        from .turn_lifecycle import checkpoint
+
+        checkpoint()
         if self._feed_dead or not chunk:
             return
         self.buffer += chunk
@@ -138,13 +143,15 @@ class EarlySpeech:
     def _play(self) -> None:
         from . import ears
         from .voice import playback_epoch
+        from .turn_lifecycle import current_turn
 
+        turn = current_turn.get()
         if getattr(ears, "_REAL_SPEAK_REPLY", None) is ears._speak_reply and hasattr(ears, "_speak_stream_queue"):
             ears._speak_stream_queue(self.brain, self.queue, self.delivery, self.epoch)
             return
         while True:
             text = self.queue.get()
-            if text is None or self.epoch != playback_epoch():
+            if text is None or self.epoch != playback_epoch() or (turn and turn.cancelled.is_set()):
                 return
             ears._speak_reply(self.brain, text, self.delivery)
 

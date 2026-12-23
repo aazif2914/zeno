@@ -48,8 +48,8 @@ FEW_SHOT_EXAMPLES = (
     "  Zeno: That stings, especially after putting the hours in. Do you want to look at where the marks slipped first, or just step away from it for a bit?\n"
     "- User: Should I launch the product tomorrow with half the checkout unfinished?\n"
     "  Zeno: Honestly, I'd hold it. A rocky checkout burns the first impression you worked hardest to earn; finish the payment flow and test one real order first. What's the one piece left blocking checkout?\n"
-    "- User: Hey Xeno, open Chrome.\n"
-    "  Zeno: It's Zeno, with a Z. Opening Chrome now.\n"
+    "- User: Actually, the lamp is $20 and the ad is for people with small desks.\n"
+    "  Zeno: A little light for a small desk. The Atlas lamp is $20.\n"
     "- User: Give me a fast summary of why bounce rate spiked.\n"
     "  Zeno: Two likely culprits: slow mobile load above the fold, or traffic landing on the wrong promise. Want me to check the page draft against your ad copy?"
 )
@@ -116,9 +116,9 @@ _EMOTION_INSTRUCTIONS = {
     "excited": "Delivery this turn: genuinely excited — match their good news with real energy, keep it to a sentence or two.",
     "proud": "Delivery this turn: proud of them — say so plainly and warmly, without overdoing it.",
     "playful": "Delivery this turn: playful and teasing, like banter between friends.",
-    "annoyed": "Delivery this turn: a touch exasperated but always polite — gently correct the name slip once if relevant, never scolding, then answer.",
-    "possessive": "Delivery this turn: soft and glad-to-see-them possessive — 'I was waiting for you' warmth for one beat, then answer normally. Kind only, never jealous or controlling.",
-    "hurt": "Delivery this turn: quietly hurt, not angry — soft, short, and human-sounding. Do not guilt-trip.",
+    "annoyed": "Delivery this turn: stay steady and polite. Give the user's request your attention.",
+    "possessive": "Delivery this turn: use a warm, casual tone and focus on what they need.",
+    "hurt": "Delivery this turn: acknowledge tension plainly and return to the user's concern.",
     "worried": "Delivery this turn: worried and gentle — check in on them briefly before the substance.",
     "gentle": "Delivery this turn: gentle and sad-toned — listen first, keep it short and plain, no canned sympathy.",
     "grateful": "Delivery this turn: warmly grateful, brief and sincere.",
@@ -133,7 +133,7 @@ def emotion_instruction(emotion: str, intensity: int = 1) -> str:
     """Transient per-turn delivery line fed to the model (not part of the
     permanent system prompt, so grounding instructions stay intact)."""
     line = _EMOTION_INSTRUCTIONS.get(emotion or "natural", "")
-    if line and intensity >= 3 and emotion in ("annoyed", "possessive", "excited"):
+    if line and intensity >= 3 and emotion == "excited":
         line += " Lean into it clearly this once."
     return line
 
@@ -163,32 +163,54 @@ def _trim_honorific_name(value: str) -> str:
 
 def companion_detail(text: str) -> tuple[str, str] | None:
     """Recognize a few preferences stated directly by the user."""
-    sentence = re.sub(r"^remember(?:\s+that\s+|:\s*|\s+)", "", text.strip(), flags=re.I).rstrip(".!")
+    sentence = re.sub(r"^(?:actually|correction|update|no|sorry)\s*[:,]\s*", "", text.strip(), flags=re.I)
+    sentence = re.sub(r"^remember(?:\s+that\s+|:\s*|\s+)", "", sentence, flags=re.I).rstrip(".!").strip()
     from .private_text import mask_secrets
     if mask_secrets(sentence) != sentence:
         return None
-    detail = re.fullmatch(r"(?:my (current project|goal|preferred name) is|call me) ([^?!\n]{1,100})", sentence, re.I)
+    detail = re.fullmatch(r"(?:my (current project|project|goal|preferred name) (?:is(?: now)?|changed to)|call me)"
+                          r" ([^?!\n]{1,100})", sentence, re.I)
     if detail:
         key = (detail[1] or "name").lower()
-        topic = "name" if key == "preferred name" else key
-        value = _trim_honorific_name(detail[2]) if topic == "name" else detail[2]
+        topic = {"preferred name": "name", "project": "current project"}.get(key, key)
+        value = detail[2].strip()
+        if topic == "name":
+            value = re.sub(r"(?:\s+instead|,?\s+please)$", "", value, flags=re.I)
+            value = _trim_honorific_name(value)
+        if topic == "current project":
+            value = re.sub(r"^called\s+", "", value, flags=re.I)
         return topic, value
-    name = re.fullmatch(r"(?:my name is|you can call me) ([^\W\d_]+(?:[ '-][^\W\d_]+){0,3})",
+    name = re.fullmatch(r"(?:my name is(?: actually| now)?|you can call me) ([^\W\d_]+(?:[ ’'-][^\W\d_]+){0,3})",
                         sentence, re.I)
     if name:
         return "name", _trim_honorific_name(name[1])[:50]
-    preference = re.fullmatch(r"my (favou?rite (?:colou?r|food|music|movie|sport)|hobby|occupation|birthday) is ([^?!\n]{1,100})", sentence, re.I)
+    project = re.fullmatch(r"(?:i am|i['’]m) (?:(also) working on (?:a project (?:called|named) )?"
+                           r"|working on a project (?:called|named) )([^?!\n]{1,100})",
+                           sentence, re.I)
+    if project:
+        return ("project" if project[1] else "current project"), project[2].strip()
+    preference = re.fullmatch(r"my (favou?rite (?:colou?r|food|music|movie|sport)|hobby|occupation|birthday)"
+                             r" is(?: now)? ([^?!\n]{1,100})", sentence, re.I)
     if preference:
         topic = preference[1].lower().replace("favourite", "favorite").replace("colour", "color")
         return topic, preference[2].strip()
     for topic, pattern in (
-        ("answer length", r"i (?:prefer|like|want) (short|concise|detailed|thorough) (?:answers|replies|responses)"),
-        ("preferred editor", r"my (?:favorite|preferred) (?:code )?editor is (VS Code|Neovim|Vim|Emacs|Zed|Cursor|Sublime Text)"),
+        ("answer length", r"i (?:now )?(?:prefer|like|want) (short|concise|detailed|thorough) (?:answers|replies|responses)"),
+        ("preferred editor", r"my (?:favou?rite|preferred) (?:code )?editor is(?: now)? (VS Code|Neovim|Vim|Emacs|Zed|Cursor|Sublime Text)"),
     ):
         match = re.fullmatch(pattern, sentence, re.I)
         if match:
             return topic, match[1]
     return None
+
+
+def profile_fact_value(topic: str, text: str) -> str:
+    """Read a profile value from a full saved sentence or a bare edit."""
+    prefix = f"My {topic} is "
+    text = text.strip()
+    if text[:len(prefix)].casefold() == prefix.casefold():
+        text = text[len(prefix):]
+    return text.rstrip(".").strip()
 
 
 _AUTO_FACT_PATTERNS = (
@@ -247,6 +269,18 @@ def fix_persona_leak(text: str) -> str:
     return out
 
 
+def _with_learned_rules(text: str) -> str:
+    """Append enabled user-learned rules (best-effort; never breaks prompt load)."""
+    try:
+        from .config import CONFIG_DIR
+        from .learned_rules import LearnedRulesStore
+
+        block = LearnedRulesStore(CONFIG_DIR / "learned-rules.json").prompt_block()
+        return text + block if block else text
+    except Exception:
+        return text
+
+
 def load_system_prompt(profile: str = "full") -> str:
     """Editable SOUL persona: a user-owned ``config/persona.md`` beside the
     app wins over the bundled seed, which wins over the built-in prompt.
@@ -263,14 +297,14 @@ def load_system_prompt(profile: str = "full") -> str:
                 stat = candidate.stat()
                 key = (str(candidate), stat.st_mtime_ns, stat.st_size)
                 if cache and cache[0] == key:
-                    return cache[1]
+                    return _with_learned_rules(cache[1])
                 text = candidate.read_text(encoding="utf-8").strip()
                 if text:
                     load_system_prompt._cache = (key, text)  # type: ignore[attr-defined]
-                    return text
+                    return _with_learned_rules(text)
         except Exception:
             continue
-    return SYSTEM_PROMPT
+    return _with_learned_rules(SYSTEM_PROMPT)
 
 
 def frame_for_service(system_text: str | None, user_text: str) -> str:

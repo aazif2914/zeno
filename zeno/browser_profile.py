@@ -43,6 +43,7 @@ def chrome_executable() -> str:
             Path(pfx86) / "Google/Chrome/Application/chrome.exe",
             Path(local) / "Google/Chrome/Application/chrome.exe" if local else Path("x"),
             Path(pf) / "Microsoft/Edge/Application/msedge.exe",
+            Path(pfx86) / "Microsoft/Edge/Application/msedge.exe",
         ]
     elif sys.platform == "darwin":
         candidates += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),

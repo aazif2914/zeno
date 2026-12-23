@@ -3,7 +3,32 @@
 All notable changes to ZENO are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.6.2]
+
+- Add FlowState project setups with saved folders, apps, tabs, and conversation restoration.
+- Redesign the Companion sphere with a refractive surface, cursor parallax, and live microphone and playback response.
+
+## [0.6.1]
+
+- Enforce paper-only broker access and require approval for paper orders.
+- Route learned-rule commands to the rule store before video learning.
+- Apply only the exact Space Cleaner list approved by the user, with a file-change check.
+- Scope conversation snapshots to the active workspace and report missing conversations as failures.
+- Require the local OCR dependency in Windows builds.
+
+## [0.5.9]
+
+- Use a compact prompt for short offline Qwen questions and preload the installed model when local chat is selected.
+- Keep Qwen resident longer between turns and warm it when offline routing is selected. Improve quiet-input capture and require the wake phrase to lead the utterance.
+- Remember corrected names, projects and preferences across restarts, with provenance and working edit and forget controls.
+- Restore drafts immediately when a conversation request is cancelled and discard the late model response.
+- Show Second Brain note evidence when model generation fails. Keep archived notes out of active recall.
+- Resume saved Wi-Fi phone pairings, clear service settings from Connections, and show reasons for model choices and fallbacks.
+- Block later workflow steps after a failed or pending step. Keep concurrent website drafts in separate output directories.
+- Open the selected workspace's memory, Second Brain and suite database on restart. Show which profile is currently running before the switch.
+- Preview saved school drafts, allocate the selected lesson duration exactly, and summarize attendance without saving the roster to chat.
+- Add an Ecommerce workspace with offline unit-profit and ad budget calculators and a read-only WooCommerce snapshot. Show unavailable stores separately from empty results.
+- Count the entire CRM and trade journal in totals, reject wrong-side targets in position sizing, and preserve closed trades when a close request is repeated. Report declined paper trades as failures.
 
 - Add dedicated voice/text Role Modes (`default`, `business`, `trader`, `school`, `student`) with mode-aware prompt hints and Second Brain domain prioritization.
 - Add linked Second Brain (`data/domain_brain.sqlite3`) across trading, ecommerce, marketing, business, automation, school admin/academics/events, and student study domains with starter packs and Markdown export.

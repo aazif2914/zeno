@@ -4,16 +4,27 @@
 
 ![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-A local-first desktop AI co-pilot for business operations, trading research, school management, student study, laptop & smart-home automation, and natural voice/text conversation. Original codebase, written from scratch (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
+A local-first desktop AI companion for voice and text conversation, personal memory, laptop control, and everyday work. Original codebase, written from scratch (see `PROVENANCE.md`).
 
 [Download the Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/latest/download/Zeno-Windows-x64.zip)
 
-> **Windows first launch:** Use `ZenoSetup-x64.exe` for one-click Start Menu installation without extracted-DLL blocks. If Windows SmartScreen warns on an unsigned release, click **More info → Run anyway**.
+### What's new in 0.5.9
+
+- **Quicker offline chat** uses Qwen 3.5 0.8B for short questions. Turn on **Prefer Ollama for everyday questions** in System, then install the model with `ollama pull qwen3.5:0.8b`. Zeno preloads the installed model when starting with Ollama preferred.
+- **Persistent memory** keeps your name, projects, preferences and corrections across restarts. Companion uses the latest details in its welcome, and Memory shows where saved facts came from.
+- **Phone pairing** survives a PC app restart. Select **Resume phone access** in Devices to reopen the Wi-Fi listener.
+- **Zeno Connect** is the phone companion upgrade: a WebSocket gateway (`python -m zeno.connect` standalone, or via Devices) with single-use QR pairing, a zero-install browser portal at `/mobile`, thread-backed phone chat, and approval-gated phone control from paired devices.
+- **Groups** are shared conversations with people/devices and Zeno agents: create a group, add members, and let agents answer by a speak policy (mentioned, asked directly, or adding value) — Council Mode now deliberates with real parallel members and a moderator.
+- **Workflows and routing** show blocked steps and model fallback reasons. A rate-limited chat provider hands the request to OpenCode in Automatic mode.
+- **School workspace** shows saved circulars and lesson plans, keeps lesson activity times within the chosen duration, and tallies pasted attendance locally. Workspace Profiles shows which workspace is open and which will load after restart. Conversation memory, Second Brain and suite records are stored per workspace. Device settings and provider accounts are app-wide.
+- **Founder, Ecommerce and Trader workspaces** include a CRM with follow-up dates, offline unit-profit and ad budget calculators, and a trade journal and position-size calculator for planning. The WooCommerce snapshot checks a limited sample of processing orders and out-of-stock products after you connect a store.
+
+See the release page for Windows signing status, SHA-256 checksums and verification results.
 
 ### Hands-free voice
 
-The Windows ZIP includes the [Vosk English model](https://alphacephei.com/vosk/models)
-for local wake detection. Enable **Mic** and **Wake word** in Companion. Install
+Local wake detection uses the [Vosk English model](https://alphacephei.com/vosk/models)
+when it is installed. Enable **Mic** and **Wake word** in Companion. Install
 Whisper English in **Voice studio** for higher-quality transcription after the wake phrase. Restart wake listening if switching from Windows speech. Turn on
 **Listen during replies** to interrupt with "Hey Zeno" or "stop". Headphones
 help in rooms with echo. Recognition and filtering run locally.

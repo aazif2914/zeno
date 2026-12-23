@@ -1,5 +1,22 @@
 # Zeno feature audit
 
+## Current source checks
+
+The source dashboard passed targeted checks in Chrome on Windows, including
+keyboard scrolling through System overview at laptop, scaled, and mobile
+widths. The checks also exercised model status, Second Brain evidence links,
+request cancellation, service setup and device pairing controls.
+
+| Area | Verified behavior |
+| --- | --- |
+| Second Brain | Exact note titles rank higher. An explicit archived note is refused. If the model fails, the reply can show matching notes and links directly. Local all-minilm indexing returned a paraphrase with no keyword hit. Keyword fallback and archive exclusion passed separately. |
+| Model routing | A chat API rate limit sends the current request to OpenCode and pauses the limited key. Models shows the reason for each recorded route. The tests use provider fixtures. |
+| Devices and connections | Phone pairings survive listener recreation, and the PC must reopen Wi-Fi access before the phone can reconnect. Forgetting removes the pairing. Setup forms can clear saved values for one service. External accounts on the test laptop need setup, and physical Android pairing and gestures remain unverified. |
+| Workflows and tools | Later workflow steps stay blocked after a failed or pending step. Repeated website builds reserve different output directories. A preview error leaves a visible completion status. Tests cover reminder recovery, approval outcomes, content tools and privacy guards. |
+| Offline voice | A quiet generated wake phrase reached local Whisper, Qwen and Kokoro. The reply audio was ready in about 11 seconds after capture. The Realtek mic opened during the live attempt and produced no usable speech segment. |
+
+## Earlier Windows checks
+
 In the 0.5.3 live Voice Studio diagnostic on the Realtek microphone, the user
 enrolled with 4.6 seconds of clear speech. Two subsequent spoken wake trials
 recognized the phrase and matched the speaker. An ordinary-speech trial

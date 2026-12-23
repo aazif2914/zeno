@@ -49,23 +49,48 @@ def _sketch(board: str, comps: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _svg_diagram(board: str, wiring: list[dict]) -> str:
-    """Simple labelled wiring diagram as SVG (component pins left, board right)."""
+def _svg_diagram(board: str, wiring: list[dict], board_note: str = "") -> str:
+    """Animated wiring HUD: component pins left, board pins right, numbered
+    bubbles, flowing pulse dots (SMIL, no JS needed), voltage callout."""
     from xml.sax.saxutils import escape
 
-    height = 90 + max(1, len(wiring)) * 34
+    height = 120 + max(1, len(wiring)) * 34
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 {height}" font-family="monospace">',
              f'<rect width="640" height="{height}" fill="#0b1118"/>',
              f'<text x="20" y="28" fill="#d8e5ed" font-size="16">ZENO circuit — {escape(board)}</text>']
+    if board_note:
+        parts.append('<rect x="392" y="8" width="232" height="42" rx="6" fill="#2a1c07" stroke="#d9ad76"/>')
+        words, line, lines = board_note.split(), "", []
+        for word in words:
+            if len(line) + len(word) + 1 > 34 and line:
+                lines.append(line)
+                line = word
+            else:
+                line = f"{line} {word}".strip()
+        if line:
+            lines.append(line)
+        for j, text_line in enumerate(lines[:2]):
+            parts.append(f'<text x="402" y="{24 + j * 13}" fill="#f0c98a" font-size="9">{escape(text_line)}</text>')
     for i, w in enumerate(wiring):
-        y = 70 + i * 34
-        label = f"{w['component']}.{w['from']} -> {w['to']}"
-        parts.append(f'<line x1="210" y1="{y - 4}" x2="430" y2="{y - 4}" stroke="#d9ad76" stroke-width="2"/>')
-        parts.append(f'<circle cx="210" cy="{y - 4}" r="4" fill="#d9ad76"/>')
-        parts.append(f'<circle cx="430" cy="{y - 4}" r="4" fill="#88b8c2"/>')
-        parts.append(f'<text x="20" y="{y}" fill="#c9dae5" font-size="12">{escape(label)[:52]}</text>')
+        y = 82 + i * 34
+        wy = y - 4
+        path_d = f"M210 {wy} C 282 {wy - 10}, 358 {wy + 10}, 430 {wy}"
+        dur = f"{2.2 + (i % 4) * 0.45:.2f}s"
+        parts.append(f'<path d="{path_d}" fill="none" stroke="#d9ad76" stroke-width="2"/>')
+        parts.append(
+            f'<circle r="3.2" fill="#ffffff">'
+            f'<animateMotion dur="{dur}" repeatCount="indefinite" path="{path_d}"/>'
+            f'<animate attributeName="opacity" values="1;0.35;1" dur="1.1s" repeatCount="indefinite"/>'
+            f'</circle>')
+        parts.append(f'<circle cx="210" cy="{wy}" r="4" fill="#d9ad76"/>')
+        parts.append(f'<circle cx="430" cy="{wy}" r="4" fill="#88b8c2"/>')
+        parts.append(f'<circle cx="196" cy="{wy}" r="9" fill="#12202c" stroke="#d9ad76"/>')
+        parts.append(f'<text x="196" y="{wy + 3}" fill="#f0c98a" font-size="10" text-anchor="middle">{i + 1}</text>')
+        pin_label = w["component"] + "." + w["from"]
+        parts.append(f'<text x="20" y="{y}" fill="#c9dae5" font-size="12">{escape(pin_label)[:30]}</text>')
+        parts.append(f'<text x="445" y="{y}" fill="#88b8c2" font-size="11">{escape(w["to"])[:30]}</text>')
         if w.get("note"):
-            parts.append(f'<text x="445" y="{y}" fill="#8fa4b4" font-size="10">{escape(w["note"])[:34]}</text>')
+            parts.append(f'<text x="445" y="{y + 13}" fill="#8fa4b4" font-size="9">{escape(w["note"])[:36]}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -98,4 +123,4 @@ def advise(query: str) -> dict:
              "`arduino-cli compile --upload -p <PORT> sketch.ino` (Uno/ESP32 with its core installed).")
     return {"ok": True, "board": board, "board_note": bvolts, "components": comps,
             "wiring": wiring, "warnings": warnings, "sketch": sketch,
-            "diagram_svg": _svg_diagram(board, wiring), "flash": flash}
+            "diagram_svg": _svg_diagram(board, wiring, bvolts), "flash": flash}

@@ -1,8 +1,10 @@
 import base64
 import json
+import tempfile
 import time
 import unittest
 from http.client import HTTPConnection
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -10,6 +12,32 @@ from zeno.phone_companion import PhoneCompanion
 
 
 class PhoneCompanionTests(unittest.TestCase):
+    def test_saved_pairing_survives_listener_recreation_and_forgetting(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("zeno.phone_companion.lan_addresses", return_value=["127.0.0.1"]):
+            path = Path(directory) / "pairings.json"
+            first = PhoneCompanion(path)
+            try:
+                code = urlsplit(first.start()["url"]).fragment.split("=")[1]
+                token = first.pair(code, "Test phone")
+                self.assertNotIn(token, path.read_text())
+            finally:
+                first.stop()
+            restarted = PhoneCompanion(path)
+            try:
+                self.assertFalse(restarted.status()["active"])
+                self.assertTrue(restarted.start(reconnect=True)["active"])
+                conn = HTTPConnection("127.0.0.1", 8766, timeout=3)
+                self.addCleanup(conn.close)
+                conn.request("POST", "/status", "{}", {"Origin": "http://127.0.0.1:8766",
+                             "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+                response = conn.getresponse()
+                self.assertEqual((response.status, json.loads(response.read())["name"]), (200, "Test phone"))
+                restarted.forget(restarted.status()["devices"][0]["id"])
+            finally:
+                restarted.stop()
+            self.assertEqual(PhoneCompanion(path).status()["devices"], [])
+
     def test_qr_pairing_chat_and_revocation(self):
         phone = PhoneCompanion()
         self.addCleanup(phone.stop)

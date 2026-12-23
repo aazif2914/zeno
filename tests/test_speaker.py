@@ -88,6 +88,14 @@ class LocalAudio(unittest.TestCase):
         gate.reset()
         self.assertEqual(gate.h.max(), 0)
 
+    def test_quiet_pcm_gain_is_only_for_recognition(self):
+        samples = (110 * np.sin(np.arange(3200) * .09)).astype("<i2")
+        wav = samples.tobytes()
+        boosted = ears._recognizer_samples(wav)
+        self.assertGreater(float(np.max(np.abs(boosted))), .03)
+        self.assertEqual(samples.tobytes(), wav)
+        self.assertFalse(np.any(ears._recognizer_samples(bytes(6400))))
+
     def test_studio_wake_test_cannot_execute_or_enroll(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(config,"DATA_DIR",Path(folder)), \
                 patch.object(ears,"_streaming_available",return_value=True), \

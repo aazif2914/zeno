@@ -31,7 +31,7 @@ class SmartRoutingTests(unittest.TestCase):
         self.assertEqual(router.routing_purpose("debug this python function traceback"), "complex")
         self.assertEqual(router.routing_purpose("write unit tests for the module"), "complex")
 
-    def test_auto_mode_fails_over_to_next_api_key_on_rate_limit(self):
+    def test_auto_mode_switches_to_opencode_on_rate_limit(self):
         keys = {"gemini": "fake-gemini-key", "groq": "fake-groq-key"}
         called = []
 
@@ -44,14 +44,15 @@ class SmartRoutingTests(unittest.TestCase):
         with mock.patch.object(router, "resolve_key", side_effect=lambda n: keys.get(n, "")), \
              mock.patch.object(router, "call_direct", side_effect=fake_direct), \
              mock.patch.object(router, "call_streaming", side_effect=fake_direct), \
-             mock.patch.object(router, "call_service", side_effect=AssertionError("Should not jump to OpenCode")):
+             mock.patch.object(router, "call_service", return_value={"content": "Via OpenCode.", "model": "model-test"}):
             res = router.call_brain("Hello, help me plan today", mode="auto")
             st = router.route_status()
-        self.assertEqual(res["content"], "Answered via Groq.")
-        self.assertEqual(called, ["gemini", "groq"])
+        self.assertEqual(res["content"], "Via OpenCode.")
+        self.assertEqual(called, ["gemini"])
         self.assertIn("gemini", st["configured_keys"])
         self.assertIn("groq", st["configured_keys"])
-        self.assertEqual(st["last_route"]["route"], "groq")
+        self.assertEqual(st["last_route"]["route"], "opencode-desktop")
+        self.assertEqual(st["last_route"]["reason"], "API rate limited")
 
     def test_complex_task_falls_back_to_api_key_when_opencode_unavailable(self):
         keys = {"gemini": "fake-gemini-key"}

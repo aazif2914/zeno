@@ -7,7 +7,7 @@ import sys
 from zeno import __version__
 from zeno.brain import HELP, Brain
 from zeno.conversation import run_turn
-from zeno.memory import Memory
+from zeno.profiles import open_workspace_memory
 
 
 def _star_notice_once() -> None:
@@ -103,8 +103,10 @@ def _start_companion(brain: Brain) -> None:
     try:
         from zeno.companion import ensure_started
         from zeno.ears import warm_recognizer
+        from zeno.providers.ollama import preload_preferred
         from zeno.voice import warm as _warm_voice
 
+        preload_preferred()
         warm_recognizer()
         _warm_voice()
         result = ensure_started(brain)
@@ -115,7 +117,7 @@ def _start_companion(brain: Brain) -> None:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    brain = Brain(Memory())
+    brain = Brain(open_workspace_memory())
     brain.memory.recover_workflows()
     if "--voice" in argv:
         brain.voice_on = True

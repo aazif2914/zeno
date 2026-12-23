@@ -1,4 +1,5 @@
 """Streaming wake-word: fake sounddevice drives the real VAD callback."""
+import importlib
 import json
 import sys
 import tempfile
@@ -32,6 +33,10 @@ class StreamingWakeTests(unittest.TestCase):
     def setUp(self):
         from zeno import config
 
+        # Import native NumPy before temporarily patching sys.modules. Its
+        # extension cannot be re-imported after the patch removes its entries.
+        if importlib.util.find_spec("numpy"):
+            importlib.import_module("numpy")
         temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temporary.cleanup)
         self.enterContext(patch.object(config, "CONFIG_DIR", Path(temporary.name)))
@@ -93,6 +98,23 @@ class StreamingWakeTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("device unavailable", result["detail"])
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy optional")
+    def test_disconnected_active_microphone_leaves_listening_state(self):
+        class DisconnectableStream(_FakeStream):
+            active = True
+
+        self.fake_sd.InputStream = DisconnectableStream
+        with patch.dict(sys.modules, {"sounddevice": self.fake_sd}), \
+             patch.object(ears, "_streaming_available", return_value=True):
+            self.assertTrue(ears.start_wake_service(self.brain)["ok"])
+            self.assertTrue(ears.streaming_status()["active"])
+            DisconnectableStream.instances[0].active = False
+            ears._wake_service["thread"].join(2)
+            status = ears.streaming_status()
+        self.assertFalse(status["active"])
+        self.assertIn("disconnected", status["error"].lower())
+        self.brain.handle.assert_not_called()
+
     def test_wake_word_handles_whisper_mishears(self):
         for heard in ("Hey Zeno, open the stats", "hey zano briefing",
                       "hi zino, system status", "Okay Zenoh briefing"):
@@ -105,6 +127,13 @@ class StreamingWakeTests(unittest.TestCase):
         woke, directive = ears.split_wake_word("hey zeno")
         self.assertTrue(woke)
         self.assertEqual(directive, "")
+
+    def test_idle_wake_requires_the_name_at_the_start(self):
+        with patch.dict(ears._stream_state, awake_until=0.0, awake_deadline=0.0):
+            ears._handle_utterance(self.brain, "I mentioned Zeno when we were talking.")
+            self.brain.handle.assert_not_called()
+            ears._handle_utterance(self.brain, "Hey, Zeno, system status")
+            self.brain.handle.assert_called_once_with("system status")
 
     def test_companion_followup_speaks_the_reply(self):
         import zeno.config as cfg
@@ -166,7 +195,7 @@ class StreamingWakeTests(unittest.TestCase):
         brain.voice_on = False
         with patch.dict(ears._stream_state, awake_until=0.0, awake_deadline=0.0), \
              patch.object(ears, "_followup_seconds", return_value=12), \
-             patch.object(ears.time, "time", side_effect=[100.0, 160.0, 179.0, 179.0]):
+             patch.object(ears, "time", Mock(wraps=time, time=Mock(side_effect=[100.0, 160.0, 179.0, 179.0]))):
             ears._handle_utterance(brain, "hey zeno system status")
             self.assertEqual(ears._stream_state["awake_until"], 172.0)
             ears._handle_utterance(brain, "What did I say about the prototype?", heard_at=168.0)

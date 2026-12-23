@@ -1,6 +1,7 @@
 """HTTP regressions for dashboard execution, failures and local UI delivery."""
 import json
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +42,43 @@ class DashboardHTTPTests(unittest.TestCase):
             response = error
         with response:
             return response.status, response.headers, response.read()
+
+    def test_space_cleaner_scan_and_exact_delete_with_change_check(self):
+        import os
+        import time
+
+        from zeno import workstation
+
+        junk = Path(self.temp.name) / "junk.bin"
+        junk.write_bytes(b"x" * 1_100_000)
+        old = time.time() - 20 * 86400
+        os.utime(junk, (old, old))
+        with patch("zeno.space_cleaner.default_roots",
+                   return_value=[Path(self.temp.name)]), \
+                patch.object(workstation, "DATA_DIR", Path(self.temp.name)), \
+                patch.object(workstation, "UNDO_FILE", Path(self.temp.name) / "undo.json"):
+            status, _, body = self.request("/api/studio/space-cleaner", token=True)
+            self.assertEqual(status, 200)
+            files = json.loads(body)["files"]
+            self.assertEqual([f["path"] for f in files], [str(junk)])
+
+            # Changed since scan -> skipped, file survives.
+            junk.write_bytes(b"changed content with different size")
+            status, _, body = self.request(
+                "/api/studio/space-cleaner/delete",
+                {"paths": [str(junk)], "sizes": {str(junk): 1_100_000}})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["deleted"], 0)
+            self.assertTrue(junk.exists())
+
+            # Exact approved list + unchanged size -> trashed (undoable).
+            junk.write_bytes(b"x" * 1_100_000)
+            status, _, body = self.request(
+                "/api/studio/space-cleaner/delete",
+                {"paths": [str(junk)], "sizes": {str(junk): 1_100_000}})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["deleted"], 1)
+            self.assertFalse(junk.exists())
 
     def test_approval_runs_brain_and_not_just_decision_flag(self):
         status, _, body = self.request("/api/approve", {"id": 42})
@@ -112,6 +150,11 @@ class DashboardHTTPTests(unittest.TestCase):
             })
             self.assertEqual(status, 400)
             self.assertEqual(cfg.load_settings()["discord"]["owner_ids"], ["123456789012345678"])
+            status, _, body = self.request("/api/services/setup", {"service": "discord", "clear": True})
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"fixture-discord-secret", body)
+            self.assertTrue(cfg.load_settings()["discord"]["legacy"])
+            self.assertNotIn("token", cfg.load_settings()["discord"])
 
             status, _, body = self.request("/api/services/setup", {
                 "service": "instagram", "fields": {"token": "fixture-meta-secret", "ig_user_id": "17840123456"},
@@ -381,6 +424,43 @@ class DashboardHTTPTests(unittest.TestCase):
             self.assertEqual(self.request(path)[0], 401, path)
             with urlopen(Request(self.base + path, headers={"X-Zeno-Token": self.token}), timeout=5) as response:
                 self.assertEqual(response.status, 200, path)
+
+    def test_gesture_preview_requires_token_and_decodes_frames_locally(self):
+        import base64
+        from io import BytesIO
+
+        from PIL import Image
+
+        picture = BytesIO()
+        Image.new("RGB", (32, 24)).save(picture, format="JPEG")
+        payload = {"frame": base64.b64encode(picture.getvalue()).decode("ascii")}
+        self.assertEqual(self.request("/api/gesture")[0], 401)
+        self.assertEqual(self.request("/api/gesture/detect", payload, token=False)[0], 401)
+        with patch("zeno.hand_tracking.detect", return_value={"hand": True, "x": .25, "y": .75}) as detector:
+            code, _, body = self.request("/api/gesture/detect", payload)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body), {"hand": True, "x": .25, "y": .75})
+            self.assertEqual(detector.call_args.args[0].shape, (24, 32, 3))
+            self.assertEqual(self.request("/api/gesture/detect", {"frame": "invalid!"})[0], 400)
+            detector.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows battery status")
+    def test_insights_reads_windows_battery_without_waiting_for_powershell(self):
+        def report_power(pointer):
+            status = pointer._obj
+            status.ac_line = 1
+            status.flag = 1 | 8
+            status.percent = 83
+            return 1
+
+        reader = Mock(side_effect=report_power)
+        with patch("ctypes.WinDLL", return_value=Mock(GetSystemPowerStatus=reader)), \
+             patch("zeno.dashboard._revenue", return_value=[]), \
+             patch("zeno.workstation.subprocess.run", side_effect=AssertionError("Unexpected battery subprocess")):
+            status, _, body = self.request("/api/insights", token=True)
+            reader.assert_called_once()
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["system"]["battery"], "7:83")
 
     def test_sse_events_endpoint_streams_state_with_token(self):
         self.assertEqual(self.request("/api/events?once=1")[0], 401)

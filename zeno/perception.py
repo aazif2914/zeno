@@ -29,18 +29,27 @@ def _cv2():
         return None
 
 
-def capture_frame() -> dict:
+def _camera_frame():
     cv2 = _cv2()
     if cv2 is None:
-        return {"ok": False, "detail": "opencv not installed "
-                                       "(pip install opencv-python)"}
+        raise ValueError("OpenCV is missing. Install opencv-python in Zeno’s Python environment.")
     cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        return {"ok": False, "detail": "no webcam available"}
-    ok, frame = cap.read()
-    cap.release()
+    try:
+        if not cap.isOpened():
+            raise ValueError("No webcam available. Check Windows camera access and close other camera apps.")
+        ok, frame = cap.read()
+    finally:
+        cap.release()
     if not ok:
-        return {"ok": False, "detail": "camera read failed"}
+        raise ValueError("The camera opened but returned no image.")
+    return cv2, frame
+
+
+def capture_frame() -> dict:
+    try:
+        cv2, frame = _camera_frame()
+    except ValueError as error:
+        return {"ok": False, "detail": str(error)}
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(GESTURE_SNAP), frame)
     return {"ok": True, "path": str(GESTURE_SNAP)}
@@ -133,33 +142,20 @@ def anticipatory_context(memory) -> dict:
 
 
 def gesture_check() -> dict:
-    """Hand-gesture check when MediaPipe is installed; motion fallback otherwise."""
-    frame = capture_frame()
-    if not frame.get("ok"):
-        return frame
+    """Check one camera frame for a hand without saving the image."""
+    from .hand_tracking import detect, status
+
+    setup = status()
+    if setup["state"] != "ready":
+        return {"ok": False, "detail": setup["detail"]}
     try:
-        import mediapipe as mp  # type: ignore
-    except Exception:
-        return {"ok": False, "detail": "mediapipe not installed for hand gestures "
-                                       "(pip install mediapipe); motion watch available via `watch motion`",
-                "frame": frame.get("path")}
-    try:
-        from PIL import Image
-
-        img = Image.open(frame["path"]).convert("RGB")
-        with mp.solutions.hands.Hands(static_image_mode=True, max_num_hands=1) as hands:
-            result = hands.process(_pil_to_array(img))
-        hands_found = bool(result and result.multi_hand_landmarks)
-        return {"ok": True, "hands": 1 if hands_found else 0,
-                "detail": "hand detected" if hands_found else "no hand in frame"}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "detail": str(e)[:200]}
-
-
-def _pil_to_array(img):
-    import numpy as np
-
-    return np.asarray(img)
+        cv2, frame = _camera_frame()
+        count = int(detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))["hand"])
+    except ValueError as error:
+        return {"ok": False, "detail": str(error)}
+    except RuntimeError:
+        return {"ok": False, "detail": "The hand detector could not process the camera image."}
+    return {"ok": True, "hands": count, "detail": "Hand detected." if count else "No hand in frame."}
 
 
 # ── background monitor (folders) ───────────────────────────────────────────

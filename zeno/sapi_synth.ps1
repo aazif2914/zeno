@@ -4,13 +4,18 @@ param(
   [Parameter(Mandatory=$true)][string]$TextFile,
   [Parameter(Mandatory=$true)][string]$OutFile,
   [string]$VoiceName = "",
+  [string]$Culture = "",
   [int]$Rate = -1,
   [ValidateSet("normal","lower","higher")][string]$Pitch = "normal"
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-if ($VoiceName) {
+if ($Culture) {
+  $requested = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
+  $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, $requested)
+  if ($s.Voice.Culture.Name -ne $requested.Name) { throw "No requested speech voice" }
+} elseif ($VoiceName) {
   $s.SelectVoice($VoiceName)
 }
 $s.Rate = $Rate

@@ -143,6 +143,56 @@ KOKORO_VOICES: dict[str, dict[str, str]] = {
     "bf_isabella": {"label": "Isabella (UK Female)", "lang": "en-gb", "style": "Smooth, natural"},
 }
 DEFAULT_KOKORO_SPEED = 1.08
+_VOICE_STATE_LOCK = threading.RLock()
+_HINDI_SCRIPT = re.compile(r"[ऄ-हक़-ॡ]")
+HINDI_SAMPLE_LINE = "नमस्ते। बताइए, आज मैं आपकी क्या मदद करूँ?"
+
+
+def _update_voice_state(changes: dict, *, reset: tuple = ()) -> None:
+    with _VOICE_STATE_LOCK:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        state = _read_voice_state()
+        for key in reset:
+            state.pop(key, None)
+        state.update(changes)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, delete=False) as output:
+            temp = Path(output.name)
+            json.dump(state, output)
+        try:
+            temp.replace(CONFIG_DIR / "voice_state.json")
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def private_voice_enabled() -> bool:
+    return _read_voice_state().get("private_voice") is True
+
+
+def voice_is_local() -> bool:
+    from .config import interaction_settings
+
+    return private_voice_enabled() or bool(interaction_settings().get("local_only"))
+
+
+def change_voice_settings(*, voice=None, speed=None, private=None) -> None:
+    changes = {}
+    if voice is not None:
+        if not isinstance(voice, str) or (voice and voice not in KOKORO_VOICES):
+            raise ValueError("Choose a voice from the Kokoro list.")
+        changes["kokoro_voice"] = voice
+    if speed is not None:
+        if type(speed) not in (int, float) or not 0.85 <= speed <= 1.35:
+            raise ValueError("Choose a speed from 0.85× to 1.35×.")
+        changes["kokoro_speed"] = round(speed, 2)
+    if private is not None:
+        if type(private) is not bool:
+            raise ValueError("Private voice needs an on or off setting.")
+        changes["private_voice"] = private
+    if changes:
+        _update_voice_state(changes)
+    if private is True:
+        stop_playback()
+
 
 
 def kokoro_voice_catalog() -> list[dict]:
@@ -154,9 +204,13 @@ def kokoro_voice_catalog() -> list[dict]:
     ]
 
 
+def kokoro_voice_override() -> str:
+    saved = str(_read_voice_state().get("kokoro_voice") or "").strip().lower()
+    return saved if saved in KOKORO_VOICES else ""
+
+
 def current_kokoro_voice(profile_name: str | None = None) -> str:
-    state = _read_voice_state()
-    saved = str(state.get("kokoro_voice") or "").strip().lower()
+    saved = kokoro_voice_override()
     if saved in KOKORO_VOICES:
         return saved
     _, prof = get_profile(profile_name or current_profile())
@@ -167,11 +221,7 @@ def set_kokoro_voice(voice_id: str) -> bool:
     vid = (voice_id or "").strip().lower()
     if vid not in KOKORO_VOICES:
         return False
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    state = _read_voice_state()
-    state["kokoro_voice"] = vid
-    state["chosen"] = True
-    (CONFIG_DIR / "voice_state.json").write_text(json.dumps(state), encoding="utf-8")
+    _update_voice_state({"kokoro_voice": vid, "chosen": True})
     return True
 
 
@@ -186,10 +236,7 @@ def current_kokoro_speed() -> float:
 
 def set_kokoro_speed(speed: float) -> float:
     val = max(0.85, min(1.35, round(float(speed), 2)))
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    state = _read_voice_state()
-    state["kokoro_speed"] = val
-    (CONFIG_DIR / "voice_state.json").write_text(json.dumps(state), encoding="utf-8")
+    _update_voice_state({"kokoro_speed": val})
     return val
 
 
@@ -197,13 +244,7 @@ def set_default_profile(name: str) -> bool:
     name = _normalize_profile_name(name or "")
     if name not in load_profiles():
         return False
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    state = _read_voice_state()
-    state["profile"] = name
-    state["chosen"] = True
-    # Reset explicit Kokoro override when switching core persona profiles
-    state.pop("kokoro_voice", None)
-    (CONFIG_DIR / "voice_state.json").write_text(json.dumps(state), encoding="utf-8")
+    _update_voice_state({"profile": name, "chosen": True}, reset=("kokoro_voice",))
     return True
 
 
@@ -596,9 +637,10 @@ class _SapiWorker:
                 proc = self._ensure()
                 payload = json.dumps({
                     "voice": str(profile.get("sapi_voice") or ""),
+                    "culture": str(profile.get("sapi_culture") or ""),
                     "rate": rate, "pitch": pitch,
                     "text": text, "out": str(out_wav),
-                }, ensure_ascii=False)
+                })
                 proc.stdin.write(payload + "\n")
                 proc.stdin.flush()
                 line = proc.stdout.readline()
@@ -638,6 +680,7 @@ def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
              "-File", str(script), "-TextFile", text_file,
              "-OutFile", str(out_wav),
              "-VoiceName", str(profile.get("sapi_voice") or ""),
+             "-Culture", str(profile.get("sapi_culture") or ""),
              "-Rate", str(rate), "-Pitch", pitch],
             capture_output=True, text=True, timeout=8, **hidden_subprocess_kwargs())
         return r.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
@@ -682,6 +725,8 @@ def _synth_edge(text: str, profile: dict, out_wav: Path) -> bool:
     if not _has_edge_tts():
         return False
     mp3 = Path(str(out_wav) + ".mp3")
+    if voice_is_local():
+        return False
     voice_name = str(profile.get("edge_voice") or "en-US-BrianNeural")
     for attempt in range(2):
         try:
@@ -777,7 +822,9 @@ def _get_kokoro():
 
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        opts.intra_op_num_threads = max(1, _os.cpu_count() or 1)
+        logical_cpus = _os.cpu_count() or 1
+        # On small CPUs, synthesis competes with Whisper and the local LLM.
+        opts.intra_op_num_threads = min(2, logical_cpus) if logical_cpus <= 4 else logical_cpus
         opts.inter_op_num_threads = 1
         session = ort.InferenceSession(str(paths[0]), sess_options=opts, providers=["CPUExecutionProvider"])
         _KOKORO_INSTANCE = Kokoro.from_session(session, str(paths[1]))
@@ -846,6 +893,13 @@ _ENGINE_FUNCS = {
 _ENGINE_ORDER = ["edge", "piper", "sapi", "espeak"]
 
 
+def _hindi_profile(profile: dict) -> dict:
+    # Kokoro's current voice catalog is English. Request a Hindi voice explicitly.
+    return {**profile, "edge_voice": "hi-IN-MadhurNeural", "sapi_culture": "hi-IN",
+            "sapi_voice": "", "kokoro_voice": "", "engine": "edge",
+            "fallback_engines": ["sapi"]}
+
+
 def _ordered_engines(profile: dict) -> list[tuple[str, object]]:
     preferred = str(profile.get("engine") or "edge").lower()
     fallback = profile.get("fallback_engines")
@@ -892,7 +946,14 @@ def playback_epoch():
 
 
 def play_wav(path: Path) -> bool:
+    from .turn_lifecycle import current_turn
+
     epoch = _playback_epoch
+    turn = current_turn.get()
+
+    def interrupted() -> bool:
+        return epoch != _playback_epoch or bool(turn and turn.cancelled.is_set())
+
     def report_start():
         observe = playback_observer.get()
         if observe:
@@ -902,6 +963,8 @@ def play_wav(path: Path) -> bool:
                 pass  # Metering can never interrupt playback.
 
     try:
+        if interrupted():
+            return True
         device = str((load_settings().get("audio") or {}).get("output_device") or "")
         if device and device.lower() != "default":
             import sounddevice as sd
@@ -913,7 +976,7 @@ def play_wav(path: Path) -> bool:
                     report_start()
                     block = max(2, audio.getframerate() // 20 * audio.getnchannels() * 2)
                     for offset in range(0, len(samples), block):
-                        if epoch != _playback_epoch:
+                        if interrupted():
                             output.abort()
                             break
                         output.write(samples[offset:offset + block])
@@ -923,11 +986,13 @@ def play_wav(path: Path) -> bool:
             report_start()
             with wave.open(str(path), "rb") as sound:
                 duration = sound.getnframes() / sound.getframerate()
+            if interrupted():
+                return True
             winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC)
             until = time.monotonic() + duration
-            while epoch == _playback_epoch and time.monotonic() < until:
+            while not interrupted() and time.monotonic() < until:
                 time.sleep(.025)
-            if epoch != _playback_epoch:
+            if interrupted():
                 winsound.PlaySound(None, 0)
             return True
         for player in ("ffplay", "afplay", "paplay", "aplay"):
@@ -935,6 +1000,17 @@ def play_wav(path: Path) -> bool:
             if exe:
                 args = [exe, str(path)] if player != "ffplay" else [exe, "-nodisp", "-autoexit", str(path)]
                 report_start()
+                if interrupted():
+                    return True
+                if turn is not None:
+                    with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                        until = time.monotonic() + 120
+                        while proc.poll() is None:
+                            if interrupted() or time.monotonic() >= until:
+                                proc.kill()
+                                return interrupted()
+                            time.sleep(.025)
+                        return proc.returncode == 0
                 return subprocess.run(args, capture_output=True, timeout=120, **hidden_subprocess_kwargs()).returncode == 0
     except Exception:
         return False
@@ -965,6 +1041,8 @@ def warm() -> None:
 def _edge_stream_emit(text: str, profile: dict, emit) -> None:
     """Stream Edge mp3 chunks, decoding+warping partial segments as they
     arrive. emit(path) is called per finished segment on this thread."""
+    if voice_is_local():
+        return
     import edge_tts
     import miniaudio
 
@@ -1054,11 +1132,13 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
         emitted += 1
         emit(path)
 
-    from .config import interaction_settings
-
-    local = interaction_settings().get("local_only")
+    local = voice_is_local()
+    if _HINDI_SCRIPT.search(clean):
+        profile = _hindi_profile(profile)
     explicit_kokoro = str(_read_voice_state().get("kokoro_voice") or "").strip().lower() in KOKORO_VOICES
-    if kokoro_ready() and profile.get("kokoro_voice") and (local or explicit_kokoro):
+    from .cloud_speech import selected_provider
+    explicit_cloud = not local and bool(selected_provider("tts"))
+    if not explicit_cloud and kokoro_ready() and profile.get("kokoro_voice") and (local or explicit_kokoro):
         fd, tmp_k = tempfile.mkstemp(prefix="zeno-kokoro-", suffix=".wav")
         import os as _os
         _os.close(fd)
@@ -1073,7 +1153,7 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
             k_path.unlink(missing_ok=True)
         except Exception:
             pass
-    if not local and _has_edge_tts() and _has_miniaudio():
+    if not local and not explicit_cloud and _has_edge_tts() and _has_miniaudio():
         try:
             _edge_stream_emit(clean, profile, _emit)
             if emitted:
@@ -1110,10 +1190,12 @@ def synthesize(text: str, profile_name: str | None = None,
     name, profile = get_profile(profile_name or current_profile())
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     out_wav = out_wav or (DATA_DIR / "voice_out.wav")
-    from .config import interaction_settings
-    local = interaction_settings().get("local_only")
+    local = voice_is_local()
+    if _HINDI_SCRIPT.search(text or ""):
+        profile = _hindi_profile(profile)
     cache_path: Path | None = None
-    if len(text or "") <= 240:
+    from .cloud_speech import selected_provider
+    if len(text or "") <= 240 and not selected_provider("tts"):
         try:
             payload = json.dumps(
                 [text, name, profile, current_kokoro_voice(name), current_kokoro_speed(), spoken_delivery.get(), bool(local)],
@@ -1128,6 +1210,16 @@ def synthesize(text: str, profile_name: str | None = None,
                         "took_s": 0.0}
         except Exception:
             cache_path = None
+    from .cloud_speech import synthesize as synthesize_cloud
+
+    explicit_cloud = not local and bool(selected_provider("tts"))
+    if explicit_cloud:
+        chosen = synthesize_cloud(text, out_wav)
+        if chosen:
+            with wave.open(str(out_wav), "rb") as synthesized:
+                duration = synthesized.getnframes() / synthesized.getframerate()
+            return {"ok": True, "engine": chosen, "profile": name,
+                    "wav": str(out_wav), "seconds": round(duration, 2)}
     with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:
         raw = Path(folder) / "raw.wav"
         candidates = list(_ordered_engines(profile))
@@ -1140,7 +1232,7 @@ def synthesize(text: str, profile_name: str | None = None,
                 idx = next((i for i, (e, _) in enumerate(candidates) if e in ("piper", "windows-sapi")), len(candidates))
                 candidates.insert(idx, ("kokoro-neural", _synth_kokoro))
         for eng_name, fn in candidates:
-            if local and eng_name == "edge-neural":
+            if (local or explicit_cloud) and eng_name == "edge-neural":
                 continue
             try:
                 if fn(text, profile, raw):
@@ -1165,7 +1257,9 @@ def synthesize(text: str, profile_name: str | None = None,
                             "took_s": round(time.time() - t0, 2)}
             except Exception:
                 continue
-    return {"ok": False, "engine": "", "profile": name, "wav": "", "seconds": 0}
+    detail = ("No offline Hindi voice is available. Add a Hindi Windows speech voice or allow online speech."
+              if profile.get("sapi_culture") and local else "Voice synthesis did not return audio.")
+    return {"ok": False, "engine": "", "profile": name, "wav": "", "seconds": 0, "detail": detail}
 
 
 def clean_for_speech(text: str) -> str:

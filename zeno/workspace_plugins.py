@@ -55,6 +55,8 @@ def run(memory, body) -> ActionResult:
         _, digest, source = script_at(plugin["value"])
         if digest != body.get("digest"):
             return ActionResult("Plugin changed after review. Request a fresh approval.", "failed")
+        if not memory.consume_tool_slot("trusted_plugin", 15):
+            return ActionResult("Wait at least 15 seconds between trusted plugin runs.", "failed")
         if getattr(sys, "frozen", False):
             launcher = Path(os.environ.get("WINDIR", r"C:\Windows")) / "py.exe"
             if not launcher.is_file():

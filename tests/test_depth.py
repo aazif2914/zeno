@@ -103,12 +103,11 @@ class VisionTests(unittest.TestCase):
             call.assert_called()
 
     def test_gesture_without_mediapipe_is_honest(self):
-        if importlib.util.find_spec("mediapipe"):
-            self.skipTest("mediapipe installed")
-        with patch.object(perception, "capture_frame", return_value={"ok": True, "path": "x.jpg"}):
+        with patch.dict(sys.modules, {"mediapipe": None}), patch.object(perception, "_camera_frame") as camera:
             r = perception.gesture_check()
-        self.assertFalse(r["ok"])
-        self.assertIn("mediapipe", r["detail"])
+            self.assertFalse(r["ok"])
+            self.assertIn("mediapipe", r["detail"])
+            camera.assert_not_called()
 
     def test_anticipatory_context(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

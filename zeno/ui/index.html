@@ -26,7 +26,7 @@
     <a href="#modes" data-view="modes"><span data-icon="cpu"></span><span class="nav-text">Modes &amp; Brain</span></a>
     <a href="#automation" data-view="automation"><span data-icon="clock"></span><span class="nav-text">Automations</span></a>
     <a href="#workflows" data-view="army"><span data-icon="flow"></span><span class="nav-text">Workflows</span></a>
-    <a href="#studio" data-view="studio"><span data-icon="layers"></span><span class="nav-text">Workspace</span></a>
+    <a href="#studio?tab=flowstate" data-view="studio"><span data-icon="layers"></span><span class="nav-text">FlowState &amp; Workspace</span></a>
     <a href="#system" data-view="system"><span data-icon="screen"></span><span class="nav-text">System</span></a>
     <a href="#tools" data-view="tools"><span data-icon="cpu"></span><span class="nav-text">Tools</span></a>
     <a href="#devices" data-view="devices"><span data-icon="plug"></span><span class="nav-text">Devices</span></a>
@@ -85,6 +85,7 @@
             <span class="instrument">Quick access</span>
             <a href="#approvals"><span data-icon="inbox"></span>Approvals <span id="stage-count"></span></a>
             <a href="#workflows"><span data-icon="flow"></span>Workflows</a>
+            <a href="#studio?tab=flowstate"><span data-icon="layers"></span>FlowState</a>
             <a href="#tools"><span data-icon="layers"></span>Tools</a>
             <a href="#connections"><span data-icon="plug"></span>Connections</a>
           </nav>
@@ -94,6 +95,7 @@
             <p id="presence-state" aria-live="polite">Connecting to Zeno</p>
             <p id="presence-detail">Checking the local connection.</p>
             <button type="button" id="attention-link" class="voice-line" hidden></button>
+            <button type="button" id="cancel-turn" class="voice-line" data-cancel-turn hidden>Cancel request</button>
             <button type="button" id="stop-speaking" class="voice-line" hidden>Stop speaking</button>
             <button id="voice-line" class="voice-line" type="button" hidden></button>
           </div>
@@ -128,6 +130,10 @@
           <button type="submit" class="primary">Set reminder</button>
           <p id="quick-reminder-error" class="inline-error" role="alert" hidden></p>
         </form>
+        <details id="quiet-pulse" class="connection-models" hidden>
+          <summary>Quiet FYI <span id="quiet-pulse-count"></span></summary>
+          <div id="quiet-pulse-items" class="studio-list"></div>
+        </details>
         <section id="due-reminders" aria-labelledby="due-reminders-heading" hidden>
           <div class="section-heading"><h2 id="due-reminders-heading">Due reminders</h2></div>
           <div id="reminder-list" class="item-list"></div>
@@ -169,6 +175,7 @@
             <label for="q" class="sr-only">Message for Zeno</label><textarea id="q" name="command" rows="1" placeholder="What’s on your mind?" autocomplete="off"></textarea>
             <button type="submit" id="send" class="send-button" aria-label="Send message"><span data-icon="arrow-up"></span></button>
           </div>
+          <button type="button" class="secondary" data-cancel-turn hidden>Cancel request</button>
           <p id="command-error" class="inline-error" role="alert" hidden></p>
         </form>
         </dialog>
@@ -180,6 +187,35 @@
       </section>
       <section class="view" id="view-memory" aria-labelledby="memory-heading" hidden>
         <div class="page-heading"><h1 id="memory-heading">Memory</h1><p>Search your conversations and saved facts. Pin a fact to put it first when it matches a search or request.</p></div>
+        <p><a class="secondary" href="#modes?tab=brain&amp;graph=1">Explore the Second Brain graph ↗</a></p>
+        <details id="owner-profile-panel" class="connection-models">
+          <summary>Owner profile and local weather</summary>
+          <form id="owner-profile-form" class="clean-form">
+            <p>Keep a short profile for greetings and replies. These details may go to your selected model, so leave out anything sensitive.</p>
+            <div class="studio-fields">
+              <label>Name<input name="name" maxlength="60"></label>
+              <label>Role<input name="role" maxlength="400"></label>
+              <label>Preferred tone<input name="tone" maxlength="400"></label>
+              <label>Current goals<input name="goals" maxlength="400"></label>
+            </div>
+            <button type="submit">Save profile</button>
+          </form>
+          <form id="owner-weather-form" class="clean-form">
+            <label>Weather city<input name="city" maxlength="80" placeholder="Your city"></label>
+            <div><button type="submit" value="weather">Fetch weather</button> <button type="submit" class="secondary" value="clear-weather">Clear weather</button></div>
+            <p class="muted">Fetch sends only the city to Open-Meteo. A recent snapshot can inform replies for six hours.</p>
+          </form>
+          <p id="owner-profile-status" class="muted" role="status"></p>
+        </details>
+        <details id="daily-memory-panel" class="connection-models">
+          <summary>Daily timeline</summary>
+          <form id="daily-memory-form" class="clean-form">
+            <label>Day<input type="date" name="day"></label>
+            <button type="submit">Show day</button>
+          </form>
+          <p id="daily-memory-status" class="muted" role="status"></p>
+          <div id="daily-memory-items" class="studio-list"></div>
+        </details>
         <form id="memory-search" class="search-form"><span data-icon="search"></span><label class="sr-only" for="memory-query">Search saved facts and conversations</label><input type="search" id="memory-query" name="query" placeholder="Search a name, place, or topic…" autocomplete="off"><button type="submit" class="secondary">Search</button></form>
         <div class="section-heading"><h2>Saved facts</h2><span class="muted" id="memory-count"></span></div><div id="memory-results" class="item-list" aria-live="polite"></div>
         <section id="memory-conversations" hidden><div class="section-heading"><h2>From your conversations</h2><span class="muted" id="memory-turn-count"></span></div><div id="memory-turns" class="item-list" aria-live="polite"></div></section>
@@ -224,6 +260,7 @@
         <section id="mpanel-tools" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-tools">
           <div class="suite-switcher" role="group" aria-label="Suite view">
             <button type="button" class="suite-chip" data-suite="business" aria-pressed="true">Business · CRM</button>
+            <button type="button" class="suite-chip" data-suite="ecommerce" aria-pressed="false">Ecommerce · Planning &amp; Store</button>
             <button type="button" class="suite-chip" data-suite="trader" aria-pressed="false">Trader · Risk &amp; Journal</button>
             <button type="button" class="suite-chip" data-suite="school" aria-pressed="false">School · Notices &amp; Lessons</button>
             <button type="button" class="suite-chip" data-suite="student" aria-pressed="false">Student · Cards &amp; Exams</button>
@@ -255,6 +292,44 @@
             </div>
           </div>
 
+          <div class="suite-pane" id="suite-pane-ecommerce" hidden>
+            <div class="modes-grid">
+              <div class="studio-panel suite-card">
+                <div class="panel-head"><h3>Unit Profit Calculator</h3></div>
+                <p class="muted">Use one currency throughout. Include taxes in costs if you want them reflected in the estimate.</p>
+                <form id="profit-calc-form" class="studio-form clean-form">
+                  <div class="form-row-2">
+                    <label>Selling price<input name="price" type="number" min="0" step="any" required></label>
+                    <label>Unit cost<input name="cost" type="number" min="0" step="any" required></label>
+                    <label>Fees per unit<input name="fees" type="number" min="0" step="any" value="0" required></label>
+                    <label>Shipping per unit<input name="shipping" type="number" min="0" step="any" value="0" required></label>
+                  </div>
+                  <button type="submit" class="secondary">Calculate profit</button>
+                  <div id="profit-calc-result" class="calc-output" role="status">Enter a selling price and unit costs.</div>
+                </form>
+              </div>
+              <div class="studio-panel suite-card">
+                <div class="panel-head"><h3>Ad Budget Calculator</h3></div>
+                <p class="muted">Estimate clicks and impressions with your own cost-per-click and click-through assumptions.</p>
+                <form id="ads-calc-form" class="studio-form clean-form">
+                  <div class="form-row-2">
+                    <label>Budget<input name="budget" type="number" min="0" step="any" required></label>
+                    <label>Cost per click<input name="cpc" type="number" min="0" step="any" required></label>
+                  </div>
+                  <label>Click-through rate (%)<input name="ctr_pct" type="number" min="0" max="100" step="any" value="1" required></label>
+                  <button type="submit" class="secondary">Estimate reach</button>
+                  <div id="ads-calc-result" class="calc-output" role="status">Enter a budget and your assumptions.</div>
+                </form>
+              </div>
+            </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>WooCommerce Store Snapshot</h3><span class="muted">Read only</span></div>
+              <p class="muted">Check up to 10 processing orders and 20 out-of-stock products from a connected store.</p>
+              <div class="panel-tools"><button id="store-snapshot-btn" type="button" class="secondary">Check store</button><a href="#connections?service=woocommerce">WooCommerce setup</a></div>
+              <div id="store-snapshot-result" class="calc-output" role="status">Run a check to load the store snapshot.</div>
+            </div>
+          </div>
+
           <div class="suite-pane" id="suite-pane-trader" hidden>
             <div class="kpi-row" id="kpi-trader"></div>
             <div class="modes-grid">
@@ -276,6 +351,7 @@
               </div>
               <div class="studio-panel suite-card">
                 <div class="panel-head"><h3>Trade Journal</h3><span class="muted" id="journal-count-label"></span></div>
+                <p class="muted">Record trades for review. PnL is price change × quantity, before fees. Use one currency and consistent units.</p>
                 <div id="suite-journal" class="suite-list"></div>
                 <details class="collapsible-form">
                   <summary>+ Log trade</summary>
@@ -311,10 +387,20 @@
                     <label>Audience / Grade<input id="notice-audience" maxlength="120" placeholder="Grade 10 Parents"></label>
                   </div>
                   <label>Title / Topic<input id="notice-title" required maxlength="180" placeholder="Annual Science Fair Schedule"></label>
-                  <label>Details (or Subject name for Lesson Plan)<textarea id="notice-body" rows="3" required maxlength="4000" placeholder="Date, time, venue, and required action…"></textarea></label>
+                  <label><span id="notice-body-label">Details</span><textarea id="notice-body" rows="3" required maxlength="4000" placeholder="Date, time, venue, and required action…"></textarea></label>
+                  <label id="notice-duration-field" hidden>Duration in minutes<input id="notice-duration" type="number" min="15" max="180" value="45"></label>
                   <button type="submit" class="primary">Save draft</button>
                 </form>
               </details>
+            </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Attendance summary</h3></div>
+              <form id="suite-attendance-form" class="studio-form clean-form">
+                <label>Attendance CSV<textarea id="attendance-rows" rows="4" required maxlength="32000" spellcheck="false" placeholder="Name,Status&#10;Student A,P&#10;Student B,L&#10;Student C,A"></textarea></label>
+                <p class="muted">Use P for present, A for absent, and L for late. This form creates a summary without saving the rows to chat.</p>
+                <button type="submit" class="primary">Summarize attendance</button>
+                <p id="attendance-result" role="status"></p>
+              </form>
             </div>
           </div>
 
@@ -432,7 +518,49 @@
               <button type="submit" class="primary">Save note</button>
             </form>
           </details>
+          <div class="brain-view-controls" aria-label="Local semantic search">
+            <label><input id="sb-semantic" type="checkbox"> Include related meanings</label>
+            <label><input id="sb-semantic-chat" type="checkbox"> Use local meanings in Zeno replies</label>
+            <button type="button" id="sb-index" class="secondary">Index next notes</button>
+            <p id="sb-index-status" class="muted" role="status"></p>
+          </div>
+          <div class="brain-view-controls">
+            <div role="group" aria-label="Second Brain view">
+              <button type="button" class="secondary" id="sb-notes-toggle" aria-pressed="true">Notes</button>
+              <button type="button" class="secondary" id="sb-graph-toggle" aria-pressed="false">Knowledge graph</button>
+            </div>
+            <label>Note status <select id="sb-status-filter">
+              <option value="">All notes</option><option value="active">Ready to recall</option><option value="reference">Starter reference</option>
+              <option value="review">Needs review</option><option value="archived">Archived</option>
+            </select></label>
+          </div>
           <div id="sb-entries" class="brain-grid" aria-live="polite"></div>
+          <section id="sb-graph" aria-label="Second Brain knowledge graph" hidden>
+            <div class="brain-graph-header">
+              <div><h3>Knowledge graph</h3><p class="muted">Choose a note to explore its connections. Suggested links only appear around a selected note.</p></div>
+              <button class="secondary" id="sb-graph-home" type="button" hidden>Back to overview</button>
+            </div>
+            <p id="sb-graph-status" class="muted" role="status"></p>
+            <div class="brain-graph-grid">
+              <div id="sb-graph-map" class="brain-graph-map" aria-label="Note map"><canvas id="sb-graph-canvas" aria-hidden="true"></canvas><div id="sb-graph-points"></div></div>
+              <div id="sb-graph-details" class="brain-graph-details"></div>
+            </div>
+          </section>
+          <dialog class="drawer right-drawer brain-note" id="sb-note-dialog" aria-labelledby="sb-note-heading">
+            <header class="drawer-heading"><h2 id="sb-note-heading">Edit note</h2><button type="button" class="icon-button" data-close="sb-note-dialog" aria-label="Close note"><span data-icon="close"></span></button></header>
+            <p id="sb-note-source" class="muted"></p>
+            <form class="studio-form" id="sb-edit-form">
+              <label>Title<input name="title" required maxlength="180"></label>
+              <label>Content<textarea name="content" required maxlength="12000" rows="10"></textarea></label>
+              <label>Keywords<input name="tags" maxlength="300"></label>
+              <label>Category<select name="domain"></select></label>
+              <label>Type<select name="kind"></select></label>
+              <label>Status<select name="status"><option value="active">Ready to recall</option><option value="reference">Starter reference</option><option value="review">Needs review</option><option value="archived">Archived</option></select></label>
+              <p class="muted">Notes under review or archived stay visible here and stay out of automatic Second Brain recall.</p>
+              <div class="brain-note-actions"><button type="submit" class="primary">Save changes</button><button type="button" class="danger" id="sb-note-delete">Delete note</button></div>
+              <p class="inline-error" id="sb-note-error" role="alert" hidden></p>
+            </form>
+          </dialog>
         </section>
 
         <section id="mpanel-lab" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-lab" hidden>
@@ -633,7 +761,9 @@
           <div class="studio-signal"><a href="#approvals"><strong id="studio-pending">–</strong> approvals</a><a href="#home"><strong id="studio-due">–</strong> due reminders</a></div>
         </header>
         <nav class="studio-tabs" aria-label="Workspace tools">
-          <button type="button" data-studio-tab="projects" aria-pressed="true">Projects</button>
+          <button type="button" data-studio-tab="flowstate" aria-pressed="true">FlowState</button>
+          <button type="button" data-studio-tab="space" aria-pressed="false">Space cleaner</button>
+          <button type="button" data-studio-tab="projects" aria-pressed="false">Project folders</button>
           <button type="button" data-studio-tab="sequences" aria-pressed="false">Sequences</button>
           <button type="button" data-studio-tab="desktop" aria-pressed="false">Desktop</button>
           <button type="button" data-studio-tab="clipboard" aria-pressed="false">Clipboard</button>
@@ -641,7 +771,37 @@
           <button type="button" data-studio-tab="plugins" aria-pressed="false">Plugins</button>
         </nav>
         <div class="studio-panels">
-          <section data-studio-panel="projects" class="studio-grid" aria-label="Projects">
+          <section data-studio-panel="flowstate" class="flowstate" aria-labelledby="flowstate-title">
+            <header class="flow-hero">
+              <div><h2 id="flowstate-title">Pick up where you left off</h2><p>Reopen the folders, apps, and tabs you saved for a project.</p></div>
+              <button class="primary" id="flow-new" type="button">New project setup</button>
+            </header>
+            <div class="flow-grid">
+              <section class="flow-library" aria-labelledby="flow-library-title">
+                <h3 id="flow-library-title">Saved setups</h3><div id="flow-library" class="flow-library-list"></div>
+                <button class="primary flow-launch" id="flow-open" type="button" disabled>Reopen saved setup</button>
+              </section>
+              <form id="flow-form" class="flow-editor studio-form">
+                <label>Project setup name<input name="name" required maxlength="60" placeholder="Science Fair"></label>
+                <fieldset><legend>Folders</legend><div class="flow-folder-picker"><select id="flow-folder-select" aria-label="Saved project folder"></select><button id="flow-add-folder" type="button" class="secondary">Add folder</button></div><textarea name="folders" rows="2" aria-label="Folder paths" spellcheck="false" placeholder="C:\Projects\Science Fair"></textarea></fieldset>
+                <fieldset><legend>Apps</legend><textarea name="apps" rows="2" aria-label="Apps to reopen" spellcheck="false" placeholder="notepad&#10;calculator"></textarea><small>Use one app name or full .exe path per line.</small></fieldset>
+                <fieldset><legend>Browser tabs</legend><textarea name="tabs" rows="2" aria-label="Browser tab URLs" spellcheck="false" placeholder="https://…"></textarea><label>Open tabs in <select name="tab_window"><option value="window">New Chrome or Edge window</option><option value="default">Default browser</option></select></label><small>Paste one address per line.</small></fieldset>
+                <label class="flow-check"><input name="restore_thread" type="checkbox" checked> Restore the saved conversation</label>
+                <div class="studio-actions"><button class="primary" type="submit">Save setup</button><button class="text-button" id="flow-delete" type="button" disabled>Remove setup</button></div>
+              </form>
+            </div>
+            <p id="flow-status" role="status"></p><div id="flow-results" class="flow-results" hidden></div>
+          </section>
+          <section data-studio-panel="space" class="studio-grid" aria-label="Space cleaner" hidden>
+            <div class="studio-panel"><h2>Space cleaner</h2>
+              <p class="muted">Old, large files in Temp and Downloads. Nothing is trashed until you tick the exact files and confirm — deletions go to Zeno trash and can be undone with <code>undo</code>. Files that changed since the scan are skipped.</p>
+              <button class="secondary" id="space-scan" type="button">Scan now</button>
+              <p id="space-status" role="status"></p>
+              <div id="space-list" class="studio-list"></div>
+              <div class="studio-actions"><button class="danger" id="space-delete" type="button" disabled>Trash selected files</button></div>
+            </div>
+          </section>
+          <section data-studio-panel="projects" class="studio-grid" aria-label="Projects" hidden>
             <div class="studio-panel"><h2>Project folders</h2><div id="studio-projects" class="studio-list"></div></div>
             <form id="studio-project-form" class="studio-panel studio-form"><h2>Add a project</h2>
               <label>Name<input name="name" required maxlength="60" placeholder="Design studies"></label>
@@ -664,6 +824,25 @@
             </form>
           </section>
           <section data-studio-panel="desktop" class="studio-grid" aria-label="Desktop tools" hidden>
+            <section class="studio-panel studio-form" aria-labelledby="app-usage-heading">
+              <h2 id="app-usage-heading">App usage</h2>
+              <p class="muted">Estimate time spent in each foreground app. Stores daily totals and app names on this PC. Pauses after two minutes without input.</p>
+              <label class="ops-switch"><input type="checkbox" id="app-usage-toggle"> Track active app time</label>
+              <p id="app-usage-status" role="status"></p>
+              <div id="app-usage-list" class="studio-list"></div>
+              <div class="studio-actions"><button type="button" id="app-usage-refresh" class="secondary">Refresh totals</button>
+                <button type="button" id="app-usage-clear" class="danger">Clear history</button></div>
+            </section>
+            <section class="studio-panel studio-form" aria-labelledby="uia-heading">
+              <h2 id="uia-heading">Windows buttons</h2>
+              <p class="muted">Choose an open window, inspect its buttons, then request approval for a named button. Zeno reads button labels only.</p>
+              <button type="button" class="secondary" id="uia-refresh">Find windows</button>
+              <label>Window<select id="uia-window"><option value="">Choose a window</option></select></label>
+              <button type="button" class="secondary" id="uia-inspect">Inspect buttons</button>
+              <label>Button<select id="uia-button"><option value="">Choose a button</option></select></label>
+              <button type="button" class="primary" id="uia-invoke">Request button approval</button>
+              <p id="uia-status" role="status"></p><a href="#approvals" id="uia-approval" hidden>Review in Approvals ↗</a>
+            </section>
             <div class="studio-panel"><h2>App shortcuts</h2><div id="studio-aliases" class="studio-list"></div>
               <form id="studio-alias-form" class="studio-form"><label>Shortcut name<input name="name" required maxlength="60" placeholder="Editor"></label>
                 <label>App<select name="value" id="studio-targets" required></select></label><button type="submit" class="secondary">Add shortcut</button></form>
@@ -676,14 +855,35 @@
               </div><h2>Screen and windows</h2>
               <div class="studio-actions"><button type="button" class="secondary" id="studio-window">Check active window</button><button type="button" class="secondary" id="studio-screen">Preview screen</button></div>
               <p id="studio-window-title" class="muted" role="status"></p>
-              <div class="studio-actions"><button type="button" class="secondary" id="open-overlay">Open status overlay</button><button type="button" class="secondary" id="gesture-start">Start gesture cursor</button><button type="button" class="secondary" id="gesture-stop" hidden>Stop camera</button></div>
-              <section id="gesture-pane" hidden>
-                <p class="muted">Hold a bright green marker against a neutral background. F8 releases Windows cursor control.</p>
-                <video id="gesture-video" muted playsinline hidden></video><canvas id="gesture-canvas" width="192" height="144" aria-label="Local gesture preview"></canvas>
-                <div class="studio-actions"><button type="button" class="secondary" id="gesture-arm">Control Windows cursor for 2 minutes</button></div>
-              </section><p id="gesture-status" role="status"></p>
+              <div class="studio-actions"><button type="button" class="secondary" id="open-overlay">Open status overlay</button></div>
               <div id="studio-preview" hidden><img id="studio-image" alt="Preview of your primary display"><button type="button" class="secondary" id="studio-screen-clear">Dismiss preview</button></div>
             </div>
+            <section class="studio-panel studio-form" aria-labelledby="gesture-heading">
+              <h2 id="gesture-heading">Gesture cursor</h2>
+              <label>Tracking method <select id="gesture-method"><option value="hand">Index finger</option><option value="marker">Green marker</option></select></label>
+              <p class="muted" id="gesture-setup" role="status">Check setup or start a camera preview.</p>
+              <p class="muted">Camera frames stay on this PC and are discarded after use.</p>
+              <div class="studio-actions">
+                <button type="button" class="secondary" id="gesture-check">Check hand setup</button>
+                <button type="button" class="secondary" id="gesture-install" hidden>Download hand model (7.8 MB)</button>
+              </div>
+              <details class="optional-fields">
+                <summary>Hand tracking setup help</summary>
+                <p>For a source installation, run <code>python -m pip install mediapipe</code> using the same Python that starts Zeno. Restart Zeno and download the hand model here.</p>
+                <a href="https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python" target="_blank" rel="noopener">MediaPipe setup guide</a>
+              </details>
+              <div class="studio-actions">
+                <button type="button" class="secondary" id="gesture-start">Start camera preview</button>
+                <button type="button" class="secondary" id="gesture-stop" hidden>Stop camera</button>
+              </div>
+              <section id="gesture-pane" hidden>
+                <video id="gesture-video" muted playsinline hidden></video>
+                <canvas id="gesture-canvas" width="320" height="240" aria-label="Local gesture preview"></canvas>
+                <p class="muted" id="gesture-help"></p>
+                <div class="studio-actions"><button type="button" class="secondary" id="gesture-arm">Control Windows cursor for 2 minutes</button></div>
+              </section>
+              <p id="gesture-status" role="status"></p>
+            </section>
           </section>
           <section data-studio-panel="clipboard" class="studio-grid" aria-label="Clipboard" hidden>
             <div class="studio-panel"><h2>Saved clips</h2><div id="studio-clips" class="studio-list"></div></div>
@@ -700,7 +900,7 @@
             <div class="studio-panel"><h2>Restore from cloud folder</h2><div id="sync-files" class="studio-list"></div></div>
           </section>
           <section data-studio-panel="plugins" class="studio-grid" aria-label="Python plugins" hidden>
-            <div class="studio-panel"><h2>Registered plugins</h2><div id="plugin-list" class="studio-list"></div></div>
+            <div class="studio-panel"><h2>Registered plugins</h2><label>Python embeddable ZIP for Windows Sandbox<input id="plugin-runtime" maxlength="500" placeholder="Absolute path to the ZIP"></label><p class="muted"><a target="_blank" rel="noopener" href="https://docs.python.org/3/using/windows.html#the-embeddable-package">Get embeddable Python</a> · <a target="_blank" rel="noopener" href="https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/">Windows Sandbox setup</a></p><div id="plugin-list" class="studio-list"></div></div>
             <form id="plugin-form" class="studio-panel studio-form"><h2>Register a local plugin</h2>
               <label>Name<input name="name" required maxlength="60"></label><label>Python source path<input name="path" required maxlength="500" placeholder="C:\Users\…\plugin.py"></label>
               <p class="muted">Only register source you trust. Approved scripts run with your Windows permissions, with the reviewed file hash checked before launch.</p>
@@ -721,6 +921,46 @@
         <p id="dock-reply" role="status" aria-live="polite">Your current conversation is available here.</p>
       </section>
       <section class="view" id="view-tools" aria-labelledby="tools-heading" hidden>
+        <details class="connection-models" id="everyday-tools">
+          <summary>Everyday tools <small>Browser, connection, captions and skill drafts</small></summary>
+          <div class="connection-models-body studio-grid">
+            <form class="studio-panel studio-form" id="isolated-browser-form">
+              <h3>Isolated browser</h3>
+              <p class="muted">Open a separate browser profile to sign in yourself. Close that browser before inspecting a page from it.</p>
+              <label>Public HTTPS page<input name="url" type="url" required maxlength="2048" placeholder="https://example.com"></label>
+              <div class="studio-actions"><button type="submit" class="secondary" value="open">Open browser</button>
+                <button type="submit" class="secondary" value="inspect">Inspect page</button></div>
+              <label>Exact link name from the inspection<input name="link" maxlength="110"></label>
+              <button type="submit" class="secondary" value="follow">Request same-site navigation</button>
+              <a href="#approvals" id="isolated-browser-approval" hidden>Review browser approval</a>
+              <pre class="result" role="status" hidden></pre>
+            </form>
+            <form class="studio-panel studio-form" id="connection-sample-form">
+              <h3>Download speed sample</h3><p class="muted">Requests a 1 MB sample from Cloudflare.</p>
+              <button type="submit" class="secondary">Measure download</button><pre class="result" role="status" hidden></pre>
+            </form>
+            <form class="studio-panel studio-form" id="breach-check-form">
+              <h3>Email breach check</h3><p class="muted">Sends the address to Have I Been Pwned. Set HIBP_API_KEY before checking.</p>
+              <label>Your email<input name="email" type="email" autocomplete="off" required maxlength="254"></label>
+              <button type="submit" class="secondary">Check my address</button><pre class="result" role="status" hidden></pre>
+            </form>
+            <form class="studio-panel studio-form" id="subtitle-form">
+              <h3>Translate English subtitles</h3><p class="muted">Translates speech from a local video or audio file into English captions using multilingual Whisper.</p>
+              <label>Local file path<input name="path" required maxlength="1024" placeholder="C:\Users\…\clip.mp4"></label>
+              <button type="submit" class="secondary">Create English captions</button>
+              <button id="download-subtitles" type="button" class="secondary" hidden>Download SRT</button><pre class="result" role="status" hidden></pre>
+            </form>
+            <form class="studio-panel studio-form" id="skill-draft-form">
+              <h3>Write a skill draft</h3><p class="muted">Choose read-only steps to save a reviewable draft.</p>
+              <label>Draft title<input name="title" required maxlength="80"></label>
+              <label><input type="checkbox" name="steps" value="daily-brief"> Daily briefing</label>
+              <label><input type="checkbox" name="steps" value="list-reminders"> Pending reminders</label>
+              <label><input type="checkbox" name="steps" value="review-brain"> Second Brain review</label>
+              <label><input type="checkbox" name="steps" value="check-system"> Local system check</label>
+              <button type="submit" class="secondary">Save draft</button><pre class="result" role="status" hidden></pre>
+            </form>
+          </div>
+        </details>
         <div class="page-heading"><h1 id="tools-heading">Tools</h1><p>Look up an example, check what a tool needs, and open it in Companion.</p><button class="secondary" data-command="help">Full command list</button></div>
         <div class="section-heading"><h2>Content jobs</h2><button id="refresh-jobs" class="text-button">Refresh</button></div><div id="content-jobs" class="item-list"></div>
         <div class="tool-filters"><label class="sr-only" for="tools-filter">Find a tool</label><input id="tools-filter" class="search-form" type="search" placeholder="Find a tool"><label class="sr-only" for="tool-group">Tool category</label><select id="tool-group"><option value="">All categories</option></select></div>
@@ -747,6 +987,9 @@
         </div>
         <div class="section-heading"><h2>Recent attempts</h2><span class="muted">This session · latest first</span></div>
         <div class="model-list" id="model-history"></div>
+        <details class="connection-models"><summary>Saved route and tool outcomes <small>Counts and timings for this profile</small></summary>
+          <div class="connection-models-body model-list" id="model-experience"></div>
+        </details>
       </section>
       <section class="view settings-view" id="view-settings" aria-labelledby="settings-heading" hidden>
         <div class="page-heading">
@@ -847,11 +1090,22 @@
           <p>Connect both devices to the same trusted Wi‑Fi. Scan the QR code with your phone’s Camera app, then tap Pair.</p>
           <label>PC network address <select id="phone-address"></select></label>
           <button type="button" class="primary" id="phone-qr-create">Generate QR code</button>
+          <button type="button" class="secondary" id="phone-resume" hidden>Resume phone access</button>
           <figure id="phone-code" hidden><img id="phone-qr" width="224" height="224" alt="Scan with your phone camera to pair"><figcaption><a class="text-link" id="phone-link" target="_blank" rel="noopener">Open pairing link</a> · Code expires after 3 minutes.</figcaption></figure>
           <p id="phone-feedback" role="status"></p>
           <div id="phone-devices" class="item-list"></div>
           <button type="button" class="secondary" id="phone-stop" hidden>Stop phone access</button>
         </dialog>
+        <section class="studio-panel" aria-labelledby="groups-heading">
+          <h2 id="groups-heading">Groups</h2>
+          <p class="muted">Shared conversations with people, paired phones, and Zeno agents. Agents answer when mentioned, asked directly, or when they can add value — and stay silent during casual chat.</p>
+          <form id="group-create-form" class="studio-form">
+            <label>New group name<input name="name" required maxlength="80" placeholder="e.g. Launch team"></label>
+            <button class="primary" type="submit">Create group</button>
+          </form>
+          <p id="groups-status" role="status"></p>
+          <div id="groups-list" class="item-list"></div>
+        </section>
         <div id="devices-grid" class="device-grid" aria-live="polite"></div>
         <details class="device-advanced"><summary>Advanced device tools · Kasa, Tapo and circuit wiring</summary>
         <section class="studio-panel" aria-labelledby="kasa-heading">
@@ -870,11 +1124,47 @@
       </section>
       <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
         <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Expand AI models to add a key. For other services, choose an app below, follow its setup steps and test the connection.</p></div>
-        <details class="connection-models">
+        <details class="connection-models" id="model-key-connections">
           <summary><span>AI models &amp; API keys</span><small>Choose a provider, create a key, then save and check access</small></summary>
           <div class="connection-models-body">
             <div class="section-heading"><p class="muted">One key is enough to start. OpenCode Desktop can also use its own sign-in.</p><button id="test-keys" class="secondary" type="button">Test model keys</button></div>
             <div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
+          </div>
+        </details>
+        <details class="connection-models" id="google-workspace-panel">
+          <summary>Google Workspace <small>Gmail, Calendar, Drive and Tasks</small></summary>
+          <div class="connection-models-body studio-form">
+            <p class="muted">Use a scoped OAuth access token. Inbox reads headers, Calendar lists upcoming events, Drive lists file names, and Tasks lists items. Creating a Gmail draft asks for approval.</p>
+            <details class="optional-fields">
+              <summary>Get an access token and choose scopes</summary>
+              <p>Enable the APIs you use in your Google Cloud project. Authorize the Google account in OAuth Playground or your own OAuth client, then paste its short-lived access token here.</p>
+              <ul>
+                <li>Calendar events · <code>https://www.googleapis.com/auth/calendar.events.readonly</code></li>
+                <li>Drive file names · <code>https://www.googleapis.com/auth/drive.metadata.readonly</code></li>
+                <li>Tasks · <code>https://www.googleapis.com/auth/tasks.readonly</code></li>
+                <li>Inbox headers · <code>https://www.googleapis.com/auth/gmail.readonly</code></li>
+                <li>Save drafts · <code>https://www.googleapis.com/auth/gmail.compose</code></li>
+              </ul>
+              <a class="text-link" href="https://developers.google.com/oauthplayground/" target="_blank" rel="noopener">Open Google OAuth Playground ↗</a>
+            </details>
+            <form id="google-token-form" class="studio-form">
+              <label>OAuth access token<input type="password" name="token" required maxlength="4000" autocomplete="off"></label>
+              <button type="submit" class="primary">Save access token</button>
+            </form>
+            <form id="google-read-form" class="studio-form">
+              <label>Service<select name="service"><option value="calendar">Calendar</option><option value="drive">Drive</option><option value="tasks">Tasks</option><option value="gmail">Gmail inbox</option></select></label>
+              <button type="submit" class="secondary">Read latest items</button>
+            </form>
+            <details><summary>Draft an email</summary>
+              <form id="google-draft-form" class="studio-form">
+                <label>To<input name="to" type="email" required></label>
+                <label>Subject<input name="subject" required maxlength="160"></label>
+                <label>Message<textarea name="message" rows="5" required maxlength="8000"></textarea></label>
+                <button class="secondary" type="submit">Request draft approval</button>
+              </form>
+            </details>
+            <p id="google-workspace-status" class="muted" role="status"></p><a href="#approvals" id="google-draft-approval" hidden>Open Approvals ↗</a>
+            <div id="google-workspace-results" class="studio-list"></div>
           </div>
         </details>
         <section class="connection-console" aria-label="Apps and devices">
@@ -893,19 +1183,58 @@
           <p id="speaker-status" role="status"></p>
           <div class="mic-panel-actions">
             <button class="secondary" data-speaker="recognizer">Install Whisper English (145 MB)</button>
-            <button class="secondary" data-speaker="install">Install speaker model (30 MB)</button>
+            <button class="secondary" data-speaker="install">Install CAMPPlus speaker model</button>
+            <button class="secondary" data-speaker="install-resnet">Install WeSpeaker ResNet34 (27 MB)</button>
           </div>
           <h3>Personal voice filter</h3>
           <p class="muted">Test Hey Zeno checks your wake phrase without executing commands. Enrollment stores up to three matching samples as voice fingerprints on this PC and filters hands-free commands. With a matching voice you can interrupt without the wake phrase. Talk stays available to anyone. Voice matching can make mistakes and cannot authorize actions.</p>
           <div class="mic-panel-actions">
             <button class="secondary" data-speaker="wake-test">Test Hey Zeno</button>
             <button class="secondary" data-speaker="enroll">Enroll my voice</button>
+            <button class="secondary" data-speaker="enroll-resnet">Enroll and use WeSpeaker</button>
+            <button class="secondary" data-speaker="use-campplus">Use saved CAMPPlus profile</button>
             <button class="secondary" data-speaker="add">Add voice sample</button>
             <button class="secondary" data-speaker="test">Test voice match</button>
             <button class="secondary" data-speaker="forget">Forget my voice</button>
           </div>
           <p id="speaker-result" role="status"></p>
         </section>
+        <section class="mic-panel" aria-labelledby="voice-playback-title">
+          <h2 id="voice-playback-title">Voice playback</h2>
+          <p class="muted">Private voice keeps reply text on this PC for speech synthesis. Zeno can still use your configured chat model.</p>
+          <form id="voice-preferences" class="studio-form">
+            <label class="ops-switch"><input type="checkbox" name="private" id="private-voice"> Private voice</label>
+            <div class="audio-settings">
+              <label>Kokoro voice<select name="voice" id="kokoro-voice"><option value="">Use character voice</option></select></label>
+              <label>Offline speaking speed <output id="kokoro-speed-value" for="kokoro-speed">1.08×</output>
+                <input type="range" name="speed" id="kokoro-speed" min="0.85" max="1.35" step="0.01" value="1.08">
+              </label>
+            </div>
+            <p class="muted" id="kokoro-readiness" role="status"></p>
+            <div class="mic-panel-actions">
+              <button class="primary" type="submit">Save voice settings</button>
+              <button class="secondary" type="button" id="voice-compare-en">Play English sample</button>
+              <button class="secondary" type="button" id="voice-compare-hi">Play Hindi sample</button>
+            </div>
+            <p id="voice-preview-status" class="muted" role="status"></p>
+            <p id="voice-pref-error" class="inline-error" role="alert" hidden></p>
+          </form>
+        </section>
+        <details class="connection-models">
+          <summary>Optional speech providers</summary>
+          <form id="cloud-speech-form" class="studio-form connection-models-body">
+            <p class="muted">Providers you select can receive reply text or manual Talk audio, and may charge for usage. Wake word and mic tests stay local. Private voice pauses cloud speech.</p>
+            <div class="audio-settings">
+              <label>Speech playback<select name="tts"><option value="">Use built-in voices</option><option value="elevenlabs">ElevenLabs</option><option value="cartesia">Cartesia</option><option value="openai">OpenAI</option></select></label>
+              <label>Talk transcription<select name="stt"><option value="">Local</option><option value="deepgram">Deepgram</option><option value="openai">OpenAI Whisper</option></select></label>
+            </div>
+            <label>Provider to configure<select name="provider"><option value="">Choose a provider</option><option value="elevenlabs">ElevenLabs</option><option value="cartesia">Cartesia</option><option value="deepgram">Deepgram</option><option value="openai">OpenAI</option></select></label>
+            <label>API key<input type="password" name="key" maxlength="1000" autocomplete="off"></label>
+            <label>Provider voice ID<input name="voice_id" maxlength="100" placeholder="Required for ElevenLabs and Cartesia"></label>
+            <div class="mic-panel-actions"><button type="submit" class="primary">Save provider settings</button></div>
+            <p id="cloud-speech-status" class="muted" role="status"></p>
+          </form>
+        </details>
         <div class="section-heading"><h2>Your voice collection</h2><span class="muted">Free engines · Original profiles</span></div><div id="voices" class="item-list"></div><p id="voice-error" class="inline-error" role="alert" hidden></p>
       </section>
       <section class="view" id="view-privacy" aria-labelledby="privacy-heading" hidden>

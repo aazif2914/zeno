@@ -51,6 +51,45 @@ class FeatureContracts(unittest.TestCase):
         self.assertEqual(obj["status"], "failed")
         self.assertEqual(obj["tasks"][0]["status"], "failed")
 
+    def test_workflow_blocks_later_commands_after_a_failure(self):
+        from zeno.actions import ActionResult
+
+        plan = [{"agent_id": "operator", "title": title, "command": title, "kind": "auto"}
+                for title in ("Read source", "Use result")]
+        objective = self.memory.create_objective("Example workflow")
+        ids = {id(task): self.memory.create_objective_task(objective, "operator", task["title"]) for task in plan}
+        with patch.object(self.brain, "handle", return_value=ActionResult("Input unavailable.", "failed")) as run:
+            report = _execute_plan(self.brain, "Example workflow", plan, objective, ids)
+        self.memory.refresh_objective(objective, report)
+        run.assert_called_once_with("Read source")
+        self.assertEqual(self.memory.get_objective(objective)["status"], "failed")
+        self.assertEqual([row["status"] for row in self.memory.list_objective_tasks(objective)], ["failed", "blocked"])
+
+    def test_second_brain_note_has_offline_evidence_and_refuses_archived_notes(self):
+        from zeno.providers.base import ProviderError
+
+        note = self.brain.second_brain.save("general", "Spring mockup", "The spring mockup uses copper trim.")
+        prompt = f"Using my saved note #{note}, what trim did I choose?"
+        with patch("zeno.brain.call_brain", side_effect=ProviderError("unavailable", "local fixture")) as model:
+            turn = run_turn(self.brain, prompt, "text")
+            self.assertEqual(turn["status"], "partial")
+            self.assertIn("copper trim", turn["reply"])
+            self.assertIn(f"Note #{note}", turn["reply"])
+            model.reset_mock()
+            entry = self.brain.second_brain.get(note)
+            self.brain.second_brain.update(note, title=entry["title"], content=entry["content"],
+                                           tags=entry["tags"], domain=entry["domain"], kind=entry["kind"],
+                                           status="archived", version=entry["updated_at"])
+            self.assertEqual(run_turn(self.brain, prompt, "text")["status"], "failed")
+            model.assert_not_called()
+
+    def test_site_directories_are_reserved_before_the_first_write(self):
+        with patch.object(video_build, "DATA_DIR", self.root):
+            first = video_build._unique_site_dir("Same title")
+            second = video_build._unique_site_dir("Same title")
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_dir() and second.is_dir())
+
     def test_pin_redaction_migrates_history_and_blocks_model_input(self):
         self.memory.conn.execute("INSERT INTO conversation(text,reply,channel,created_at) VALUES (?,?,?,?)",
                                  ("Hey Zeno, vault set fixture-pin", "PIN fixture-pin saved", "voice", time.time()))

@@ -71,7 +71,7 @@ class DesktopShellTests(unittest.TestCase):
     def test_main_default_and_app_route_to_desktop(self):
         brain = Mock()
         with patch.object(app_main, "Brain", return_value=brain), \
-             patch.object(app_main, "Memory"), \
+             patch.object(app_main, "open_workspace_memory"), \
              patch.object(app_main, "_launch_desktop", return_value=0) as launch:
             self.assertEqual(app_main.main([]), 0)
             launch.assert_called_once_with(brain, [])
@@ -87,14 +87,14 @@ class DesktopShellTests(unittest.TestCase):
     def test_main_dashboard_and_chat_stay_explicit(self):
         brain = Mock()
         with patch.object(app_main, "Brain", return_value=brain), \
-             patch.object(app_main, "Memory"), \
+             patch.object(app_main, "open_workspace_memory"), \
              patch.object(app_main, "_start_companion") as companion, \
              patch("zeno.dashboard.serve") as serve:
             self.assertEqual(app_main.main(["dashboard"]), 0)
             serve.assert_called_once_with(brain, port=8765)
             companion.assert_called_once_with(brain)
         with patch.object(app_main, "Brain", return_value=brain), \
-             patch.object(app_main, "Memory"), \
+             patch.object(app_main, "open_workspace_memory"), \
              patch.object(app_main, "repl", return_value=7) as repl:
             self.assertEqual(app_main.main(["chat"]), 7)
             repl.assert_called_once_with(brain)

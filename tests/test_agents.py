@@ -101,7 +101,7 @@ class OrchestratorTests(unittest.TestCase):
 
     def test_summary_counts_partial_steps(self):
         self.brain.handle.side_effect = lambda command: (
-            ActionResult("PNG slides only", "partial") if command.startswith("promo reel ") else ""
+            ActionResult("PNG slides only", "partial") if command.startswith("promo reel ") else "Inputs ready."
         )
         with patch("zeno.orchestrator.load_settings", return_value={"planner": "keyword"}):
             report = run_objective(self.brain, "make a promo reel for Widget")

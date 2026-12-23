@@ -1,0 +1,170 @@
+"""Local hand detection for the cursor preview and the one-frame diagnostic."""
+from __future__ import annotations
+
+import base64
+from hashlib import sha256
+from io import BytesIO
+from functools import lru_cache
+import math
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
+
+from . import config
+
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+             "hand_landmarker/float16/1/hand_landmarker.task")
+MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+MAX_MODEL_BYTES = 8_000_000
+_download_lock = Lock()
+_detect_lock = Lock()
+_detector = None
+_detector_key = None
+
+
+class SetupError(ValueError):
+    def __init__(self, state: str, detail: str):
+        self.state = state
+        super().__init__(detail)
+
+
+def model_path() -> Path:
+    return config.DATA_DIR / "hand_landmarker.task"
+
+
+def _runtime():
+    try:
+        import mediapipe as mp
+    except ModuleNotFoundError as error:
+        if error.name == "mediapipe":
+            raise SetupError("package_missing",
+                "Install mediapipe into the Python environment that runs Zeno, then restart.") from None
+        raise SetupError("unavailable", "MediaPipe is missing a runtime dependency. Reinstall it in Zeno’s Python environment.") from None
+    except (ImportError, OSError):
+        raise SetupError("unavailable", "MediaPipe could not load in Zeno’s Python environment.") from None
+    if hasattr(getattr(getattr(mp, "tasks", None), "vision", None), "HandLandmarker"):
+        return mp, "tasks"
+    if hasattr(getattr(getattr(mp, "solutions", None), "hands", None), "Hands"):
+        return mp, "legacy"
+    raise SetupError("unavailable", "This MediaPipe build has no hand detector. Install a supported MediaPipe build.")
+
+
+def status() -> dict:
+    try:
+        _, kind = _runtime()
+        if kind == "tasks":
+            _model_version()
+        return {"state": "ready", "detail": "Hand tracking is ready. Start the preview and point your index finger."}
+    except SetupError as error:
+        return {"state": error.state, "detail": str(error)}
+
+
+def install_model() -> dict:
+    import requests
+
+    _, kind = _runtime()
+    if kind == "legacy":
+        return status()
+    with _download_lock:
+        target = model_path()
+        try:
+            _model_version()
+            return status()
+        except SetupError:
+            pass
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged = None
+        try:
+            with requests.Session() as session:
+                session.trust_env = False
+                with session.get(MODEL_URL, stream=True, timeout=(5, 20), allow_redirects=False) as reply:
+                    if reply.status_code != 200:
+                        raise ValueError("Google’s hand model download is unavailable. Try again later.")
+                    checksum = sha256()
+                    size = 0
+                    with NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                        staged = Path(output.name)
+                        for block in reply.iter_content(65536):
+                            size += len(block)
+                            if size > MAX_MODEL_BYTES:
+                                raise ValueError("The hand model download had an unexpected size.")
+                            checksum.update(block)
+                            output.write(block)
+            if checksum.hexdigest() != MODEL_SHA256:
+                raise ValueError("The hand model download failed its integrity check.")
+            staged.replace(target)
+        finally:
+            if staged is not None:
+                staged.unlink(missing_ok=True)
+    return status()
+
+
+def detect(rgb) -> dict:
+    global _detector, _detector_key
+    mp, kind = _runtime()
+    with _detect_lock:
+        key = _model_version() if kind == "tasks" else (kind,)
+        if _detector_key != key:
+            if _detector is not None:
+                _detector.close()
+                _detector, _detector_key = None, None
+            if kind == "tasks":
+                vision = mp.tasks.vision
+                options = vision.HandLandmarkerOptions(
+                    base_options=mp.tasks.BaseOptions(model_asset_buffer=_model_bytes(*key)),
+                    running_mode=vision.RunningMode.IMAGE, num_hands=1,
+                )
+                _detector = vision.HandLandmarker.create_from_options(options)
+            else:
+                _detector = mp.solutions.hands.Hands(static_image_mode=True, max_num_hands=1)
+            _detector_key = key
+        if kind == "tasks":
+            image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            hands = _detector.detect(image).hand_landmarks
+            landmarks = hands[0] if hands else ()
+        else:
+            hands = _detector.process(rgb).multi_hand_landmarks
+            landmarks = hands[0].landmark if hands else ()
+        if len(landmarks) > 8:
+            x, y = float(landmarks[8].x), float(landmarks[8].y)
+            if math.isfinite(x) and math.isfinite(y):
+                return {"hand": True, "x": min(1.0, max(0.0, x)), "y": min(1.0, max(0.0, y))}
+        return {"hand": False}
+
+
+def _model_version() -> tuple[Path, int, int]:
+    path = model_path()
+    try:
+        stat = path.stat()
+        signature = (path, stat.st_mtime_ns, stat.st_size)
+        if _model_bytes(*signature) is not None:
+            return signature
+    except OSError:
+        pass
+    raise SetupError("model_missing", "Download the hand model in Workspace → Desktop.")
+
+
+@lru_cache(maxsize=1)
+def _model_bytes(path: Path, modified_ns: int, size: int) -> bytes | None:
+    if not 0 < size <= MAX_MODEL_BYTES:
+        return None
+    with path.open("rb") as source:
+        data = source.read(MAX_MODEL_BYTES + 1)
+    return data if len(data) == size and sha256(data).hexdigest() == MODEL_SHA256 else None
+
+
+def detect_preview(frame: str) -> dict:
+    import numpy as np
+    from PIL import Image, UnidentifiedImageError
+
+    if not isinstance(frame, str) or not 1 <= len(frame) <= 95_000:
+        raise ValueError("Use a small camera preview frame.")
+    try:
+        data = base64.b64decode(frame, validate=True)
+        with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+            if image.width > 512 or image.height > 512:
+                raise ValueError("The camera preview frame is too large.")
+            rgb = np.asarray(image.convert("RGB"))
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+        raise ValueError("Zeno could not read that JPEG camera frame.") from error
+    return detect(rgb)

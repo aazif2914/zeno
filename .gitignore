@@ -15,3 +15,6 @@ config/voice_state.json
 dist/
 build/
 *.spec.bak
+
+config/speech_connections.json
+config/google_workspace_token.json

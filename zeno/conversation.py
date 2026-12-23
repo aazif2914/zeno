@@ -9,8 +9,8 @@ import time
 from contextvars import ContextVar
 from pathlib import PurePath
 
-_lock = threading.Lock()
-_active_turns = 0
+from .turn_lifecycle import has_active_turns as is_thinking
+
 active_thread = ContextVar("active_thread", default=0)
 ATTACHMENT_TYPES = {".txt", ".md", ".csv", ".log", ".json"}
 ATTACHMENT_LIMIT = 48_000
@@ -39,15 +39,15 @@ def text_attachments(items: object) -> list[dict]:
     return result
 
 
-def is_thinking() -> bool:
-    with _lock:
-        return _active_turns > 0
-
-
-_CREDENTIAL = re.compile(r"^(keys\s+set(?:\s+\S+)?|vault\s+(?:set|unlock))\b(?:\s+(.*))?$",
+_CREDENTIAL_PREFIX = (
+    r"keys\s+set(?:\s+[\w-]+)?|vault\s+(?:set|unlock)|"
+    r"(?:set|save|add|change|enter|remember)\s+(?:my\s+)?(?:[\w-]+\s+)?"
+    r"(?:api[ _-]*key|access[ _-]*token|password|pin)"
+)
+_CREDENTIAL = re.compile(r"^(" + _CREDENTIAL_PREFIX + r")\b(?:\s*[:=]?\s+|\s*[:=]\s*)?(.*)$",
                          re.IGNORECASE | re.DOTALL)
 _AUTOMATION = re.compile(r"^(?:schedule\b|when\b.*?\bthen\b)", re.IGNORECASE | re.DOTALL)
-_NESTED_CREDENTIAL = re.compile(r"\b(?:keys\s+set|vault\s+(?:set|unlock))\b", re.IGNORECASE)
+_NESTED_CREDENTIAL = re.compile(r"\b(?:" + _CREDENTIAL_PREFIX + r")\b", re.IGNORECASE)
 
 
 def private_command(text: str):
@@ -76,34 +76,45 @@ def private_input(text: str) -> bool:
 
 def redact_command(text: str) -> str:
     match = _sensitive_command(text)
-    return match[1] + " [redacted]" if match else text
+    from .private_text import mask_secrets
+
+    return mask_secrets(match[1] + " [redacted]" if match else text)
 
 
 def redact_reply(text: str, reply: str) -> str:
     match = _sensitive_command(text)
     secret = match[2] if match else None
     if secret and secret != "[redacted]":
-        return reply.replace(secret, "[redacted]")
-    return reply
+        reply = reply.replace(secret, "[redacted]")
+    from .private_text import hide_tool_markup, mask_secrets
+
+    return hide_tool_markup(mask_secrets(reply))
 
 
 def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
-             attachments: list[dict] | None = None, early_voice: bool = False, wait_for_speech: bool = False) -> dict:
-    global _active_turns
+             attachments: list[dict] | None = None, early_voice: bool = False,
+             wait_for_speech: bool = False, request_id: str = "") -> dict:
     text = text.strip()
     private = private_input(text)
     if thread_id is None:
         from .memory import Memory
 
         thread_id = brain.memory.active_conversation() if isinstance(brain.memory, Memory) else 0
-    with _lock:
-        _active_turns += 1
     token = active_thread.set(thread_id)
     from .speech_stream import EarlySpeech, current_speech
 
     _started = time.perf_counter()
     delivery_stream = None
     speech_token = current_speech.set(None)
+    from .providers.router import route_observer
+
+    record_route = getattr(brain.memory, "record_route_experience", None)
+    route_token = route_observer.set(record_route if callable(record_route) else None)
+    from .turn_lifecycle import TurnCancelled, begin, current_turn
+
+    lifecycle = begin(brain, thread_id, channel, request_id=request_id)
+    phase_token = current_turn.set(lifecycle)
+    lifecycle.change("thinking")
     try:
         if early_voice and not private and not attachments:
             from .config import interaction_settings
@@ -123,17 +134,24 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
 
         if channel == "voice" and (private or requires_local_review(command)):
             reply = ActionResult("Use the dashboard to review approvals or manage credentials.", "failed")
-        elif attachments and private:
-            reply = ActionResult("Use Connections to manage credentials. The files weren’t sent.", "failed")
+        elif private and (attachments or channel != "terminal" or not private_command(text)
+                          or not re.match(r"^(?:keys\s+set|vault\s+)", command, re.I)):
+            reply = ActionResult("Use Connections to manage API keys or local settings to manage your PIN.", "failed")
         elif detail and isinstance(brain.memory, Memory):
             topic, value = detail
-            brain.memory.save_companion_detail(topic, value)
-            if topic in ("goal", "current project"):
-                reply = ActionResult(f"I’ll remember your {topic} — {value}.", "done")
-            elif topic == "name":
-                reply = ActionResult(f"I’ll remember, {value}.", "done")
+            try:
+                brain.memory.save_companion_detail(topic, value, origin=f"chat #{thread_id}")
+            except ValueError as error:
+                reply = ActionResult(str(error), "failed")
             else:
-                reply = ActionResult(f"Got it. I’ve saved your preference for {value}.", "done")
+                if topic == "project":
+                    reply = ActionResult(f"I’ll remember that you’re also working on {value}.", "done")
+                elif topic in ("goal", "current project"):
+                    reply = ActionResult(f"I’ll remember your {topic} — {value}.", "done")
+                elif topic == "name":
+                    reply = ActionResult(f"I’ll remember, {value}.", "done")
+                else:
+                    reply = ActionResult(f"Got it. I’ve saved your preference for {value}.", "done")
         elif attachments:
             reply = action_result(brain.chat(text, attachments=attachments))
         else:
@@ -142,7 +160,7 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
         approval_id = reply.approval_id
         reply = redact_reply(text, reply)
         names = [item["name"] for item in attachments or []] if not private else []
-        turn = {"text": "" if private else text, "reply": reply, "channel": channel,
+        turn = {"text": "" if private else redact_command(text), "reply": reply, "channel": channel,
                 "thread_id": thread_id, "attachment_names": names,
                 "brain_ms": round((time.perf_counter() - _started) * 1000)}
         # Remember the channel so voice-only learning (wake variants,
@@ -165,7 +183,7 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                 _state = _candidate if isinstance(_candidate, dict) else None
             except Exception:
                 _state = None
-            _emotion = emotion_for(text, reply, state=_state)
+            _emotion = "gentle" if outcome in ("failed", "partial") else emotion_for(text, reply, state=_state)
             turn["delivery"] = _emotion
             turn["emotion"] = _emotion
         if outcome:
@@ -183,14 +201,15 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                 try:
                     from .persona import extract_user_facts
 
-                    for fact in extract_user_facts(text):
-                        brain.memory.remember(fact, source=f"chat #{thread_id}", topic="user-profile")
+                    if not detail:
+                        for fact in extract_user_facts(text):
+                            brain.memory.remember(fact, source=f"chat #{thread_id}", topic="user-profile")
                 except Exception:
                     pass
                 from .second_brain import SecondBrain
 
                 sb = getattr(brain, "second_brain", None)
-                if isinstance(sb, SecondBrain):
+                if isinstance(sb, SecondBrain) and not detail:
                     learned = []
                     try:
                         learned = sb.auto_learn_from_turn(text, reply, source=f"chat #{thread_id}")
@@ -211,11 +230,19 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                                 ).start()
                         except Exception:
                             pass
+        lifecycle.change({"failed":"failed", "clarify":"completed", "partial":"failed",
+                          "waiting_approval":"waiting_approval"}.get(outcome, "completed"))
+        turn["turn_id"] = lifecycle.id
         return turn
+    except TurnCancelled:
+        return {"turn_id": lifecycle.id, "thread_id": thread_id, "channel": channel,
+                "text": "" if private else redact_command(text), "reply": "I stopped that request.", "status": "cancelled",
+                "spoken_early": True}
     finally:
+        lifecycle.change("failed")
+        current_turn.reset(phase_token)
         if delivery_stream:
             delivery_stream.finish(None)
         current_speech.reset(speech_token)
+        route_observer.reset(route_token)
         active_thread.reset(token)
-        with _lock:
-            _active_turns -= 1

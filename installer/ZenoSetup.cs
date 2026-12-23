@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 internal static class Setup
 {
-    private const string Version = "0.5.8";
+    private const string Version = "0.6.2";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Zeno";
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Zeno");
     private static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Zeno.lnk");

@@ -48,7 +48,7 @@ class EmotionCueTests(unittest.TestCase):
         self.assertEqual(delivery_for("I'm overwhelmed."), "gentle")
         self.assertEqual(delivery_for("Can you check something?"), "natural")
 
-    def test_persona_prompt_allows_playful_drama_with_limits(self):
+    def test_persona_prompt_keeps_even_tense_replies_polite(self):
         # OpenJarvis/Zoey-style core: helpful, creative, conversational,
         # polite — emotional, never rude (no Ultron villain manner).
         self.assertIn("helpful personal AI assistant", SYSTEM_PROMPT)
@@ -56,8 +56,8 @@ class EmotionCueTests(unittest.TestCase):
         self.assertIn("never be rude", SYSTEM_PROMPT.lower())
         self.assertIn("threatening", SYSTEM_PROMPT.lower())
         self.assertNotIn("address the user as 'sir'", SYSTEM_PROMPT.lower())
-        self.assertIn("exasperated", emotion_instruction("annoyed"))
-        self.assertIn("possessive", emotion_instruction("possessive"))
+        self.assertIn("polite", emotion_instruction("annoyed"))
+        self.assertIn("focus on what they need", emotion_instruction("possessive"))
         self.assertEqual(emotion_instruction("natural"), "")
 
     def test_state_mood_colours_a_plain_turn(self):
@@ -237,7 +237,7 @@ class BrainEmotionIntegrationTests(unittest.TestCase):
 
 
 class GreetingContextTests(unittest.TestCase):
-    def test_repeated_hi_gets_teasing_reply(self):
+    def test_repeated_hi_gets_a_short_acknowledgment(self):
         from zeno.initiative import greeting
         from zeno.memory import Memory
 
@@ -247,7 +247,8 @@ class GreetingContextTests(unittest.TestCase):
                 memory.save_turn("hi", "Good morning. I'm here.", "voice")
                 state = default_state(time.time())
                 out = greeting(memory, state, now=time.time())
-                self.assertIn("Already said hi", out)
+                self.assertIn("here", out)
+                self.assertNotIn("Already said hi", out)
             finally:
                 memory.close()
 

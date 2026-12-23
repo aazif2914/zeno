@@ -12,8 +12,12 @@ app's voice setup.
 """
 from os import environ
 from pathlib import Path
+from importlib.util import find_spec
 from xml.etree import ElementTree
 from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+if find_spec("pytesseract") is None:
+    raise RuntimeError("Install requirements-companion.txt before building the Windows package (pytesseract is required).")
 
 _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
 # Edge TTS is imported lazily inside voice.py, so PyInstaller misses it
@@ -29,9 +33,11 @@ def _safe_collect(pkg: str):
 
 _yt_api_datas, _yt_api_binaries, _yt_api_hidden = _safe_collect("youtube_transcript_api")
 _pypdf_datas, _pypdf_binaries, _pypdf_hidden = _safe_collect("pypdf")
+_espeak_datas, _espeak_binaries, _espeak_hidden = _safe_collect("espeakng_loader")
 
 datas = [
     ("zeno/ui", "zeno/ui"),
+    ("zeno/connect/portal.html", "zeno/connect"),
     ("assets/fonts", "assets/fonts"),
     ("assets/mark.svg", "assets"),
     ("assets/core.svg", "assets"),
@@ -43,26 +49,30 @@ datas = [
     ("zeno/sapi_synth.ps1", "zeno"),
     ("zeno/sapi_worker.ps1", "zeno"),
     ("zeno/sapi_reco.ps1", "zeno"),
+    ("zeno/uia_buttons.ps1", "zeno"),
     ("README.md", "."),
     ("docs/USAGE.md", "docs"),
+    ("docs/connect-protocol.md", "docs"),
 ]
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 datas += collect_data_files('faster_whisper')
+datas += collect_data_files('kokoro_onnx')
 if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
     model_path = Path(model)
     if not (model_path / "LICENSE").is_file() or not (model_path / "am/final.mdl").is_file():
         raise ValueError("The bundled Vosk model requires its files and Apache license.")
     datas.append((str(model_path), "vosk_model"))
-datas += _webview_datas + _edge_datas + _yt_api_datas + _pypdf_datas
+datas += _webview_datas + _edge_datas + _yt_api_datas + _pypdf_datas + _espeak_datas
 hidden = (collect_submodules("zeno")
           + ["pyautogui", "pygetwindow", "PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio",
              "yt_dlp", "discord", "openpyxl", "reportlab", "docx", "pptx"]
-          + _webview_hidden + _edge_hidden + _yt_api_hidden + _pypdf_hidden)
+          + _webview_hidden + _edge_hidden + _yt_api_hidden + _pypdf_hidden + _espeak_hidden)
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    binaries=_webview_binaries + _edge_binaries + _yt_api_binaries + _pypdf_binaries + collect_dynamic_libs("vosk"),
+    binaries=(_webview_binaries + _edge_binaries + _yt_api_binaries + _pypdf_binaries
+              + _espeak_binaries + collect_dynamic_libs("vosk")),
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],

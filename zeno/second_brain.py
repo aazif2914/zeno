@@ -13,6 +13,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+import unicodedata
 
 from .config import DATA_DIR
 
@@ -20,7 +21,18 @@ DOMAINS = (
     "trading", "ecommerce", "marketing", "business", "automation",
     "academics", "admin", "events", "study", "general",
 )
+STATUSES = ("active", "reference", "review", "archived")
+RECALLABLE = ("active", "reference")
+ENTITY_KINDS = ("person", "project", "organization", "concept", "place")
+ENTITY_RELATIONS = ("related_to", "works_on", "part_of", "depends_on", "supports", "located_in")
+
 KINDS = ("strategy", "playbook", "rule", "insight", "sop", "checklist", "policy", "lesson", "note")
+
+
+def requested_note_id(query: str) -> int | None:
+    match = re.match(r"(?i)^using my saved note #(\d{1,18})\b", query.strip())
+    return int(match[1]) if match else None
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -47,6 +59,25 @@ CREATE TABLE IF NOT EXISTS domain_links (
     relation TEXT NOT NULL DEFAULT 'related_to',
     created_at REAL NOT NULL,
     PRIMARY KEY (from_id, to_id, relation)
+);
+CREATE INDEX IF NOT EXISTS idx_domain_links_to ON domain_links(to_id);
+CREATE TABLE IF NOT EXISTS graph_entities (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, normalized TEXT NOT NULL,
+    UNIQUE(kind, normalized)
+);
+CREATE TABLE IF NOT EXISTS graph_assertions (
+    id INTEGER PRIMARY KEY, subject INTEGER NOT NULL, relation TEXT NOT NULL, object INTEGER NOT NULL,
+    note_id INTEGER NOT NULL, UNIQUE(subject, relation, object, note_id)
+);
+CREATE INDEX IF NOT EXISTS idx_graph_evidence ON graph_assertions(note_id);
+CREATE INDEX IF NOT EXISTS idx_graph_subject ON graph_assertions(subject);
+CREATE INDEX IF NOT EXISTS idx_graph_object ON graph_assertions(object);
+CREATE TRIGGER IF NOT EXISTS clean_unused_graph_entities AFTER DELETE ON graph_assertions BEGIN
+    DELETE FROM graph_entities WHERE id IN (OLD.subject, OLD.object)
+      AND NOT EXISTS (SELECT 1 FROM graph_assertions WHERE subject=graph_entities.id OR object=graph_entities.id);
+END;
+CREATE TABLE IF NOT EXISTS note_embeddings (
+    entry_id INTEGER PRIMARY KEY, updated_at REAL NOT NULL, model TEXT NOT NULL, vector BLOB NOT NULL
 );
 """
 
@@ -249,6 +280,8 @@ def _normalize_kind(kind: str) -> str:
 
 
 _CONCEPT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "discount": ("margin", "pricing", "promotion", "bundle"),
+    "prices": ("margin", "pricing", "price"),
     "risk": ("loss", "drawdown", "stop", "stoploss", "position", "sizing"),
     "loss": ("risk", "drawdown", "stop", "stoploss"),
     "stop": ("stoploss", "invalidation", "risk", "exit"),
@@ -306,6 +339,12 @@ def is_domain_query(text: str) -> bool:
     if "brain2" in low or "second brain" in low or "playbook" in low:
         return True
     return bool(detect_domains(low))
+
+
+def _graph_terms(note) -> set[str]:
+    """Use explicit tags and title words, excluding category labels and generic filler."""
+    general = set(DOMAINS) | set(KINDS) | {"auto", "learned", "extracted", "saved", "related"}
+    return set(_keywords(f'{note["title"]} {note["tags"]}')) - general
 
 
 class SecondBrain:
@@ -375,8 +414,8 @@ class SecondBrain:
     def _connect(self):
         with self._lock:
             if self._mem_conn is not None:
-                yield self._mem_conn
-                self._mem_conn.commit()
+                with self._mem_conn:
+                    yield self._mem_conn
                 return
             conn = sqlite3.connect(str(self.db_path), timeout=5.0)
             conn.row_factory = sqlite3.Row
@@ -451,9 +490,14 @@ class SecondBrain:
         source: str = "user",
         confidence: float = 1.0,
         status: str = "active",
+        overwrite: bool = True,
     ) -> int:
+        from .conversation import redact_command
+
         dom = _normalize_domain(domain)
         knd = _normalize_kind(kind)
+        if any(redact_command(value) != value for value in (title, content, tags, source) if value):
+            raise ValueError("Remove credentials or payment card details before saving.")
         clean_title = (title or "").strip()[:180]
         clean_content = (content or "").strip()[:12000]
         if not clean_title or not clean_content:
@@ -468,6 +512,8 @@ class SecondBrain:
                 "SELECT id FROM domain_entries WHERE lower(domain)=? AND lower(title)=?",
                 (dom, clean_title.lower()),
             ).fetchone()
+            if existing and not overwrite:
+                return 0
             if existing:
                 entry_id = int(existing[0])
                 conn.execute(
@@ -500,6 +546,8 @@ class SecondBrain:
         with self._connect() as conn:
             conn.execute("DELETE FROM domain_links WHERE from_id=? OR to_id=?", (eid, eid))
             self._delete_fts(conn, eid)
+            conn.execute("DELETE FROM note_embeddings WHERE entry_id=?", (eid,))
+            conn.execute("DELETE FROM graph_assertions WHERE note_id=?", (eid,))
             cur = conn.execute("DELETE FROM domain_entries WHERE id=?", (eid,))
             return cur.rowcount > 0
 
@@ -521,7 +569,48 @@ class SecondBrain:
             )
         return True
 
-    def neighbors(self, entry_id: int) -> list[dict]:
+    def unlink(self, from_id: int, to_id: int, relation: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM domain_links WHERE from_id=? AND to_id=? AND relation=?",
+                (from_id, to_id, relation),
+            )
+            return cur.rowcount > 0
+
+    def update(self, entry_id: int, *, title: str, content: str, tags: str,
+               domain: str, kind: str, status: str, version: float) -> dict | None:
+        """Edit by ID so renaming or recategorizing never detaches existing links."""
+        from .private_text import mask_secrets
+
+        title, content = title.strip(), content.strip()
+        if not title or not content or len(title) > 180 or len(content) > 12000 or len(tags) > 300:
+            raise ValueError("Enter a title and note within the field limits.")
+        if status not in STATUSES:
+            raise ValueError("Choose a valid note status.")
+        if any(mask_secrets(value) != value for value in (title, content, tags)):
+            raise ValueError("Remove credentials or payment card details before saving.")
+        domain, kind = _normalize_domain(domain), _normalize_kind(kind)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT updated_at FROM domain_entries WHERE id=?", (entry_id,)).fetchone()
+            if current is None:
+                return None
+            if current["updated_at"] != version:
+                raise ValueError("This note changed elsewhere. Reopen it before saving.")
+            duplicate = conn.execute(
+                "SELECT id FROM domain_entries WHERE domain=? AND lower(title)=lower(?) AND id<>?",
+                (domain, title, entry_id),
+            ).fetchone()
+            if duplicate:
+                raise ValueError("A note with that title already exists in this category.")
+            conn.execute(
+                "UPDATE domain_entries SET title=?,content=?,tags=?,domain=?,kind=?,status=?,updated_at=? WHERE id=?",
+                (title, content, tags.strip(), domain, kind, status, time.time(), entry_id),
+            )
+            self._sync_fts(conn, entry_id, domain, title, tags.strip(), content)
+            return dict(conn.execute("SELECT * FROM domain_entries WHERE id=?", (entry_id,)).fetchone())
+
+    def neighbors(self, entry_id: int, *, limit: int = 30) -> list[dict]:
         eid = int(entry_id)
         with self._connect() as conn:
             rows = conn.execute(
@@ -529,24 +618,122 @@ class SecondBrain:
                 "JOIN domain_entries e ON e.id = l.to_id WHERE l.from_id=? "
                 "UNION ALL "
                 "SELECT e.*, l.relation, 'in' AS direction FROM domain_links l "
-                "JOIN domain_entries e ON e.id = l.from_id WHERE l.to_id=?",
-                (eid, eid),
+                "JOIN domain_entries e ON e.id = l.from_id WHERE l.to_id=? "
+                "ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (eid, eid, max(1, min(limit, 100))),
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def list_entries(self, domain: str | None = None, limit: int = 30) -> list[dict]:
+    @staticmethod
+    def _entity(conn, label: str, kind: str) -> int:
+        from .private_text import mask_secrets
+
+        if not isinstance(label, str) or not isinstance(kind, str) or kind not in ENTITY_KINDS:
+            raise ValueError("Choose an entity type and name.")
+        name = " ".join(unicodedata.normalize("NFKC", label).split())
+        if not 1 <= len(name) <= 100 or mask_secrets(name) != name:
+            raise ValueError("Enter an entity name without credentials.")
+        normalized = name.casefold()
+        conn.execute("INSERT OR IGNORE INTO graph_entities(kind,name,normalized) VALUES (?,?,?)",
+                     (kind, name, normalized))
+        return conn.execute("SELECT id FROM graph_entities WHERE kind=? AND normalized=?",
+                            (kind, normalized)).fetchone()[0]
+
+    def add_assertion(self, note_id: int, subject: str, subject_kind: str, relation: str,
+                      object_name: str, object_kind: str) -> None:
+        if relation not in ENTITY_RELATIONS:
+            raise ValueError("Choose a relationship.")
+        with self._connect() as conn:
+            if conn.execute("SELECT 1 FROM domain_entries WHERE id=?", (note_id,)).fetchone() is None:
+                raise ValueError("Choose an existing note as evidence.")
+            start = self._entity(conn, subject, subject_kind)
+            end = self._entity(conn, object_name, object_kind)
+            if start == end:
+                raise ValueError("Choose two different entities.")
+            conn.execute("INSERT OR IGNORE INTO graph_assertions(subject,relation,object,note_id) VALUES (?,?,?,?)",
+                         (start, relation, end, note_id))
+
+    def remove_assertion(self, note_id: int, assertion_id: int) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("DELETE FROM graph_assertions WHERE id=? AND note_id=?",
+                               (assertion_id, note_id))
+            return bool(row.rowcount)
+
+    @staticmethod
+    def _assertions(conn, note_id):
+        return [dict(row) for row in conn.execute(
+            """SELECT a.id, a.relation, a.note_id, s.name AS subject, s.kind AS subject_kind,
+                      o.name AS object, o.kind AS object_kind
+               FROM graph_assertions a JOIN graph_entities s ON a.subject=s.id
+               JOIN graph_entities o ON a.object=o.id
+               WHERE a.note_id=? ORDER BY a.id DESC LIMIT 30""", (note_id,),
+        )]
+
+    def graph(self, *, domain: str | None = None, query: str = "", focus: int | None = None,
+              status: str | None = None) -> dict | None:
+        """Return a bounded graph plus a separate set of explainable link suggestions."""
+        note = None
+        if focus is not None:
+            note = self.get(focus)
+            if note is None:
+                return None
+            nearby = self.neighbors(focus, limit=18)
+            entries = {item["id"]: item for item in nearby}
+            entries = {focus: note} | entries
+        else:
+            matches = (self.recall(query, domain=domain, limit=40, status=status) if query
+                       else self.list_entries(domain, limit=24, status=status))
+            entries = {item["id"]: item for item in matches[:24]}
+        ids = tuple(entries)
+        with self._connect() as conn:
+            edges = []
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                rows = conn.execute(
+                    f"SELECT from_id, to_id, relation FROM domain_links "
+                    f"WHERE from_id IN ({marks}) AND to_id IN ({marks}) "
+                    "ORDER BY created_at DESC, from_id, to_id, relation LIMIT 100", (*ids, *ids),
+                )
+                edges = [dict(row) for row in rows]
+            suggestions = []
+            if focus is not None and note["status"] == "active":
+                rows = conn.execute(
+                    """SELECT id, title, tags, kind, domain, updated_at FROM domain_entries
+                       WHERE id<>? AND status='active' AND source<>'framework-template'
+                         AND NOT EXISTS (
+                            SELECT 1 FROM domain_links l
+                            WHERE (l.from_id=? AND l.to_id=domain_entries.id)
+                               OR (l.to_id=? AND l.from_id=domain_entries.id)
+                         )
+                       ORDER BY updated_at DESC LIMIT 250""", (focus, focus, focus),
+                )
+                source_terms = _graph_terms(note)
+                ranked = []
+                for row in rows:
+                    common = source_terms & _graph_terms(row)
+                    if len(common) >= 2:
+                        ranked.append((len(common), row["updated_at"], dict(row), sorted(common)[:5]))
+                ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                suggestions = [{"id": row["id"], "title": row["title"], "domain": row["domain"],
+                                "terms": terms} for _, _, row, terms in ranked[:6]]
+            assertions = self._assertions(conn, focus) if focus is not None else []
+        return {"focus": focus, "preview": note["content"][:280] if note else "", "entities": assertions, "nodes": [
+            {key: entry[key] for key in ("id", "title", "kind", "domain", "status", "source")}
+            for entry in entries.values()], "edges": edges, "suggestions": suggestions}
+
+    def list_entries(self, domain: str | None = None, limit: int = 30, *, status: str | None = None) -> list[dict]:
         lim = max(1, min(200, int(limit)))
         with self._connect() as conn:
             if domain:
                 dom = _normalize_domain(domain)
                 rows = conn.execute(
-                    "SELECT * FROM domain_entries WHERE domain=? ORDER BY updated_at DESC LIMIT ?",
-                    (dom, lim),
+                    "SELECT * FROM domain_entries WHERE domain=? AND (? IS NULL OR status=?) ORDER BY updated_at DESC LIMIT ?",
+                    (dom, status, status, lim),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM domain_entries ORDER BY updated_at DESC LIMIT ?",
-                    (lim,),
+                    "SELECT * FROM domain_entries WHERE ? IS NULL OR status=? ORDER BY updated_at DESC LIMIT ?",
+                    (status, status, lim),
                 ).fetchall()
         return [dict(r) for r in rows]
 
@@ -590,8 +777,10 @@ class SecondBrain:
         domain: str | None = None,
         preferred_domains: tuple[str, ...] | list[str] = (),
         limit: int = 6,
+        status: str | None = "recallable",
     ) -> list[dict]:
         q_terms, syn_terms = _expand_terms(_keywords(query))
+        title_query = " ".join(q_terms)
         all_fts_terms = (q_terms + syn_terms)[:12]
         matched_domains = [_normalize_domain(domain)] if domain else detect_domains(query)
         preferred = {_normalize_domain(d) for d in preferred_domains or ()}
@@ -601,27 +790,26 @@ class SecondBrain:
                 fts_q = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in all_fts_terms)
                 try:
                     fts_rows = conn.execute(
-                        "SELECT entry_id FROM domain_entries_fts WHERE domain_entries_fts MATCH ? "
-                        "ORDER BY bm25(domain_entries_fts) LIMIT 80",
-                        (fts_q,),
+                        "SELECT f.entry_id FROM domain_entries_fts f JOIN domain_entries e ON e.id=f.entry_id "
+                        "WHERE domain_entries_fts MATCH ? AND (? IS NULL OR e.status=? OR (?='recallable' AND e.status IN ('active','reference'))) "
+                        "AND (? IS NULL OR e.domain=?) ORDER BY bm25(domain_entries_fts) LIMIT 80",
+                        (fts_q, status, status, status, matched_domains[0] if domain else None,
+                         matched_domains[0] if domain else None),
                     ).fetchall()
                     fts_ids = [int(r[0]) for r in fts_rows]
                 except sqlite3.OperationalError:
                     fts_ids = []
-            if domain:
-                rows = conn.execute(
-                    "SELECT * FROM domain_entries WHERE domain=? ORDER BY updated_at DESC LIMIT 200",
-                    (_normalize_domain(domain),),
-                ).fetchall()
-            elif fts_ids:
+            if fts_ids:
                 placeholders = ",".join("?" for _ in fts_ids)
                 rows = conn.execute(
                     f"SELECT * FROM domain_entries WHERE id IN ({placeholders})",
                     tuple(fts_ids),
                 ).fetchall()
             else:
+                category = matched_domains[0] if domain else None
                 rows = conn.execute(
-                    "SELECT * FROM domain_entries ORDER BY updated_at DESC LIMIT 300"
+                    "SELECT * FROM domain_entries WHERE (? IS NULL OR status=? OR (?='recallable' AND status IN ('active','reference'))) AND (? IS NULL OR domain=?) "
+                    "ORDER BY updated_at DESC LIMIT 300", (status, status, status, category, category),
                 ).fetchall()
         fts_bonus = {eid: max(0.5, 2.5 - idx * 0.08) for idx, eid in enumerate(fts_ids)}
         scored: list[tuple[float, dict]] = []
@@ -630,7 +818,12 @@ class SecondBrain:
             title = str(item["title"]).lower()
             tags = str(item["tags"]).lower()
             body = str(item["content"]).lower()
+            evidence = any(t in title or t in tags or t in body for t in all_fts_terms)
+            if all_fts_terms and not evidence:
+                continue
             score = fts_bonus.get(int(item["id"]), 0.0)
+            if title_query and title_query == " ".join(_keywords(title)):
+                score += 12.0
             if item["domain"] in matched_domains:
                 score += 2.0
             if item["domain"] in preferred:
@@ -655,7 +848,102 @@ class SecondBrain:
                 item["score"] = round(score, 2)
                 scored.append((score, item))
         scored.sort(key=lambda pair: (pair[0], pair[1]["updated_at"]), reverse=True)
-        return [item for _, item in scored[: max(1, min(20, int(limit)))]]
+        return [item for _, item in scored[: max(1, min(40, int(limit)))]]
+
+    def use_semantic_chat(self) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='semantic_chat'").fetchone()
+            return bool(row and row["value"] == "1")
+
+    def set_semantic_chat(self, enabled: bool) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('semantic_chat',?)",
+                         ("1" if enabled else "0",))
+
+    def embedding_status(self) -> dict:
+        from .memory_search import EMBEDDING_MODEL, INDEX_LIMIT
+
+        with self._connect() as conn:
+            eligible = conn.execute("SELECT COUNT(*) FROM domain_entries WHERE status='active'").fetchone()[0]
+            indexed = conn.execute(
+                "SELECT COUNT(*) FROM note_embeddings v JOIN domain_entries n ON n.id=v.entry_id "
+                "WHERE n.status='active' AND n.updated_at=v.updated_at AND v.model=?", (EMBEDDING_MODEL,),
+            ).fetchone()[0]
+        return {"model": EMBEDDING_MODEL, "indexed": indexed, "eligible": eligible, "limit": INDEX_LIMIT}
+
+    def reindex_embeddings(self) -> int:
+        """Index a small explicit batch. Ollama is loopback only and no model is pulled."""
+        from .memory_search import BATCH_SIZE, EMBEDDING_MODEL, INDEX_LIMIT, local_embeddings, pack
+
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """WITH eligible AS (
+                        SELECT * FROM domain_entries WHERE status='active'
+                        ORDER BY updated_at DESC,id DESC LIMIT ?
+                    )
+                    SELECT e.* FROM eligible e LEFT JOIN note_embeddings v ON v.entry_id=e.id
+                    WHERE v.entry_id IS NULL OR v.updated_at<>e.updated_at OR v.model<>?
+                    ORDER BY e.updated_at DESC,e.id DESC LIMIT ?""", (INDEX_LIMIT, EMBEDDING_MODEL, BATCH_SIZE),
+                ).fetchall()
+        if not rows:
+            return 0
+        vectors = local_embeddings([f"{row['title']}\n{row['tags']}\n{row['content']}" for row in rows], timeout=35)
+        count = 0
+        with self._connect() as conn:
+            for row, vector in zip(rows, vectors):
+                saved = conn.execute(
+                    "INSERT OR REPLACE INTO note_embeddings "
+                    "SELECT id,updated_at,?,? FROM domain_entries WHERE id=? AND updated_at=? AND status='active'",
+                    (EMBEDDING_MODEL, pack(vector), row["id"], row["updated_at"]),
+                )
+                count += saved.rowcount
+            conn.execute(
+                "DELETE FROM note_embeddings WHERE entry_id NOT IN (SELECT id FROM domain_entries "
+                "WHERE status='active' ORDER BY updated_at DESC,id DESC LIMIT ?)", (INDEX_LIMIT,),
+            )
+        return count
+
+    def hybrid_recall(self, query: str, *, domain=None, status="active", limit=20,
+                      preferred_domains=()) -> tuple[list[dict], bool]:
+        from .memory_search import EMBEDDING_MODEL, INDEX_LIMIT, cosine, fuse_rankings, local_embeddings
+        from .private_text import mask_secrets
+        import requests
+
+        lexical = self.recall(query, domain=domain, status=status, limit=limit,
+                              preferred_domains=preferred_domains)
+        if not query.strip() or status not in ("active", "recallable", None) or mask_secrets(query) != query:
+            return lexical, False
+        category = _normalize_domain(domain) if domain else None
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT v.entry_id, v.vector, v.updated_at FROM note_embeddings v JOIN domain_entries e ON v.entry_id=e.id
+                   WHERE e.status='active' AND e.updated_at=v.updated_at AND v.model=?
+                     AND (? IS NULL OR e.domain=?) ORDER BY e.updated_at DESC LIMIT ?""",
+                (EMBEDDING_MODEL, category, category, INDEX_LIMIT),
+            ).fetchall()
+        if not rows:
+            return lexical, False
+        try:
+            vector, = local_embeddings([query], timeout=4)
+        except (requests.RequestException, ValueError, TypeError):
+            return lexical, False
+        ranking = sorted(((cosine(vector, row["vector"]), row["entry_id"]) for row in rows), reverse=True)
+        semantic_ids = [eid for score, eid in ranking if score >= .36]
+        ids = fuse_rankings([item["id"] for item in lexical], semantic_ids)
+        lexical_revisions = {item["id"]: item["updated_at"] for item in lexical}
+        semantic_matches = set(semantic_ids)
+        semantic_revisions = {row["entry_id"]: row["updated_at"] for row in rows if row["entry_id"] in semantic_matches}
+        hits = []
+        for eid in ids:
+            item = self.get(eid)
+            if item and item["updated_at"] in (lexical_revisions.get(eid), semantic_revisions.get(eid)) and (
+                    status is None or item["status"] == status
+                    or (status == "recallable" and item["status"] in RECALLABLE)):
+                hits.append(item)
+                if len(hits) >= limit:
+                    break
+        return hits, True
 
     def context_for(
         self,
@@ -664,19 +952,50 @@ class SecondBrain:
         preferred_domains: tuple[str, ...] | list[str] = (),
         limit: int = 4,
     ) -> list[dict]:
-        """Return grounded source dicts for Brain.chat() when query fits Brain 2."""
-        if not is_domain_query(query):
-            return []
-        hits = self.recall(query, preferred_domains=preferred_domains, limit=limit)
+        """Ground domain questions, named notes, and opted-in semantic queries."""
+        note_ref = requested_note_id(query)
+        if note_ref is not None:
+            note = self.get(note_ref)
+            hits = [note] if note is not None and note["status"] in RECALLABLE else []
+        else:
+            domain_query = is_domain_query(query)
+            use_semantics = self.use_semantic_chat()
+            if use_semantics and _keywords(query):
+                hits, _ = self.hybrid_recall(query, status="recallable" if domain_query else "active",
+                                             preferred_domains=preferred_domains, limit=limit)
+            elif domain_query:
+                hits = self.recall(query, preferred_domains=preferred_domains, limit=limit)
+            else:
+                phrase = " ".join(_keywords(query))
+                if not phrase:
+                    return []
+                candidates = self.recall(query, status="active", limit=40)
+                hits = []
+                for item in candidates:
+                    title = " ".join(_keywords(item["title"]))
+                    if title and f" {title} " in f" {phrase} ":
+                        hits.append(item)
+                        if len(hits) == limit:
+                            break
         if not hits:
             return []
         sources: list[dict] = []
         for item in hits:
             text = f"[{item['domain']}/{item['kind']}] {item['title']}: {item['content'][:900]}"
-            linked = self.neighbors(int(item["id"]))[:2]
+            linked = [
+                n for n in self.neighbors(item["id"])
+                if n["status"] in RECALLABLE and n["relation"] in
+                ("related_to", "supports", "depends_on", "part_of", "contrasts_with")
+            ][:2]
             if linked:
                 links_txt = ", ".join(f"{n['title']} ({n['relation']})" for n in linked)
                 text += f"\nLinked: {links_txt}"
+            with self._connect() as conn:
+                assertions = self._assertions(conn, item["id"])[:3]
+            if assertions:
+                edges = [f"{edge['subject']} {edge['relation'].replace('_', ' ')} {edge['object']}"
+                         for edge in assertions]
+                text += "\nReviewed relationships: " + "; ".join(edges)
             sources.append({
                 "text": text,
                 "source": f"second-brain:{item['domain']}#{item['id']}",
@@ -739,8 +1058,7 @@ class SecondBrain:
         """Automatically grow the Second Brain from substantive domain chats.
 
         Captures strategies, rules, insights, metrics, decisions, SOPs, study
-        notes, and school policies mentioned in normal conversation, links them
-        to the newest related entry in the same domain, and skips secrets,
+        notes, and school policies mentioned in normal conversation, and skips secrets,
         greetings, fragments, and pure questions.
         """
         raw = " ".join((user_text or "").split()).strip()
@@ -792,8 +1110,6 @@ class SecondBrain:
         if not title:
             return []
         tags = ",".join(dict.fromkeys(["auto-learned", dom, kind, *_keywords(raw)[:4]]))
-        existing_same = self.list_entries(domain=dom, limit=1)
-        prev_id = int(existing_same[0]["id"]) if existing_same else 0
         entry_id = self.save(
             domain=dom,
             kind=kind,
@@ -803,9 +1119,10 @@ class SecondBrain:
             source=str(source or "chat")[:120],
             confidence=0.85,
             status="active",
+            overwrite=False,
         )
-        if prev_id and prev_id != entry_id:
-            self.link(prev_id, entry_id, "evolved_into")
+        if not entry_id:
+            return []
         return [{"id": entry_id, "domain": dom, "kind": kind, "title": title[0].upper() + title[1:]}]
 
     def ai_extract_from_turn(
@@ -826,12 +1143,9 @@ class SecondBrain:
         r_clean = " ".join((reply or "").split()).strip()
         if len(u_clean) < 28:
             return []
-        try:
-            from .private_text import mask_secrets
-            if mask_secrets(u_clean) != u_clean:
-                return []
-        except Exception:
-            pass
+        from .private_text import mask_secrets
+        if mask_secrets(u_clean) != u_clean or mask_secrets(r_clean) != r_clean:
+            return []
         if call_fn is None:
             def _default_call(prompt_text: str) -> str:
                 from .providers.router import call_brain
@@ -867,14 +1181,14 @@ class SecondBrain:
                 continue
             title = str(item.get("title") or "").strip()[:120]
             content = str(item.get("content") or "").strip()[:2000]
-            if not title or len(content) < 12:
+            if not title or len(content) < 12 or any(mask_secrets(value) != value for value in (title, content)):
                 continue
             dom = _normalize_domain(str(item.get("domain") or "general"))
             kind = _normalize_kind(str(item.get("kind") or "insight"))
             tags_raw = str(item.get("tags") or "")
             tags = ",".join(dict.fromkeys(["auto-learned", "ai-extracted", dom, *[t.strip().lower() for t in tags_raw.split(",") if t.strip()][:5]]))
-            existing_same = self.list_entries(domain=dom, limit=1)
-            prev_id = int(existing_same[0]["id"]) if existing_same else 0
+            if mask_secrets(tags_raw) != tags_raw:
+                continue
             eid = self.save(
                 domain=dom,
                 kind=kind,
@@ -883,10 +1197,11 @@ class SecondBrain:
                 tags=tags,
                 source=str(source or "chat-ai")[:120],
                 confidence=0.80,
-                status="active",
+                status="review",
+                overwrite=False,
             )
-            if prev_id and prev_id != eid:
-                self.link(prev_id, eid, "related_to")
+            if not eid:
+                continue
             saved.append({"id": eid, "domain": dom, "kind": kind, "title": title})
         return saved
 

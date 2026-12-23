@@ -4,6 +4,8 @@ from __future__ import annotations
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 _reply_deadline = ContextVar("reply_deadline", default=None)
 
@@ -50,6 +52,17 @@ def cleanup_timeout(default: float) -> float:
     return min(default, 1) if _reply_deadline.get() is not None else default
 
 
+def retry_after_seconds(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        try:
+            return (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+
 
 class ProviderError(RuntimeError):
     def __init__(self, kind: str, message: str, retry_after_s: float | None = None):
@@ -82,6 +95,8 @@ reply_text_sink = ContextVar("reply_text_sink", default=None)
 
 def collect_reply(chunks, model: str, via: str) -> dict:
     """Retain a partial stream if it disconnects so another route cannot repeat it."""
+    from ..turn_lifecycle import TurnCancelled
+
     fragments = []
     sink = reply_text_sink.get()
     interrupted = False
@@ -92,6 +107,8 @@ def collect_reply(chunks, model: str, via: str) -> dict:
             fragments.append(chunk)
             if sink:
                 sink(chunk)
+    except TurnCancelled:
+        raise
     except Exception:
         if not "".join(fragments).strip():
             raise

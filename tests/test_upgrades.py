@@ -57,6 +57,16 @@ class BrokerTests(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertEqual(r["environment"], "paper")
         self.assertIn("paper-api.alpaca.markets", post.call_args.args[0])
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
+
+    def test_legacy_live_account_cannot_read_or_place_orders(self):
+        with patch("zeno.broker._cfg", return_value={"key": "k", "secret": "s", "paper": False}), \
+             patch("zeno.broker.requests.get") as get, patch("zeno.broker.requests.post") as post:
+            self.assertTrue(broker.broker_status()["blocked"])
+            self.assertFalse(broker.test_broker_connection()["ok"])
+            self.assertFalse(broker.place_order("AAPL", 1, "buy")["ok"])
+        get.assert_not_called()
+        post.assert_not_called()
 
 
 class PriceExtractionTests(unittest.TestCase):

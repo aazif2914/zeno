@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from math import isfinite
 
 import requests
 
@@ -15,10 +16,14 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (ZENO company mode)"}
 
 
 def profit(cost: float, price: float, fees: float = 0.0, shipping: float = 0.0) -> dict:
+    if not all(isfinite(value) and value >= 0 for value in (cost, price, fees, shipping)):
+        raise ValueError("Enter finite, nonnegative amounts for price, cost, fees and shipping.")
     margin = price - cost - fees - shipping
     pct = (margin / price * 100) if price else 0.0
     markup = (margin / cost * 100) if cost else 0.0
     breakeven = cost + fees + shipping
+    if not all(map(isfinite, (margin, pct, markup, breakeven))):
+        raise ValueError("The calculated margin exceeds the supported range.")
     return {"cost": cost, "price": price, "fees": fees, "shipping": shipping,
             "margin": round(margin, 2), "margin_pct": round(pct, 1),
             "markup_pct": round(markup, 1), "breakeven_price": round(breakeven, 2)}
@@ -48,7 +53,7 @@ def test_store_connection() -> dict:
     return {"ok": False, "detail": "Unverified · WooCommerce product access failed."}
 
 
-def woo_request(path: str, method: str = "GET", payload: dict | None = None) -> dict:
+def woo_request(path: str, method: str = "GET", payload: dict | None = None) -> dict | list:
     store = _store_cfg()
     site = (store.get("site_url") or "").rstrip("/")
     ck, cs = store.get("consumer_key") or "", store.get("consumer_secret") or ""
@@ -58,17 +63,18 @@ def woo_request(path: str, method: str = "GET", payload: dict | None = None) -> 
     url = f"{site}/wp-json/wc/v3/{path.lstrip('/')}"
     r = requests.request(method, url, auth=(ck, cs), json=payload, timeout=30)
     if r.status_code >= 400:
-        raise RuntimeError(f"WooCommerce HTTP {r.status_code}: {r.text[:300]}")
+        raise RuntimeError(f"WooCommerce returned HTTP {r.status_code}.")
     return r.json()
 
 
 def store_status() -> dict:
     orders = woo_request("orders?per_page=10&status=processing")
-    low = woo_request("products?per_page=20&stock_status=lowstock")
-    return {"open_orders": len(orders) if isinstance(orders, list) else 0,
-            "low_stock": len(low) if isinstance(low, list) else 0,
-            "orders": orders if isinstance(orders, list) else [],
-            "low_stock_items": low if isinstance(low, list) else []}
+    unavailable = woo_request("products?per_page=20&stock_status=outofstock")
+    if not isinstance(orders, list) or not isinstance(unavailable, list) or not all(
+        isinstance(row, dict) for row in [*orders, *unavailable]
+    ):
+        raise ValueError("WooCommerce returned an unexpected response.")
+    return {"open_orders": len(orders), "out_of_stock": len(unavailable), "orders": orders}
 
 
 def _extract_price(html: str) -> float | None:

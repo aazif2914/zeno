@@ -18,3 +18,14 @@ their public HTTP interfaces; it does not redistribute their code.
 Trademarks: "ZENO" here refers to this project. Product names of
 providers (Claude, Gemini, OpenAI, WooCommerce, YouTube, Instagram) belong to
 their owners and are used only descriptively.
+
+## Zeno Connect gateway (2026-12-22)
+
+`zeno/connect/` is an original, clean-room implementation built to the
+Connect protocol spec documented from behavioral analysis of the reference
+Brahma Connect system (source-available, TiTech Prabha Solutions — no code
+from that project is included, copied, or redistributed here; only its
+public message shapes, command catalog, and group-chat policy concepts were
+reimplemented in original code). Pairing, registry storage, capability
+policy, and transport follow this project's existing `phone_companion.py`
+discipline (stdlib only, digest-only tokens, single-use codes).

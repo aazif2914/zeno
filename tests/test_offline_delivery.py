@@ -1,7 +1,13 @@
 import threading
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from zeno import config
+from zeno.brain import Brain
+from zeno.conversation import run_turn
+from zeno.memory import Memory
 from zeno.private_text import mask_secrets
 from zeno.providers import router
 from zeno.providers.base import ProviderError, collect_reply, reply_text_sink
@@ -9,6 +15,38 @@ from zeno.speech_stream import EarlySpeech
 
 
 class OfflineDeliveryTests(unittest.TestCase):
+    def test_brief_ollama_paths_for_short_voice_and_text_questions(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+             patch.object(config, "CONFIG_DIR", Path(tmp) / "config"), \
+             patch.object(router, "call_ollama", return_value={"content": "The moon reflects sunlight."}) as local, \
+             patch.object(router, "call_direct") as direct, patch.object(router, "call_service") as service:
+            config.set_interaction({"local_only": True})
+            memory = Memory(Path(tmp) / "test.db")
+            brain = Brain(memory)
+            try:
+                run_turn(brain, "Why does the moon shine?", "voice")
+                self.assertEqual(local.call_args.kwargs, {"brief_voice": True})
+                self.assertIn("Answer directly", local.call_args.args[1])
+                run_turn(brain, "Where does that come from?", "voice")
+                self.assertEqual(local.call_args.kwargs, {"brief_voice": True})
+                self.assertTrue(local.call_args.args[0].endswith("Current request: Where does that come from?"))
+                self.assertIn("The moon reflects sunlight.", local.call_args.args[0])
+                run_turn(brain, "Explain in detail why the moon shines.", "voice")
+                self.assertEqual(local.call_args.kwargs, {})
+                run_turn(brain, "How do I make tea?", "voice")
+                self.assertEqual(local.call_args.kwargs, {})
+                run_turn(brain, "Why does the moon shine?", "text")
+                self.assertTrue(local.call_args.kwargs["brief_text"])
+                self.assertEqual(local.call_args.args[0], "Why does the moon shine?")
+                self.assertIn("at most two short sentences", local.call_args.args[1])
+                run_turn(brain, "Explain in detail why the moon shines.", "text")
+                self.assertEqual(local.call_args.kwargs, {})
+                direct.assert_not_called()
+                service.assert_not_called()
+            finally:
+                brain.second_brain.close()
+                memory.close()
+
     def test_auto_uses_local_after_the_cloud_routes_fail(self):
         offline = {"content": "Hello from Zeno.", "model": "qwen3.5:0.8b", "via": "ollama-local"}
         with patch.object(router, "resolve_key", return_value=""), \

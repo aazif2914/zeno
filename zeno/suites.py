@@ -14,6 +14,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import date
+from math import isfinite
 from pathlib import Path
 
 from .config import DATA_DIR
@@ -108,15 +109,17 @@ def position_size(
     rpct = float(risk_pct)
     ep = float(entry)
     sp = float(stop)
-    if acct <= 0 or rpct <= 0 or rpct > 100:
-        return {"ok": False, "detail": "Account must be > 0 and risk % must be between 0 and 100."}
+    if not all(map(isfinite, (acct, rpct, ep, sp))) or min(acct, rpct, ep, sp) <= 0 or rpct > 100:
+        return {"ok": False, "detail": "Enter positive, finite values and a risk percentage no greater than 100."}
     stop_dist = abs(ep - sp)
     if stop_dist <= 0:
         return {"ok": False, "detail": "Entry and stop price must be different."}
     risk_amount = acct * (rpct / 100.0)
     qty = risk_amount / stop_dist
     notional = qty * ep
-    stop_pct = (stop_dist / ep * 100.0) if ep else 0.0
+    stop_pct = stop_dist / ep * 100.0
+    if not all(map(isfinite, (qty, notional, stop_pct))):
+        return {"ok": False, "detail": "The calculated size exceeds the supported range."}
     out = {
         "ok": True,
         "side": "long" if ep > sp else "short",
@@ -130,12 +133,17 @@ def position_size(
         "units": round(qty, 6),
         "position_value": round(notional, 2),
     }
-    if target is not None and float(target) > 0:
+    if target is not None:
         tp = float(target)
-        reward_dist = abs(tp - ep)
+        reward_dist = tp - ep if ep > sp else ep - tp
+        if not isfinite(tp) or tp <= 0 or reward_dist <= 0:
+            return {"ok": False, "detail": "Target must be above entry for a long plan or below entry for a short plan."}
+        reward_amount, ratio = reward_dist * qty, reward_dist / stop_dist
+        if not all(map(isfinite, (reward_amount, ratio))):
+            return {"ok": False, "detail": "The calculated reward exceeds the supported range."}
         out["target"] = tp
-        out["reward_amount"] = round(reward_dist * qty, 2)
-        out["risk_reward"] = round(reward_dist / stop_dist, 2)
+        out["reward_amount"] = round(reward_amount, 2)
+        out["risk_reward"] = round(ratio, 2)
     return out
 
 
@@ -161,10 +169,9 @@ def draft_circular(
 
 def draft_lesson_plan(subject: str, topic: str, grade: str, duration_min: int = 45) -> str:
     mins = max(15, min(180, int(duration_min or 45)))
-    intro = max(5, mins // 9)
-    core = max(10, mins // 3)
-    practice = max(10, mins // 3)
-    wrap = max(5, mins - intro - core - practice)
+    intro = max(2, mins // 9)
+    core = practice = mins // 3
+    wrap = mins - intro - core - practice
     return (
         f"LESSON PLAN — {subject.strip()}: {topic.strip()} (Grade {grade.strip()})\n"
         f"Duration: {mins} minutes\n\n"
@@ -182,22 +189,28 @@ def draft_lesson_plan(subject: str, topic: str, grade: str, duration_min: int = 
 def attendance_summary(records_text: str) -> dict:
     """Summarize CSV lines `Name,Status` (present/absent/late) without inventing data."""
     rows = list(csv.reader(io.StringIO((records_text or "").replace(";", "\n"))))
-    present = absent = late = 0
+    present = absent = late = ignored = 0
     absent_names: list[str] = []
     for row in rows:
         if len(row) < 2:
+            if any(row):
+                ignored += 1
             continue
         name = row[0].strip()
         status = row[1].strip().lower()
-        if not name or name.lower() in ("name", "student"):
+        if name.lower() in ("name", "student") and status in ("status", "attendance"):
             continue
-        if status in ("p", "present"):
+        if not name:
+            ignored += 1
+        elif status in ("p", "present"):
             present += 1
         elif status in ("a", "absent"):
             absent += 1
             absent_names.append(name)
         elif status in ("l", "late"):
             late += 1
+        else:
+            ignored += 1
     total = present + absent + late
     if total == 0:
         return {"ok": False, "detail": "No valid rows found. Format: Name,P|A|L per line or separated by ';'."}
@@ -209,6 +222,7 @@ def attendance_summary(records_text: str) -> dict:
         "absent": absent,
         "late": late,
         "attendance_pct": pct,
+        "ignored": ignored,
         "absent_names": absent_names,
     }
 
@@ -296,11 +310,14 @@ class WorkspaceSuite:
         st = (stage or "lead").strip().lower()
         if st not in DEAL_STAGES:
             st = "lead"
+        amount = float(value or 0)
+        if not isfinite(amount) or amount < 0:
+            raise ValueError("Estimated value must be a finite, nonnegative amount.")
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO deals(name, company, stage, value, next_action, due_date, notes, updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?)",
-                (clean_name, (company or "").strip()[:120], st, max(0.0, float(value or 0)),
+                (clean_name, (company or "").strip()[:120], st, amount,
                  (next_action or "").strip()[:240], (due_date or "").strip()[:20],
                  (notes or "").strip()[:600], time.time()),
             )
@@ -343,17 +360,18 @@ class WorkspaceSuite:
         return [dict(r) for r in rows]
 
     def deal_summary(self) -> dict:
-        deals = self.deal_list(limit=200)
+        with self._connect() as conn:
+            stages = conn.execute("SELECT stage, COUNT(*) AS count, SUM(value) AS value FROM deals GROUP BY stage").fetchall()
         by_stage = {s: 0 for s in DEAL_STAGES}
         open_value = won_value = 0.0
-        for d in deals:
-            by_stage[d["stage"]] = by_stage.get(d["stage"], 0) + 1
+        for d in stages:
+            by_stage[d["stage"]] = d["count"]
             if d["stage"] == "won":
                 won_value += float(d["value"])
             elif d["stage"] != "lost":
                 open_value += float(d["value"])
         return {
-            "total": len(deals),
+            "total": sum(by_stage.values()),
             "by_stage": by_stage,
             "open_value": round(open_value, 2),
             "won_value": round(won_value, 2),
@@ -378,8 +396,11 @@ class WorkspaceSuite:
         sd = (side or "").strip().lower()
         if not sym or sd not in ("long", "short"):
             raise ValueError("Provide a symbol and side (long or short).")
-        if float(entry) <= 0 or float(qty) <= 0:
-            raise ValueError("Entry price and quantity must be positive.")
+        prices = [float(entry), float(stop), float(qty)]
+        if target is not None:
+            prices.append(float(target))
+        if not all(isfinite(value) and value > 0 for value in prices):
+            raise ValueError("Prices and quantity must be positive, finite numbers.")
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO trade_journal(symbol, side, entry, stop, target, qty, strategy, notes, created_at) "
@@ -391,16 +412,24 @@ class WorkspaceSuite:
 
     def journal_close(self, trade_id: int, exit_price: float) -> dict | None:
         xp = float(exit_price)
+        if not isfinite(xp) or xp <= 0:
+            raise ValueError("Exit price must be a positive, finite number.")
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM trade_journal WHERE id=?", (int(trade_id),)).fetchone()
             if not row:
                 return None
+            if row["status"] != "open":
+                raise ValueError("This journal entry is already closed.")
             sign = 1.0 if row["side"] == "long" else -1.0
             pnl = round((xp - float(row["entry"])) * float(row["qty"]) * sign, 4)
-            conn.execute(
-                "UPDATE trade_journal SET status='closed', exit_price=?, pnl=?, closed_at=? WHERE id=?",
+            if not isfinite(pnl):
+                raise ValueError("The calculated PnL exceeds the supported range.")
+            updated_count = conn.execute(
+                "UPDATE trade_journal SET status='closed', exit_price=?, pnl=?, closed_at=? WHERE id=? AND status='open'",
                 (xp, pnl, time.time(), int(trade_id)),
-            )
+            ).rowcount
+            if not updated_count:
+                raise ValueError("This journal entry is already closed.")
             updated = conn.execute("SELECT * FROM trade_journal WHERE id=?", (int(trade_id),)).fetchone()
             return dict(updated) if updated else None
 
@@ -420,20 +449,25 @@ class WorkspaceSuite:
         return [dict(r) for r in rows]
 
     def journal_stats(self) -> dict:
-        trades = self.journal_list(limit=200)
-        closed = [t for t in trades if t["status"] == "closed" and t["pnl"] is not None]
-        wins = [t for t in closed if float(t["pnl"]) > 0]
-        losses = [t for t in closed if float(t["pnl"]) < 0]
-        gross_win = sum(float(t["pnl"]) for t in wins)
-        gross_loss = abs(sum(float(t["pnl"]) for t in losses))
-        net = sum(float(t["pnl"]) for t in closed)
+        with self._connect() as conn:
+            stats = conn.execute("""
+                SELECT COUNT(*) AS total,
+                    COUNT(CASE WHEN status='open' THEN 1 END) AS open_count,
+                    COUNT(CASE WHEN status='closed' AND pnl IS NOT NULL THEN 1 END) AS closed_count,
+                    COUNT(CASE WHEN status='closed' AND pnl > 0 THEN 1 END) AS wins,
+                    SUM(CASE WHEN status='closed' AND pnl > 0 THEN pnl ELSE 0 END) AS gross_win,
+                    SUM(CASE WHEN status='closed' AND pnl < 0 THEN -pnl ELSE 0 END) AS gross_loss
+                FROM trade_journal
+            """).fetchone()
+        closed = stats["closed_count"]
+        gross_win, gross_loss = stats["gross_win"] or 0, stats["gross_loss"] or 0
         return {
-            "total": len(trades),
-            "open": sum(1 for t in trades if t["status"] == "open"),
-            "closed": len(closed),
-            "win_rate_pct": round((len(wins) / len(closed) * 100.0), 1) if closed else 0.0,
-            "net_pnl": round(net, 2),
-            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (None if gross_win == 0 else float("inf")),
+            "total": stats["total"],
+            "open": stats["open_count"],
+            "closed": closed,
+            "win_rate_pct": round(stats["wins"] / closed * 100.0, 1) if closed else 0.0,
+            "net_pnl": round(gross_win - gross_loss, 2),
+            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else None,
         }
 
     # ── School Management & Teachers ────────────────────────────────────────
@@ -656,7 +690,7 @@ class WorkspaceSuite:
             dec_part = f" {len(rev_due)} decision review(s) due." if rev_due else ""
             return (
                 f"Business briefing: {ds['total']} deal(s) tracked, open pipeline {ds['open_value']}, "
-                f"won {ds['won_value']}, {ds['due_today']} follow-up(s) due today.{due_part}{dec_part}"
+                f"won {ds['won_value']}, {ds['due_today']} follow-up(s) due or overdue.{due_part}{dec_part}"
             )
         if key == "trader":
             js = self.journal_stats()
@@ -710,7 +744,8 @@ class WorkspaceSuite:
             trades = self.journal_list(limit=30)
             lines = [
                 f"- Trades: {js['total']} ({js['open']} open, {js['closed']} closed)",
-                f"- Win rate: {js['win_rate_pct']}% | Net PnL: {js['net_pnl']} | Profit factor: {js['profit_factor']}",
+                f"- Win rate: {js['win_rate_pct']}% | Net PnL: {js['net_pnl']} | Profit factor: "
+                f"{js['profit_factor'] if js['profit_factor'] is not None else 'no losses recorded'}",
                 "",
             ]
             for t in trades:

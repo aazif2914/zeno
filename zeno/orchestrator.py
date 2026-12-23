@@ -270,7 +270,8 @@ def _format_report(objective, plan, results, critic=None, proposals=None, guardi
                  f"{sum(1 for r in results if r['status'] == 'partial')} partial, "
                  f"{sum(1 for r in results if r['status'] == 'waiting_approval')} waiting approval, "
                  f"{sum(1 for r in results if r['status'] == 'failed')} failed, "
-                 f"{sum(1 for r in results if r['status'] == 'denied')} denied.")
+                 f"{sum(1 for r in results if r['status'] == 'denied')} denied, "
+                 f"{sum(1 for r in results if r['status'] == 'blocked')} blocked.")
     for item in done_items[:3]:
         first_line = str(item["output"]).splitlines()[0][:180]
         lines.append(f"• {AGENT_BY_ID[item['agent_id']].name}: {first_line}")
@@ -310,6 +311,7 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
     memory.audit("guardian", "check", f"pending approvals before objective: {pending_before}")
     results: list[dict] = []
     prior_outputs: list[str] = []
+    blocked_by = ""
 
     def _task_row(task, status, output="", approval_id=0):
         if objective_id and task_ids:
@@ -319,6 +321,11 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
 
     for task in plan:
         if task["kind"] == "internal":
+            continue
+        if blocked_by:
+            note = f"Stopped after {blocked_by}. Review the earlier step before starting this one."
+            _task_row(task, "blocked", note)
+            results.append({**task, "status": "blocked", "output": note, "approval_id": 0})
             continue
         agent = AGENT_BY_ID[task["agent_id"]]
         _task_row(task, "running")
@@ -354,6 +361,8 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
             prior_outputs.append(f"[{agent.name}] {task['title']}: {str(outcome)[:400]}")
         results.append({**task, "status": outcome.status, "output": str(outcome),
                         "approval_id": outcome.approval_id})
+        if outcome.status != "done":
+            blocked_by = task["title"]
 
     critic = _run_critic(memory, text, results, brain=brain)
     proposals = _run_evolver(memory, text, results, critic)

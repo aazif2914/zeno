@@ -323,6 +323,22 @@ def save_connection_fields(section: str, fields: dict) -> None:
 
 
 @_mutates_settings
+def clear_connection_fields(section: str, fields: tuple[str, ...]) -> None:
+    """Remove form-owned values while preserving environment and advanced settings."""
+    if section == "instagram":
+        keys = _keys_file()
+        for field in fields:
+            keys.pop({"ig_user_id": "meta_ig_user_id", "token": "meta"}[field], None)
+        _write_keys(keys)
+        return
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    current = cfg.get(section)
+    if isinstance(current, dict):
+        cfg[section] = {key: value for key, value in current.items() if key not in fields}
+        _write_settings(cfg)
+
+
+@_mutates_settings
 def set_custom_endpoint(base_url: str = "", model: str = "") -> dict:
     """Persist the Custom provider's base URL + model in the keys hub.
 

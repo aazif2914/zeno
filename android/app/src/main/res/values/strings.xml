@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zeno Companion</string>
+    <string name="accessibility_desc">Lets Zeno read the visible screen structure and tap/swipe/type when you approve a command from your PC. Password field text is redacted before it leaves the phone.</string>
+</resources>

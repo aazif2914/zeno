@@ -11,7 +11,11 @@ while ($line = [Console]::In.ReadLine()) {
   if (-not $line) { break }
   try {
     $p = $line | ConvertFrom-Json
-    if ($p.voice) {
+    if ($p.culture) {
+      $culture = [System.Globalization.CultureInfo]::GetCultureInfo([string]$p.culture)
+      $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, $culture)
+      if ($s.Voice.Culture.Name -ne $culture.Name) { throw "No requested speech voice" }
+    } elseif ($p.voice) {
       $s.SelectVoice([string]$p.voice)
     }
     $s.Rate = [int]$p.rate

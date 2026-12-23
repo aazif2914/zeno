@@ -12,6 +12,7 @@ from .studio import APP_TARGETS, label, parse_sequence
 
 MAX_ENVELOPE = 1_500_000
 _FILENAME = re.compile(r"zeno-[0-9a-f]{24}\.json")
+_SYNC_PROFILE_TOPICS = {"name", "answer length", "preferred editor"}
 
 
 def _folder(path: str) -> Path:
@@ -46,7 +47,8 @@ def snapshot(memory, include_profile: bool) -> dict:
     return {"format": "zeno-sync-v1", "items": [
         {"kind": item["kind"], "name": item["name"], "value": item["value"]}
         for kind in kinds for item in memory.workspace_items(kind)
-    ], "profile": [{"topic": fact["topic"], "text": fact["text"]} for fact in memory.companion_details()]
+    ], "profile": [{"topic": fact["topic"], "text": fact["text"]} for fact in memory.companion_details()
+                   if fact["topic"] in _SYNC_PROFILE_TOPICS]
         if include_profile else []}
 
 
@@ -66,9 +68,8 @@ def merge(memory, snapshot_body) -> dict:
         elif value not in APP_TARGETS:
             raise ValueError("Unexpected app shortcut in the snapshot.")
         clean.append((kind, title, value))
-    allowed = {"name", "answer length", "preferred editor"}
     for fact in profile:
-        if not isinstance(fact, dict) or fact.get("topic") not in allowed:
+        if not isinstance(fact, dict) or fact.get("topic") not in _SYNC_PROFILE_TOPICS:
             raise ValueError("Unexpected profile item in the snapshot.")
         topic = fact["topic"]
         prefix = f"My {topic} is "

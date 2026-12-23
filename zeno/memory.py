@@ -18,6 +18,13 @@ from pathlib import Path
 
 from .config import DATA_DIR, ROOT
 from .conversation import private_input, redact_command, redact_reply
+from .persona import companion_detail, profile_fact_value
+
+_PROFILE_SOURCE = "companion profile"
+_VISIBLE_FACT = (
+    "NOT (topic='user-profile' AND source GLOB 'chat #[0-9]*' "
+    "AND companion_topic(text) IN (SELECT topic FROM companion_profile_state))"
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspace_items (
@@ -28,6 +35,17 @@ CREATE TABLE IF NOT EXISTS workspace_items (
     saved_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS workspace_kind ON workspace_items(kind,saved_at);
+CREATE TABLE IF NOT EXISTS route_experience (
+    route TEXT NOT NULL, outcome TEXT NOT NULL, attempts INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL, last_seen REAL NOT NULL, PRIMARY KEY(route,outcome)
+);
+CREATE TABLE IF NOT EXISTS app_usage_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, last_slot INTEGER NOT NULL DEFAULT -1
+);
+CREATE TABLE IF NOT EXISTS app_usage_daily (
+  day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL,
+  PRIMARY KEY(day,app)
+);
 CREATE TABLE IF NOT EXISTS facts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
@@ -35,6 +53,9 @@ CREATE TABLE IF NOT EXISTS facts (
     topic TEXT NOT NULL DEFAULT '',
     hash TEXT NOT NULL UNIQUE,
     created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS companion_profile_state (
+    topic TEXT PRIMARY KEY
 );
 CREATE TABLE IF NOT EXISTS knowledge (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,6 +187,11 @@ def _hash(text: str, source: str) -> str:
     return hashlib.sha256(f"{source}\x00{text.strip().lower()}".encode()).hexdigest()[:32]
 
 
+def _companion_topic(text: str) -> str:
+    detail = companion_detail(text)
+    return detail[0] if detail else ""
+
+
 def _workspace_database() -> Path:
     """Keep desktop builds from creating a new memory database on every update."""
     import sys
@@ -195,8 +221,12 @@ def _carry_over_database(destination: Path) -> None:
 
 
 class Memory:
-    def __init__(self, db_path: Path | None = None):
+    def __init__(self, db_path: Path | None = None, *, profile_root: Path | None = None,
+                 workspace_slug: str = "default"):
         self.db_path = db_path if db_path is not None else _workspace_database()
+        self.profile_root = profile_root if profile_root is not None else (
+            self.db_path.parent if str(self.db_path) != ":memory:" else None)
+        self.workspace_slug = workspace_slug
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         if db_path is None:
             _carry_over_database(self.db_path)
@@ -208,12 +238,14 @@ class Memory:
             self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
-        if "pinned" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(facts)")}:
-            try:
-                self.conn.execute("ALTER TABLE facts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
-            except sqlite3.OperationalError:
-                if "pinned" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(facts)")}:
-                    raise
+        fact_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(facts)")}
+        for column, declaration in (("pinned", "INTEGER NOT NULL DEFAULT 0"), ("origin", "TEXT NOT NULL DEFAULT ''")):
+            if column not in fact_columns:
+                try:
+                    self.conn.execute(f"ALTER TABLE facts ADD COLUMN {column} {declaration}")
+                except sqlite3.OperationalError:
+                    if column not in {row["name"] for row in self.conn.execute("PRAGMA table_info(facts)")}:
+                        raise
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation)")}
         for column, declaration in (
             ("thread_id", "INTEGER NOT NULL DEFAULT 0"),
@@ -248,6 +280,9 @@ class Memory:
                 if "owner_pid" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(objectives)")}:
                     raise
         self._redact_legacy_commands()
+        self.conn.create_function("companion_topic", 1, _companion_topic)
+        self.conn.execute("INSERT OR IGNORE INTO companion_profile_state SELECT topic FROM facts WHERE source=?",
+                          (_PROFILE_SOURCE,))
         self.conn.commit()
         self._lock = threading.RLock()
         for _name, _attr in type(self).__dict__.items():
@@ -273,6 +308,36 @@ class Memory:
             "WHERE text <> redact_command(text)"
         )
         self.conn.execute("UPDATE audit SET detail=redact_command(detail) WHERE detail <> redact_command(detail)")
+        self.conn.execute("UPDATE conversation_threads SET title=redact_command(title) WHERE title<>redact_command(title)")
+        cursor = self.conn.execute("SELECT id,text,source,topic,pinned,created_at FROM facts")
+        # Materialize the changed rows before updating the same table.
+        pending = []
+        for row in cursor:
+            fields = tuple(redact_command(row[name]) for name in ("text", "source", "topic"))
+            if fields != (row["text"], row["source"], row["topic"]):
+                pending.append((row, fields))
+        for row, (text, source, topic) in pending:
+            digest = _hash(text, source)
+            existing = self.conn.execute("SELECT id FROM facts WHERE hash=? AND id<>?",
+                                         (digest, row["id"])).fetchone()
+            if existing:
+                self.conn.execute("UPDATE facts SET pinned=max(pinned,?), created_at=max(created_at,?) WHERE id=?",
+                                  (row["pinned"], row["created_at"], existing["id"]))
+                self.conn.execute("DELETE FROM facts WHERE id=?", (row["id"],))
+            else:
+                self.conn.execute("UPDATE facts SET text=?,source=?,topic=?,hash=? WHERE id=?",
+                                  (text, source, topic, digest, row["id"]))
+
+    def consume_tool_slot(self, tool: str, interval: float) -> bool:
+        now = time.time()
+        with self.conn:
+            self.conn.execute("CREATE TABLE IF NOT EXISTS tool_rate (tool TEXT PRIMARY KEY, used REAL NOT NULL)")
+            used = self.conn.execute(
+                "INSERT INTO tool_rate VALUES (?,?) ON CONFLICT(tool) DO UPDATE SET used=excluded.used "
+                "WHERE tool_rate.used<=excluded.used-? OR tool_rate.used>excluded.used",
+                (tool, now, interval),
+            )
+        return bool(used.rowcount)
 
     def workspace_items(self, kind: str) -> list[dict]:
         return [dict(row) for row in self.conn.execute(
@@ -324,18 +389,21 @@ class Memory:
                                   (uuid.uuid4().hex, kind, name, value, time.time()))
                 added += 1
             for topic, value in profile:
-                source, text = "companion profile", f"My {topic} is {value}."
-                if self.conn.execute("SELECT 1 FROM facts WHERE source=? AND topic=?", (source, topic)).fetchone():
+                text = f"My {topic} is {value}."
+                if redact_command(value) != value or redact_command(text) != text:
                     skipped += 1
                     continue
-                self.conn.execute("INSERT OR IGNORE INTO facts(text,source,topic,hash,created_at) VALUES (?,?,?,?,?)",
-                                  (text, source, topic, _hash(text, source), time.time()))
+                if not self._mark_profile_topic(topic):
+                    skipped += 1
+                    continue
+                self._write_companion_detail(topic, text, "Workspace import")
                 added += 1
         return {"added": added, "skipped": skipped}
 
     # -- facts ------------------------------------------------------------
     def remember(self, text: str, source: str = "boss", topic: str = "") -> int:
-        text = " ".join((text or "").split()).strip()
+        text = " ".join(redact_command(text or "").split())
+        source, topic = redact_command(source), redact_command(topic)
         if not text:
             return -1
         h = _hash(text, source)
@@ -345,19 +413,68 @@ class Memory:
         self.conn.commit()
         return int(cur.lastrowid or 0) if cur.rowcount else -1
 
-    def save_companion_detail(self, topic: str, value: str) -> None:
-        source = "companion profile"
+    def _mark_profile_topic(self, topic: str) -> bool:
+        return bool(self.conn.execute("INSERT OR IGNORE INTO companion_profile_state VALUES (?)", (topic,)).rowcount)
+
+    def save_companion_detail(self, topic: str, value: str, *, origin: str = "") -> None:
+        value = " ".join(value.split()).rstrip(".").strip()
+        if not value or len(value) > 100:
+            raise ValueError("Enter a profile value between 1 and 100 characters.")
         fact = f"My {topic} is {value}."
+        if redact_command(value) != value or redact_command(fact) != fact:
+            raise ValueError("Keep credentials out of your owner profile.")
         with self.conn:
-            self.conn.execute("DELETE FROM facts WHERE source=? AND topic=? AND hash<>?",
-                              (source, topic, _hash(fact, source)))
-            self.conn.execute("INSERT OR IGNORE INTO facts(text,source,topic,hash,created_at) "
-                              "VALUES (?,?,?,?,?)", (fact, source, topic, _hash(fact, source), time.time()))
+            self._mark_profile_topic(topic)
+            self._write_companion_detail(topic, fact, redact_command(origin))
+
+    def _write_companion_detail(self, topic: str, fact: str, origin: str) -> None:
+        digest = _hash(fact, _PROFILE_SOURCE)
+        if topic != "project":
+            row = self.conn.execute("SELECT id FROM facts WHERE source=? AND topic=? ORDER BY id DESC LIMIT 1",
+                                    (_PROFILE_SOURCE, topic)).fetchone()
+            if row:
+                self.conn.execute("DELETE FROM facts WHERE source=? AND topic=? AND id<>?",
+                                  (_PROFILE_SOURCE, topic, row["id"]))
+                self.conn.execute("UPDATE facts SET text=?,hash=?,created_at=?,origin=? WHERE id=?",
+                                  (fact, digest, time.time(), origin, row["id"]))
+                return
+        self.conn.execute("INSERT OR IGNORE INTO facts(text,source,topic,hash,created_at,origin) VALUES (?,?,?,?,?,?)",
+                          (fact, _PROFILE_SOURCE, topic, digest, time.time(), origin))
 
     def companion_details(self) -> list[dict]:
         rows = self.conn.execute("SELECT * FROM facts WHERE source=? ORDER BY id DESC",
-                                 ("companion profile",)).fetchall()
+                                 (_PROFILE_SOURCE,)).fetchall()
         return [dict(row) for row in rows]
+
+    def managed_profile_topics(self) -> set[str]:
+        return {row["topic"] for row in self.conn.execute("SELECT topic FROM companion_profile_state")}
+
+    def personal_facts(self, limit: int = 8) -> list[str]:
+        rows = self.conn.execute("SELECT text FROM facts WHERE topic='user-profile' AND " + _VISIBLE_FACT
+                                 + " ORDER BY created_at DESC LIMIT ?", (limit,))
+        return [row["text"] for row in rows]
+
+    def companion_name(self) -> str:
+        row = self.conn.execute(
+            "SELECT text FROM facts WHERE source='companion profile' AND topic='name' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return profile_fact_value("name", row["text"]) if row else ""
+
+    def resolve_companion_name(self, legacy_name: str = "") -> str:
+        """Import a name from older owner settings once, including across a later forget."""
+        name = self.companion_name()
+        if name or not legacy_name or "name" in self.managed_profile_topics():
+            return name
+        if len(legacy_name) <= 100 and redact_command(legacy_name) == legacy_name:
+            with self.conn:
+                if self._mark_profile_topic("name") and not self.companion_name():
+                    self._write_companion_detail("name", f"My name is {legacy_name}.", "Owner profile")
+        return self.companion_name()
+
+    def clear_companion_name(self) -> None:
+        with self.conn:
+            self._mark_profile_topic("name")
+            self.conn.execute("DELETE FROM facts WHERE source='companion profile' AND topic='name'")
 
     def recall(self, query: str = "", limit: int = 12) -> list[dict]:
         words = re.findall(r"[^\W_]{3,}", (query or "")[:300])[:12]
@@ -367,13 +484,13 @@ class Memory:
             for w in words:
                 params += [f"%{w}%", f"%{w}%"]
             rows = self.conn.execute(
-                f"SELECT * FROM facts WHERE {likes} ORDER BY pinned DESC, "
+                f"SELECT * FROM facts WHERE ({likes}) AND {_VISIBLE_FACT} ORDER BY pinned DESC, "
                 "CASE source WHEN 'companion profile' THEN 0 WHEN 'boss' THEN 1 ELSE 2 END, "
                 "created_at DESC, id DESC LIMIT ?",
                 (*params, limit)).fetchall()
         else:
             rows = self.conn.execute(
-                "SELECT * FROM facts ORDER BY pinned DESC, created_at DESC LIMIT ?",
+                f"SELECT * FROM facts WHERE {_VISIBLE_FACT} ORDER BY pinned DESC, created_at DESC LIMIT ?",
                 (limit,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -383,23 +500,35 @@ class Memory:
                                           (int(pinned), fact_id)).rowcount)
 
     def change_fact(self, fact_id: int, text: str | None) -> bool:
-        row = self.conn.execute("SELECT source FROM facts WHERE id=?", (fact_id,)).fetchone()
+        row = self.conn.execute("SELECT source,topic FROM facts WHERE id=?", (fact_id,)).fetchone()
         if not row:
             return False
         with self.conn:
+            is_profile = row["source"] == _PROFILE_SOURCE
+            if is_profile:
+                self._mark_profile_topic(row["topic"])
             if text is None:
-                self.conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
-            else:
-                digest = _hash(text, row["source"])
-                duplicate = self.conn.execute(
-                    "SELECT id FROM facts WHERE hash=? AND id<>?", (digest, fact_id)).fetchone()
-                if duplicate:
-                    raise ValueError("That fact is already saved.")
-                self.conn.execute("UPDATE facts SET text=?, hash=? WHERE id=?", (text, digest, fact_id))
-        return True
+                return bool(self.conn.execute("DELETE FROM facts WHERE id=?", (fact_id,)).rowcount)
+            if redact_command(text) != text:
+                raise ValueError("Remove credentials before saving this fact.")
+            if is_profile:
+                value = profile_fact_value(row["topic"], text)
+                if not value or len(value) > 100:
+                    raise ValueError("Enter a profile value between 1 and 100 characters.")
+                text = f"My {row['topic']} is {value}."
+            digest = _hash(text, row["source"])
+            duplicate = self.conn.execute(
+                "SELECT id FROM facts WHERE hash=? AND id<>?", (digest, fact_id)).fetchone()
+            if duplicate:
+                raise ValueError("That fact is already saved.")
+            if is_profile:
+                return bool(self.conn.execute("UPDATE facts SET text=?,hash=?,created_at=?,origin=? WHERE id=?",
+                                              (text, digest, time.time(), "Memory editor", fact_id)).rowcount)
+            return bool(self.conn.execute("UPDATE facts SET text=?,hash=? WHERE id=?",
+                                          (text, digest, fact_id)).rowcount)
 
     def fact_count(self) -> int:
-        return int(self.conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0])
+        return int(self.conn.execute(f"SELECT COUNT(*) FROM facts WHERE {_VISIBLE_FACT}").fetchone()[0])
 
     def save_turn(self, text: str, reply: str, channel: str, *, thread_id: int = 0,
                   status: str = "", approval_id: int = 0, attachment_names: tuple[str, ...] = ()) -> int:
@@ -416,7 +545,7 @@ class Memory:
             if not row.rowcount:
                 raise sqlite3.IntegrityError("Conversation was deleted")
             if thread_id:
-                title = " ".join(text.split())
+                title = " ".join(redact_command(text).split())
                 if len(title) > 56:
                     title = title[:55] + "…"
                 self.conn.execute(
@@ -550,6 +679,23 @@ class Memory:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def surrounding_turns(self, turn_id: int, limit: int = 2) -> list[dict]:
+        """Keep surrounding turns inside the same thread and exclude credential commands."""
+        if not 1 <= limit <= 3:
+            return []
+        hit = self.conn.execute("SELECT thread_id FROM conversation WHERE id=? AND NOT private_input(text)",
+                                (turn_id,)).fetchone()
+        if not hit:
+            return []
+        thread_id = hit["thread_id"]
+        before = self.conn.execute(
+            "SELECT * FROM conversation WHERE thread_id=? AND id<? AND NOT private_input(text) "
+            "ORDER BY id DESC LIMIT ?", (thread_id, turn_id, limit)).fetchall()
+        after = self.conn.execute(
+            "SELECT * FROM conversation WHERE thread_id=? AND id>? AND NOT private_input(text) "
+            "ORDER BY id LIMIT ?", (thread_id, turn_id, limit)).fetchall()
+        return [dict(row) for row in [*reversed(before), *after]]
+
     def clear_turns(self) -> int:
         with self.conn:
             result = self.conn.execute("DELETE FROM conversation")
@@ -638,6 +784,7 @@ class Memory:
 
     def request_action(self, kind: str, detail: str, payload: str = "{}") -> tuple[bool, int]:
         """Return (executed_now, approval_id). Small kinds execute now."""
+        detail = redact_command(detail)
         self.audit("zeno", f"action:{kind}", detail)
         if kind not in self.SMALL_KINDS:
             cur = self.conn.execute(
@@ -663,6 +810,15 @@ class Memory:
                 self.finish_approval(approval_id, "denied", "Approval denied.")
         return cur.rowcount > 0
 
+    def update_approval_payload(self, approval_id: int, payload: str) -> bool:
+        """Replace a still-pending approval's payload (e.g. to bind a
+        confirmation token after the row id exists)."""
+        cur = self.conn.execute(
+            "UPDATE approvals SET payload=? WHERE id=? AND status='pending'",
+            (payload, approval_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
     def get_approval(self, approval_id: int) -> dict | None:
         row = self.conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
         return dict(row) if row else None
@@ -674,6 +830,7 @@ class Memory:
         return self.get_approval(approval_id) if cur.rowcount else None
 
     def finish_approval(self, approval_id: int, status: str, output: str) -> None:
+        output = redact_reply("", output)
         self.conn.execute("INSERT OR REPLACE INTO approval_results VALUES (?,?,?)",
                           (approval_id, status, output[:2000]))
         self.conn.execute("UPDATE approvals SET status=? WHERE id=? AND status='executing'",
@@ -695,7 +852,7 @@ class Memory:
                   if task["kind"] != "internal"}
         if states & {"queued", "waiting_approval", "running"}:
             status = "waiting_approval"
-        elif states & {"failed", "denied", "partial"}:
+        elif states & {"failed", "denied", "partial", "blocked"}:
             status = "partial" if states & {"done", "partial"} else "failed"
         else:
             status = "done"
@@ -747,6 +904,49 @@ class Memory:
     def touch_job(self, job_id: int) -> None:
         self.conn.execute("UPDATE jobs SET last_run=? WHERE id=?", (time.time(), job_id))
         self.conn.commit()
+
+    def record_route_experience(self, route: str, outcome: str, duration_ms: int) -> None:
+        if not all(re.fullmatch(r"[a-z0-9_-]{1,40}", value) for value in (route, outcome)):
+            return
+        with self.conn:
+            self.conn.execute("INSERT INTO route_experience VALUES (?,?,1,?,?) "
+                              "ON CONFLICT(route,outcome) DO UPDATE SET attempts=attempts+1,"
+                              "last_ms=excluded.last_ms,last_seen=excluded.last_seen",
+                              (route, outcome, duration_ms, time.time()))
+
+    def route_experience(self) -> list[dict]:
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM route_experience ORDER BY last_seen DESC LIMIT 40")]
+
+    def app_usage_enabled(self) -> bool:
+        row = self.conn.execute("SELECT enabled FROM app_usage_settings WHERE id=1").fetchone()
+        return bool(row and row["enabled"])
+
+    def set_app_usage(self, enabled: bool) -> None:
+        with self.conn:
+            self.conn.execute("INSERT INTO app_usage_settings(id,enabled) VALUES (1,?) "
+                              "ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled", (int(enabled),))
+
+    def record_app_usage(self, app: str, day: str, slot: int, seconds: int, cutoff: str) -> None:
+        if not re.fullmatch(r"[\w .()+-]{1,110}\.exe", app, re.I) or not 1 <= seconds <= 5:
+            return
+        with self.conn:
+            row = self.conn.execute(
+                "UPDATE app_usage_settings SET last_slot=? WHERE id=1 AND enabled=1 AND last_slot<?",
+                (slot, slot))
+            if not row.rowcount:
+                return
+            self.conn.execute("INSERT INTO app_usage_daily VALUES (?,?,?) ON CONFLICT(day,app) "
+                              "DO UPDATE SET seconds=seconds+excluded.seconds", (day, app.casefold(), seconds))
+            self.conn.execute("DELETE FROM app_usage_daily WHERE day<?", (cutoff,))
+
+    def app_usage_for(self, day: str) -> list[dict]:
+        return [dict(row) for row in self.conn.execute(
+            "SELECT app,seconds FROM app_usage_daily WHERE day=? ORDER BY seconds DESC,app LIMIT 25", (day,))]
+
+    def clear_app_usage(self) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM app_usage_daily")
 
     def audit(self, actor: str, action: str, detail: str = "") -> None:
         detail = redact_command(detail)

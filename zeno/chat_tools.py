@@ -404,6 +404,52 @@ def _parse_args(raw_args) -> dict:
     return {}
 
 
+_PERSONAL_TOOL_REQUESTS = {
+    "save_memory": r"remember|save (?:this|that|a fact)|note (?:this|that)",
+    "recall_memory": r"recall|remember|check (?:my )?memory|search (?:my )?memory|what (?:did i say|do you (?:know|remember))|do you remember",
+    "brain2_save": r"save|remember|note|add",
+    "open_app": r"open|launch|start|bring up|pull up",
+    "desktop_control": r"click|type|press|scroll|wait|open (?:the )?(?:url|link|https?)",
+    "home_control": r"turn|switch|toggle",
+    "add_reminder": r"remind|(?:add|set|create) (?:a |my )?reminder",
+    "read_document": r"open|learn|ingest|read|index|summarize",
+    "start_workflow": r"(?:start|run|build|create|automate) (?:a |my |the )?(?:\w+ )?workflow|objective",
+    "switch_mode": r"switch|change|set|use",
+    "crm_add_deal": r"(?:add|create|log|save) (?:a |my |the )?(?:new )?deal|log (?:to )?crm",
+    "school_draft": r"draft|write|prepare|create",
+    "study_cards": r"(?:draft|write|prepare|create|add|make) (?:\w+ ){0,3}(?:flashcards|study cards)",
+    "export_report": r"export|save (?:a |this |the )?report",
+    "decision_log": r"log|record|remember (?:my |our |this |that )?decision",
+    "auto_ingest": r"learn|ingest|add to (?:my )?(?:memory|second brain)",
+}
+
+
+def user_authorized_tool(text: str, name: str, raw_args) -> bool:
+    """Check the current user's request independently of model and retrieved data."""
+    pattern = _PERSONAL_TOOL_REQUESTS.get(name)
+    if pattern is None:
+        return True
+    # The first request line controls authorization. Treat quoted passages and
+    # subsequent pasted lines as data even when they contain imperative verbs.
+    lines = (text or "").strip().splitlines()
+    request = lines[0].strip() if lines else ""
+    prefix = (r"(?:(?:hey\s+)?zeno[, ]+)?(?:(?:can|could|would|will) you\s+|i (?:want|need) you to\s+)?"
+              r"(?:please\s+)?")
+    if not re.match(prefix + r"(?:" + pattern + r")\b", request, re.I):
+        return False
+    args = _parse_args(raw_args)
+    if name == "read_document":
+        path = args.get("path")
+        return isinstance(path, str) and bool(path.strip()) and path.lower() in request.lower()
+    if name == "desktop_control":
+        operation = args.get("do")
+        verbs = {"click": "click", "type": "type", "key": "press", "scroll": "scroll",
+                 "wait": "wait", "open_url": "open"}
+        return isinstance(operation, str) and operation in verbs and bool(
+            re.match(prefix + verbs[operation] + r"\b", request, re.I))
+    return True
+
+
 def execute_tool_call(brain, name: str, raw_args) -> str:
     args = _parse_args(raw_args)
     mem = brain.memory
@@ -418,6 +464,9 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
         topic = str(args.get("topic") or "chat").strip()
         if not fact:
             return "No fact provided."
+        from .conversation import redact_command
+        if redact_command(fact) != fact or redact_command(topic) != topic:
+            return ActionResult("Keep credentials in Connections. I haven’t saved this to memory.", "failed")
         mem.remember(fact, source="chat-tool", topic=topic)
         return f"Saved to personal memory: {fact}"
     if name == "brain2_recall":
@@ -554,7 +603,10 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
             shipping = float(args.get("shipping") or 0)
         except (TypeError, ValueError):
             return "cost, price, fees, and shipping must be numbers."
-        r = profit(cost, price, fees=fees, shipping=shipping)
+        try:
+            r = profit(cost, price, fees=fees, shipping=shipping)
+        except ValueError as error:
+            return f"Could not calculate profit. {error}"
         return (
             f"Margin: {r['margin']} ({r['margin_pct']}%), markup: {r['markup_pct']}%, "
             f"breakeven price: {r['breakeven_price']}."

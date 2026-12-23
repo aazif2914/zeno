@@ -46,3 +46,19 @@ to launch a temporary copy of the portable build with the mic muted, a
 loopback OpenCode fixture, and no scheduler. This checks native window startup
 and uses Chromium against the packaged HTTP server for interaction checks. See [feature verification](docs/USAGE.md#verifying-features)
 for checks that need an account, permission, or device.
+
+## Connect & Groups
+
+Zeno Connect (`zeno/connect/`) is the opt-in LAN phone companion: a
+WebSocket gateway with single-use QR pairing, a browser portal at
+`/mobile`, and an Android client. Phone chat runs in one persistent Memory
+thread per paired device; approvals for phone-originated commands appear in
+the same Approvals queue as everything else, and outcomes are pushed back
+to the phone. Groups (`zeno/groups.py`) are named conversations with human
+members (paired devices/people) and agent members (registry roles), a
+shared message log, and an optional bound Memory thread. A deterministic
+speak policy decides when agents answer (mentioned, asked directly, or
+adding value after the conversation moved on — never pile onto their own
+last message). Council Mode runs Operator/Growth/Risk members in parallel
+with a moderator synthesis, and can deliberate inside a group
+(`run_group_council`), posting member views and the synthesis to the log.

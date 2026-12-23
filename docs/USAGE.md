@@ -64,12 +64,20 @@ conversations, tools, and settings.
 Use **New conversation** to start a separate thread. The sidebar searches titles
 and messages. You can rename or pin a thread from its header. Hotkey, background
 wake word, and terminal exchanges go to **Inbox**. **Talk** uses the open thread.
+While Zeno is waiting for a model, **Cancel request** lets you stop it and send a
+correction in the same conversation immediately. An action that has already
+started keeps running and shows its own outcome.
 Use the paperclip to ask about up to three UTF-8 TXT, Markdown, CSV, LOG, or JSON
 files (48 KB total). Zeno includes the selected text in the current AI provider
 request and records the filenames with the exchange. **Set a reminder** opens
 a form where you can choose the delay and enter the message.
 Try “My current project is Atlas”, “What am I working on?”, “Where did we leave off?”,
 “Remind me in ten minutes to stretch”, or “What needs my attention?”.
+Say “I’m also working on Beacon” to keep another project alongside your current
+focus. Ask “What are my projects?” to see both. A correction such as “Actually,
+my current project is Nova” replaces your current focus and updates the next
+welcome. In **Memory → Manage fact**, you can edit or forget a saved detail.
+The conversation remains in your transcript for historical search.
 System lets you limit chat to local inference, enable routine suggestions,
 and pause suggestions overnight. Stop speaking interrupts Windows playback.
 Say `help` anytime. Address it normally — it answers as your personal
@@ -274,8 +282,10 @@ Configure WooCommerce in `config/config.json`:
   autonomy policy (`autonomy` command or the Workflows approval panel:
   publish/send/build/deploy/trade = auto|approval, default approval). Existing automatic settings require a fresh opt-in. Auto
   executes through the normal approval executor when the account is
-  connected; approval queues it in Approvals. The Critic verifies numbers
-  (optional semantic LLM review via `critic_llm`). Failed steps can produce repair proposals for review. `objective now <goal>` runs synchronously; `plan
+  connected; approval queues it in Approvals. The workflow stops at the first
+  failed or pending step. Review blocked steps before starting them separately.
+  The Critic verifies numbers, with optional model review via `critic_llm`.
+  Failed steps can produce repair proposals for review. `objective now <goal>` runs synchronously; `plan
   <goal>` dry-runs; `agents` lists real per-agent run status (direct
   commands are credited to their owning agent too).
 - **Trading:** `quote <symbol>`, `history <symbol>`, `backtest <symbol>
@@ -293,8 +303,8 @@ Configure WooCommerce in `config/config.json`:
 - **Depth features:** `converse stream [turns]` continuous streaming voice
   conversation over the VAD mic stream (falls back to turn-based);
   `vision watch [seconds]` motion events described by the vision model;
-  `anticipate` context snapshot; `gesture check` (MediaPipe when
-  installed); `heal sentry on|off|status` live exception recording;
+  `anticipate` context snapshot; `gesture check` (MediaPipe and OpenCV
+  development dependencies, one unsaved camera frame); `heal sentry on|off|status` live exception recording;
   `circuit …` also saves a wiring SVG diagram; `office merge-pdf
   <a>;<b>` / `office pdf-text <path>` (pypdf); `mail inbox` (IMAP,
   `gmail` config block); `image <prompt>` (OpenAI when keyed, else free
@@ -328,6 +338,12 @@ Configure WooCommerce in `config/config.json`:
   `config.json` under `"autostart"`.
 
 ---
+
+### Resume a project with FlowState
+
+Open **Workspace → FlowState**. Enter a setup name, add saved project folders or paste their absolute paths, and enter app names or local executable paths. Paste the browser tabs you want to keep, one address per line. Choose a new Chrome or Edge window to launch the entire tab list together, or select your default browser.
+
+Use **Save setup**, then **Reopen saved setup** when you return. FlowState shows the result for each folder, app, tab, and conversation. Missing items are reported and the other items are still attempted. The setup records the conversation active when it was created. `resume project <name>` can also queue the saved launch list from Companion for approval.
 
 ## 11. Full capability map (Phases A–J)
 
@@ -499,8 +515,11 @@ temporary provider cooldowns, recent request timings, and local resources.
   `ollama pull qwen3.5:0.8b`. Auto routing falls back to it for ordinary text
   when the API and OpenCode routes fail. Turn on **Prefer Ollama for everyday
   questions** to try the local model first. Code and tool requests keep their
-  existing routes. The Windows ZIP does not include the Ollama service or
-  model. The Ollama model unloads after each reply to free memory.
+  existing routes. Short factual questions use a compact local prompt.
+  Zeno preloads Qwen at startup when Ollama is selected or preferred, provided
+  Ollama is already running and the model is installed. Short replies keep
+  Qwen loaded for up to five minutes. Install Ollama and Qwen separately
+  from the Windows ZIP.
 - **Speech delivery:** **Speak as soon as the first sentence is ready** works
   with eligible streaming text routes, including Ollama and compatible keyed
   providers. It keeps your selected Zeno voice. OpenCode installations that
@@ -540,3 +559,39 @@ models remain available for Zeno. Oliver and Emily require internet access or
 their configured Windows speaker. Missing Windows voices fail explicitly.
 
 Commands: `voice set oliver`, `voice set zeno`, `voice set emily`.
+
+## Companion development features
+
+- **Voice Studio** offers nine Kokoro speakers when its local files are installed. Private voice keeps speech synthesis and manual transcription local. Private Hindi playback requires a Hindi Windows speech voice. WeSpeaker is an optional voice filter that needs a separate enrollment. [WeSpeaker model and license](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM)
+- **Memory** holds the editable owner profile, daily timeline and optional weather snapshot. A directly stated correction replaces the saved preference for the same field. Enable routine learning and suggestions to see Quiet FYI on the Companion page. Zeno remembers dismissed tips for that profile.
+- **Modes → Second Brain** connects notes and typed entities with evidence. Use **Index next notes** with the local Ollama `all-minilm` model to index a batch. You can enable related meanings separately for searches and replies. [Ollama embeddings API](https://docs.ollama.com/api/embed)
+- **Workspace → Desktop** can list Windows buttons by name and request approval to invoke one. App usage is opt-in and stores daily time by executable name. Recording pauses after two minutes of inactivity.
+- **Workspace → Desktop → Gesture cursor** follows an index finger with MediaPipe or a green marker through a local camera preview. For index-finger tracking in source, install `mediapipe` in Zeno's Python environment and download the hand model from the panel. The desktop app lets you arm Windows cursor movement for two minutes. Losing tracking, stopping the preview or pressing F8 while tracking releases cursor control. [Google Hand Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python)
+- **Models** shows recent route and tool outcomes for the current workspace. The floating Windows pill shows Companion activity when minimized. Cancel is available during model generation.
+- **Connections → Google Workspace** uses a scoped access token to read Calendar events, Drive file names, Tasks and Gmail headers. Open Gmail after approving a draft to review or send it. Optional speech provider keys live in Voice Studio.
+- **Tools → Everyday tools** has a separate browser profile, download-speed sampling, an email breach lookup, local English subtitle generation and reviewable skill drafts. Browser sign-in is manual. Follow same-site links through Approvals.
+- **Workspace → Plugins** can stage an approved script with an embeddable Python ZIP for Windows Sandbox. Zeno maps the staged files read-only with network access disabled. The sandbox window shows the outcome. [Windows Sandbox configuration](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file)
+
+## Phone companion (Connect) & Groups — verification
+
+- **Start:** Devices → Add device (classic phone access), or Connect via
+  `python -m zeno.connect` / dashboard `/api/connect/start`. Both devices
+  must be on the same trusted Wi-Fi. The pairing QR/link expires in 3 minutes.
+- **Phone chat:** pair once (token persists; Android stores it encrypted),
+  then chat from the Zeno Companion app or the browser portal at
+  `http(s)://<pc-lan-ip>:8767/mobile`. Each device gets its own persistent
+  conversation thread. Messages containing keys/PINs are rejected.
+- **Phone control:** grant a device the `control` tier on the PC first.
+  From the phone, anchored commands like `open WhatsApp on my phone` queue
+  an approval here — approve it in **Approvals** and the outcome is pushed
+  back to the phone. PC-originated commands run from Devices → Connect.
+- **Groups:** create one in Devices → Groups, add Critic/Marketer agents
+  (or paired devices as human members), then post messages. Agents answer
+  when mentioned, asked directly, or adding value; they stay silent during
+  casual chat. `council <topic>` deliberates in parallel with a moderator.
+- **Learned rules:** teach with `learn rule <text>` in chat, list with
+  `learned rules` (plain `rules` remains the automation-rules list),
+  remove with `forget rule <id-or-text>`. Enabled rules are added
+  to the full persona prompt (not the lean prompt).
+- **Undo:** `undo` reverses the last trash/delete/move/write recorded by
+  the workstation helpers (writes restore the backed-up previous content).

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import threading
+import time
 
 _bot_lock = threading.Lock()
 _bot_state = "Stopped"
@@ -45,6 +46,30 @@ def test_discord_connection() -> dict:
         return {"ok": False, "detail": "Unverified · unable to contact Discord."}
 
 
+def guild_decision(*, author_id, allowed, mentioned, direct_question,
+                   turns_since_bot, last_was_bot, text):
+    """Decide how a guild message is handled: respond / refuse / ignore.
+
+    Anyone may @mention the bot, but only allowlisted owners get answers;
+    strangers get one polite refusal (rate-limited by the caller), never
+    model access. Owner messages without a mention still pass the shared
+    group speak policy (see zeno.groups.decide_speak).
+    """
+    if not mentioned:
+        if str(author_id) not in allowed:
+            return "ignore", "stranger_unmentioned"
+        from .groups import decide_speak
+        speak, reason = decide_speak(
+            mentioned=False, direct_question=bool(direct_question),
+            turns_since_agent=int(turns_since_bot or 0),
+            last_was_agent=bool(last_was_bot),
+            has_value_hint=bool(direct_question) or len(text or "") >= 40)
+        return ("respond", reason) if speak else ("ignore", reason)
+    if str(author_id) not in allowed:
+        return "refuse", "not_allowlisted"
+    return "respond", "mentioned"
+
+
 def start_bot(brain) -> dict:
     """Start the bot on a daemon thread. Returns honest status immediately."""
     if importlib.util.find_spec("discord") is None:
@@ -67,10 +92,16 @@ def start_bot(brain) -> dict:
 
     def _run():
 
-        # Discord supplies the message body in DMs without privileged intents.
+        # Guild replies need the privileged Message Content intent enabled
+        # for the bot in the Discord developer portal.
         intents = discord.Intents.none()
         intents.dm_messages = True
+        intents.guilds = True
+        intents.messages = True
+        intents.message_content = True
         client = discord.Client(intents=intents)
+        _chan_state: dict[int, dict] = {}
+        _refused_at: dict[tuple[int, str], float] = {}
 
         @client.event
         async def on_ready():
@@ -79,18 +110,58 @@ def start_bot(brain) -> dict:
         @client.event
         async def on_message(message):
             from .conversation import private_input
+            from .group_runtime import _direct_question
 
-            if (message.author == client.user or message.guild is not None
-                    or str(message.author.id) not in allowed):
+            if message.author == client.user or getattr(message.author, "bot", False):
+                return
+            text = message.content or ""
+            if message.guild is None:
+                # DM: allowlisted owners only, unchanged behaviour.
+                if str(message.author.id) not in allowed or private_input(text):
+                    return
+                try:
+                    reply = brain.chat(text)
+                except Exception:
+                    reply = "The model could not respond."
+                await message.channel.send(
+                    reply[:1900], allowed_mentions=discord.AllowedMentions.none())
+                return
+
+            # Guild: mention-first, allowlist-gated, speak-policy for the rest.
+            author_id = str(message.author.id)
+            mentioned = bool(client.user and client.user in message.mentions)
+            content = (text.replace(client.user.mention, "").strip()
+                       if client.user else text.strip())
+            st = _chan_state.setdefault(message.channel.id,
+                                         {"since": 0, "ever_spoke": False})
+            decision, _reason = guild_decision(
+                author_id=author_id, allowed=allowed, mentioned=mentioned,
+                direct_question=_direct_question(content or text),
+                turns_since_bot=st["since"],
+                last_was_bot=st["ever_spoke"] and st["since"] == 0,
+                text=content or text)
+            st["since"] += 1
+            if decision == "ignore":
+                return
+            if decision == "refuse":
+                key = (message.channel.id, author_id)
+                now = time.monotonic()
+                if now - _refused_at.get(key, 0.0) >= 60:
+                    _refused_at[key] = now
+                    await message.channel.send(
+                        "I only take commands from my owner in this server.",
+                        allowed_mentions=discord.AllowedMentions.none())
+                return
+            if private_input(content):
                 return
             try:
-                text = message.content or ""
-                if private_input(text):
-                    return
-                reply = brain.chat(text)
+                reply = brain.chat(content or text)
             except Exception:
                 reply = "The model could not respond."
-            await message.channel.send(reply[:1900])
+            st["since"] = 0
+            st["ever_spoke"] = True
+            await message.channel.send(
+                reply[:1900], allowed_mentions=discord.AllowedMentions.none())
 
         try:
             client.run(token)

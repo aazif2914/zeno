@@ -56,15 +56,15 @@ def split_wake_word(text: str) -> tuple[bool, str]:
 
 
 _WAKE_LEAD_RE = re.compile(
-    r"^\s*(?:(?:hey|hi|ok|okay|yo|hello)\s+)?"
-    r"(?:zeno|zino|zenoh|zeeno|xeno|zano|zenno|zen\s+o|aurel(?:l)?ius)\b[\s,:.!?]*", re.I)
+    r"^\s*(?:(?:hey|hi|ok|okay|yo|hello)[\s,]+)?"
+    r"(?:zeno|zino|zenoh|zeeno|xeno|zano|zenno|zen\s+o(?:h)?|zee\s+no|aurel(?:l)?ius)\b[\s,:.!?]*", re.I)
 _WAKE_LEAD_FUZZY_RE = re.compile(
-    r"^\s*(?:hey|hi|ok|okay|yo|hello)\s+"
+    r"^\s*(?:hey|hi|ok|okay|yo|hello)[\s,]+"
     r"(?:hesano|hsano|seno|zena|zenah|zayno|zeyno|zeno|zano|zino)\b[\s,:.!?]*", re.I)
 
 
 def strip_leading_wake_word(text: str) -> tuple[bool, str]:
-    """Strip a leading wake phrase ('Hey Zeno, ...') for typed/PTT commands."""
+    """Strip a leading wake phrase ('Hey Zeno, ...') from a request."""
     raw = (text or "").strip()
     m = _WAKE_LEAD_RE.match(raw) or _WAKE_LEAD_FUZZY_RE.match(raw)
     if not m:
@@ -189,6 +189,9 @@ class _SpeechGate:
         if self.session is not None and len(chunk) == 2048:
             try:
                 samples = np.frombuffer(chunk, "<i2").astype(np.float32) / 32768
+                # A low-level microphone can report speech 20 dB below a typical
+                # signal. Condition VAD separately from the audio we keep.
+                samples *= max(1, min(10, .015 / max(level, .001)))
                 batch = np.empty((2, 576), dtype=np.float32)
                 batch[0, :64] = self.context
                 batch[0, 64:] = samples[:512]
@@ -196,7 +199,7 @@ class _SpeechGate:
                 self.context = samples[-64:].copy()
                 score, self.h, self.c = self.session.run(
                     None, {"input": batch, "h": self.h, "c": self.c})
-                return level > .002 and float(score.max()) >= (.22 if active else .50)
+                return level > .0006 and float(score.max()) >= (.22 if active else .50)
             except Exception:
                 self.session = None
         if not active and level < max(.006, self.floor * 2.1):
@@ -204,7 +207,7 @@ class _SpeechGate:
         return level > (max(.004, self.floor*1.5) if active else max(.006, self.floor*2.1))
 
 
-def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=False, enrollment=False) -> dict:
+def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=False, enrollment=False, cloud=False) -> dict:
     """Push-to-talk through the companion ASR (Whisper/Vosk via sounddevice).
 
     Records one VAD utterance (pre-roll kept, ends on ~0.75 s silence or at
@@ -221,7 +224,7 @@ def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=
     speech = bytearray()
     preroll: collections.deque = collections.deque(maxlen=_PREROLL_CHUNKS)
     gate = _SpeechGate()
-    state = {"active": False, "silence": 0, "done": threading.Event(), "heard": False}
+    state = {"active": False, "silence": 0, "done": threading.Event(), "heard": False, "peak": 0.0}
     onset = collections.deque(maxlen=5)
 
     def _cb(indata, _frames, _info, _status):
@@ -231,6 +234,7 @@ def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=
         level = float(np.sqrt(np.mean(np.square(indata.astype(np.float32))))) / 32768.0 \
             if len(indata) else 0.0
         _manual_level = level
+        state["peak"] = max(state["peak"], level)
         chunk = pcm(indata)
         # Ignore isolated clicks and opening transients. Once speech starts,
         # use a lower release threshold to keep quieter trailing syllables.
@@ -274,8 +278,10 @@ def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=
     if cancelled():
         return {"ok": False, "detail": "Microphone capture cancelled."}
     if not state["heard"] or len(speech) < _STREAM_RATE * 2 * 0.35:
+        detail = ("Very little microphone signal. Check the selected input, input volume, or move closer."
+                  if state["peak"] < .003 else "No clear speech detected. Try again after the listening indicator appears.")
         return {"ok": False, "text": "", "engine": _asr_engine(),
-                "detail": "No speech detected."}
+                "detail": detail}
     if sample_only:
         return {"pcm": bytes(speech)}
     seg_dir = DATA_DIR / "wake_segments"
@@ -287,7 +293,15 @@ def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=
             wf.setsampwidth(2)
             wf.setframerate(_STREAM_RATE)
             wf.writeframes(bytes(speech))
-        res = transcribe_file(str(path), allow_online=False)
+        from .cloud_speech import transcribe
+
+        if cancelled():
+            return {"ok": False, "detail": "Microphone capture cancelled."}
+        res = transcribe(path) if cloud else None
+        if cancelled():
+            return {"ok": False, "detail": "Microphone capture cancelled."}
+        if res is None:
+            res = transcribe_file(str(path), allow_online=False)
         text = (res.get("text") or "").strip() if res.get("ok") else ""
         if text:
             return {"ok": True, "text": text, "engine": str(res.get("engine") or _asr_engine())}
@@ -311,11 +325,11 @@ _mic_paused = threading.Event()
 _mic_setting_lock = threading.Lock()
 
 
-def _capture_turn(timeout_s, culture, cancelled) -> dict:
+def _capture_turn(timeout_s, culture, cancelled, *, cloud=False) -> dict:
     if _streaming_available():
         try:
             start = time.monotonic()
-            result = _listen_mic_whisper(timeout_s, cancelled)
+            result = _listen_mic_whisper(timeout_s, cancelled, cloud=True) if cloud else _listen_mic_whisper(timeout_s, cancelled)
             # A short non-speech burst can end the first segment prematurely.
             remaining = int(timeout_s - (time.monotonic() - start))
             if (remaining >= 3 and not cancelled() and not result.get("ok")
@@ -339,7 +353,7 @@ def capture_is_current(epoch: int) -> bool:
     return epoch == _mic_epoch and mic_enabled()
 
 
-def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
+def listen_once(timeout_s: int = 10, culture: str = "en-US", *, cloud=False) -> dict:
     """Capture a manual turn and give it priority over wake listening."""
     global _manual_level, _mic_epoch
     epoch = _mic_epoch
@@ -358,7 +372,8 @@ def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
         def cancelled():
             return epoch != _mic_epoch or _speech_state["phase"] == "speaking"
 
-        result = _capture_turn(timeout_s, culture, cancelled)
+        result = (_capture_turn(timeout_s, culture, cancelled, cloud=True) if cloud
+                  else _capture_turn(timeout_s, culture, cancelled))
         if cancelled() or not capture_is_current(epoch):
             return {"ok": False, "detail": "Microphone capture cancelled."}
         return {**result, "epoch": epoch}
@@ -367,7 +382,7 @@ def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
         _manual_mic.release()
 
 
-def listen_for_turn(timeout_s: int = 10) -> dict:
+def listen_for_turn(timeout_s: int = 10, *, cloud=False) -> dict:
     """An explicit Talk request can cut short a spoken reply."""
     if _speech_state["phase"] == "speaking" and capture_is_current(_mic_epoch):
         from .voice import stop_playback
@@ -379,7 +394,7 @@ def listen_for_turn(timeout_s: int = 10) -> dict:
             time.sleep(0.02)
         if not capture_is_current(epoch):
             return {"ok": False, "detail": "Microphone capture cancelled."}
-    return listen_once(timeout_s=timeout_s)
+    return listen_once(timeout_s=timeout_s, cloud=True) if cloud else listen_once(timeout_s=timeout_s)
 
 
 def set_mic_enabled(enabled: bool, brain) -> dict:
@@ -485,7 +500,18 @@ def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
     p = Path(path).expanduser()
     if not p.is_file():
         return {"ok": False, "detail": f"no such file: {p}"}
-    fw = _faster_whisper_transcribe(p, local_only=not allow_online)
+    source = p
+    if not allow_online and p.suffix.lower() == ".wav":
+        import wave
+
+        try:
+            with wave.open(str(p), "rb") as wav:
+                if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, _STREAM_RATE) and (
+                        0 < wav.getnframes() <= 35 * _STREAM_RATE):
+                    source = _recognizer_samples(wav.readframes(wav.getnframes()))
+        except (OSError, EOFError, wave.Error):
+            pass
+    fw = _faster_whisper_transcribe(source, local_only=not allow_online)
     if fw.get("ok"):
         return fw
     if not allow_online and fw.get("engine") and not wake_model_path():
@@ -515,7 +541,22 @@ def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
                                        "or use live `listen` (Windows SAPI)"}
 
 
-def _faster_whisper_transcribe(path: Path, *, local_only: bool = False) -> dict:
+def _recognizer_samples(pcm: bytes):
+    """Raise quiet speech for ASR after VAD. Keep original PCM for voice matching."""
+    import numpy as np
+
+    samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+    block = 320
+    end = len(samples) - len(samples) % block
+    if end:
+        frames = samples[:end].reshape(-1, block)
+        peak_rms = float(np.sqrt(np.mean(frames * frames, axis=1)).max())
+        if .001 <= peak_rms < .035:
+            samples = np.clip(samples * min(24, .045 / peak_rms), -.95, .95)
+    return samples
+
+
+def _faster_whisper_transcribe(path, *, local_only: bool = False) -> dict:
     try:
         from faster_whisper import WhisperModel  # type: ignore  # noqa: F401
     except Exception:
@@ -607,7 +648,7 @@ _stream_state: dict = {"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
 _STREAM_RATE = 16000
 _STREAM_BLOCK = 1024            # ~64 ms per audio callback
 _SILENCE_CHUNKS = 10            # about 640 ms at 16 kHz
-_PREROLL_CHUNKS = 13            # keep ~0.8 s before speech so "Hey" is not clipped
+_PREROLL_CHUNKS = 20            # keep ~1.3 s so a quieter opening survives onset detection
 
 
 def _streaming_available() -> bool:
@@ -685,6 +726,7 @@ _speech_state = {"phase": "idle", "error": "", "meter": (0.0, ()), "first_audio_
 
 def _begin_playback(path) -> None:
     from .voice import playback_levels
+    from .turn_lifecycle import phase
 
     from .config import interaction_settings
     from .speaker import Echo
@@ -694,8 +736,10 @@ def _begin_playback(path) -> None:
             _speech_state["echo"] = Echo(path)
         except Exception:
             pass  # Leave playback half duplex without a usable reference.
+    if _speech_state["phase"] == "preparing":
+        _speech_state["first_audio_at"] = time.monotonic()
     _speech_state["phase"] = "speaking"
-    _speech_state["first_audio_at"] = time.monotonic()
+    phase("speaking")
     levels = playback_levels(path)
     _speech_state["meter"] = (time.monotonic(), levels)
 
@@ -802,10 +846,12 @@ def _speak_stream_queue(brain, text_queue, delivery: str, epoch) -> None:
     """Continuously prefetch TTS audio while playing streamed sentences in one
     locked speaking session so voice never stops/breaks between sentences."""
     from pathlib import Path as _Path
-    from queue import Queue as _Queue
+    from queue import Empty, Queue as _Queue
 
     from .voice import play_wav, playback_epoch, playback_observer, spoken_delivery, synthesize_stream
+    from .turn_lifecycle import current_turn
 
+    turn = current_turn.get()
     if not _should_speak(brain):
         return
     with _reply_lock:
@@ -818,11 +864,19 @@ def _speak_stream_queue(brain, text_queue, delivery: str, epoch) -> None:
         observer = playback_observer.set(_begin_playback)
         tone = spoken_delivery.set(delivery)
 
+        def interrupted() -> bool:
+            return stop.is_set() or epoch != playback_epoch() or bool(turn and turn.cancelled.is_set())
+
         def produce() -> None:
             ptone = spoken_delivery.set(delivery)
             try:
-                while not stop.is_set() and epoch == playback_epoch():
-                    sentence = text_queue.get()
+                while not interrupted():
+                    try:
+                        sentence = text_queue.get(timeout=.05)
+                    except Empty:
+                        continue
+                    if interrupted():
+                        break
                     if sentence is None:
                         break
                     sentence = " ".join(str(sentence).split())
@@ -831,14 +885,16 @@ def _speak_stream_queue(brain, text_queue, delivery: str, epoch) -> None:
                     _speech_state["spoken"] = sentence
 
                     def emit(path, _q=audio_queue) -> None:
-                        if not stop.is_set() and epoch == playback_epoch():
+                        if not interrupted():
                             _q.put(({"ok": True, "wav": str(path)}, str(path)))
+                        else:
+                            _Path(path).unlink(missing_ok=True)
 
                     try:
                         count = synthesize_stream(sentence, profile, emit)
                     except Exception:
                         count = 0
-                    if not count and not stop.is_set() and epoch == playback_epoch():
+                    if not count and not interrupted():
                         audio_queue.put(({"ok": False}, ""))
             finally:
                 spoken_delivery.reset(ptone)
@@ -853,7 +909,7 @@ def _speak_stream_queue(brain, text_queue, delivery: str, epoch) -> None:
                     break
                 result, name = item
                 try:
-                    if stop.is_set() or epoch != playback_epoch():
+                    if interrupted():
                         continue
                     if not result.get("ok"):
                         _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
@@ -953,7 +1009,7 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
     """
     if not mic_enabled() or _manual_mic.locked() or _speech_state["phase"] == "speaking":
         return
-    woke, directive = split_wake_word(text)
+    woke, directive = strip_leading_wake_word(text)
     now = time.time()
     _turn_mono = time.monotonic()
     _speech_state["first_audio_at"] = 0.0
@@ -1040,7 +1096,6 @@ def _interrupt(pcm, epoch, stop, spoken, playback):
     """Decode outside the capture callback and the busy reply worker."""
     from . import speaker, voice
     from .config import interaction_settings
-    import numpy as np
     try:
         def valid():
             return (not stop.is_set() and capture_is_current(epoch) and not _manual_mic.locked()
@@ -1048,10 +1103,9 @@ def _interrupt(pcm, epoch, stop, spoken, playback):
         enrolled = speaker.profile().exists()
         if not valid() or not speaker.matches(pcm):
             return
-        res = _faster_whisper_transcribe(np.frombuffer(pcm, "<i2").astype(np.float32)/32768,
-                                         local_only=True)
+        res = _faster_whisper_transcribe(_recognizer_samples(pcm), local_only=True)
         text = res.get("text", "").strip()
-        woke, directive = split_wake_word(text)
+        woke, directive = strip_leading_wake_word(text)
         words = lambda value: " ".join(re.findall(r"\w+", value.lower()))
         if not words(text) or words(text) in words(spoken) or not valid():
             return
@@ -1104,20 +1158,17 @@ def _vosk_transcribe(pcm, rate=_STREAM_RATE):
 
 
 def _decode_wake(pcm, phrase, end):
-    from numpy import frombuffer
     if phrase in ("hey zeno", "hey xeno", "hey zee no", "hey zen oh"):
         tail = pcm[int(end * _STREAM_RATE)*2:]
         if len(tail) < 12800:
             return "Hey Zeno"
         if _asr_engine().startswith("faster-whisper"):
-            samples = frombuffer(tail, "<i2").astype("float32") / 32768
-            result = _faster_whisper_transcribe(samples, local_only=True)
+            result = _faster_whisper_transcribe(_recognizer_samples(tail), local_only=True)
         else:
             result = _vosk_transcribe(tail)
         return ("Hey Zeno " + result.get("text", "")).strip()
     # A common English word such as "zero" needs independent confirmation.
-    samples = frombuffer(pcm, "<i2").astype("float32") / 32768
-    result = _faster_whisper_transcribe(samples, local_only=True)
+    result = _faster_whisper_transcribe(_recognizer_samples(pcm), local_only=True)
     text = result.get("text", "")
     woke, _ = strip_leading_wake_word(text)
     return text if woke else ""
@@ -1215,6 +1266,10 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
             return
         _stream_state["segments"] += 1
         _stream_state["engine"] = str(res.get("engine") or _stream_state.get("engine") or "")
+        if asleep:
+            _stream_state["last_wake_check"] = ("Wake phrase confirmed" if strip_leading_wake_word(text)[0]
+                                                else "Speech received. Wake phrase missed." if text
+                                                else "A sound reached the microphone. No clear words were recognized.")
         if not text:
             return
         if _stream_state.get("mode") == "converse":

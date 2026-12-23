@@ -10,6 +10,7 @@ import json
 import re
 import time
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from . import config as _cfg
 
@@ -60,7 +61,18 @@ def _load_registry(data_dir: Path | None = None) -> dict:
 def _save_registry(reg: dict, data_dir: Path | None = None) -> None:
     path = _registry_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(reg, indent=2), encoding="utf-8")
+    with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as file:
+        pending = Path(file.name)
+        try:
+            json.dump(reg, file, indent=2)
+        except (OSError, TypeError):
+            file.close()
+            pending.unlink(missing_ok=True)
+            raise
+    try:
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def list_profiles(*, data_dir: Path | None = None) -> dict:
@@ -117,8 +129,23 @@ def set_active_profile(slug: str, *, data_dir: Path | None = None) -> dict:
     reg = _load_registry(data_dir)
     if clean not in reg["profiles"]:
         return {"ok": False, "detail": f"Profile '{clean}' does not exist."}
-    reg["active"] = clean
-    _save_registry(reg, data_dir)
     target = profile_data_dir(clean, data_dir=data_dir)
     target.mkdir(parents=True, exist_ok=True)
+    reg["active"] = clean
+    _save_registry(reg, data_dir)
     return {"ok": True, "active": clean, "path": str(target)}
+
+
+def open_workspace_memory(*, data_dir: Path | None = None):
+    from .memory import Memory, _workspace_database
+
+    root = data_dir if data_dir is not None else _workspace_database().parent
+    slug = active_profile(data_dir=root)
+    if slug == "default" and data_dir is None:
+        return Memory()
+    directory = profile_data_dir(slug, data_dir=root)
+    return Memory(directory / "zeno.db", profile_root=root, workspace_slug=slug)
+
+
+def workspace_profiles(memory) -> dict:
+    return {**list_profiles(data_dir=memory.profile_root), "current": memory.workspace_slug}

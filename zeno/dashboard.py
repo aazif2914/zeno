@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,7 +18,7 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 PAGE = (UI_DIR / "index.html").read_text(encoding="utf-8").replace(
     "__ZENO_STYLE__", (UI_DIR / "interface.css").read_text(encoding="utf-8")
 ).replace("__ZENO_SCRIPT__", "\n".join((UI_DIR / name).read_text(encoding="utf-8")
-                                       for name in ("app.js", "studio.js", "system.js", "presence.js")))
+                                       for name in ("app.js", "studio.js", "system.js", "presence.js", "brain_graph.js")))
 
 # Exact allowlist: never expose config, state, or arbitrary filesystem paths.
 ASSETS = {
@@ -45,9 +46,50 @@ def make_handler(brain):
     _token = secrets.token_hex(16)
     _page = PAGE.replace("__ZENO_TOKEN__", _token)
     from .phone_companion import PhoneCompanion
-    companion_phone = PhoneCompanion()
+    from .config import DATA_DIR
+    companion_phone = PhoneCompanion(DATA_DIR / "phone-pairings.json")
+    from .connect import ConnectGateway
+    connect_gateway = ConnectGateway(DATA_DIR / "connect-devices.json", admin_token=_token)
+    from .connect.approvals import make_phone_command_router
+    from .connect.chat import make_thread_chat
+    try:
+        brain.connect_gateway = connect_gateway
+    except Exception:
+        pass
+    _brain_memory = getattr(brain, "memory", None)
+    if _brain_memory is not None:
+        _command_router = make_phone_command_router(_brain_memory, connect_gateway)
+        connect_gateway.chat_handler = make_thread_chat(
+            _brain_memory, connect_gateway.registry, command_router=_command_router)
+
+    def _connect_event(device, payload):
+        if payload.get("kind") != "notification":
+            return
+        memory = getattr(brain, "memory", None)
+        if memory is None:
+            return
+        text = f"[{payload.get('package')}] {payload.get('title')}: {payload.get('text')}".strip()
+        if len(text) > 25:
+            memory.remember(text, source="android-notifications", topic="phone")
+
+    connect_gateway.event_handler = _connect_event
+
+    def _mesh_task(device, payload):
+        task = str(payload.get("task") or "").strip()
+        if not task or len(task) > 4000:
+            return {"ok": False, "error": "empty or oversized mesh task"}
+        return {"ok": True, "reply": str(brain.handle(task))[:8000]}
+
+    connect_gateway.mesh_handler = _mesh_task
+    from .groups import GroupStore
+    group_store = GroupStore(DATA_DIR / "groups.json")
+    from .group_runtime import GroupRuntime
+    group_runtime = GroupRuntime(group_store,
+                                 second_brain=getattr(brain, "second_brain", None))
 
     class Handler(BaseHTTPRequestHandler):
+        close_phone = staticmethod(lambda: (companion_phone.stop(), connect_gateway.stop()))
+
         def log_message(self, fmt, *args):
             pass
 
@@ -103,6 +145,18 @@ def make_handler(brain):
             m = brain.memory
             if u.path.startswith("/api/studio") and not self._studio_allowed():
                 return self._json({"error": "Open Workspace from the local Zeno dashboard."}, 403)
+            if u.path == "/api/studio/flowstate":
+                if not self._require_token():
+                    return None
+                from .flowstate import store_for
+
+                return self._json({"snapshots": store_for(m).list(), "projects": m.workspace_items("project")})
+            if u.path == "/api/studio/space-cleaner":
+                if not self._require_token():
+                    return None
+                from .space_cleaner import scan
+
+                return self._json(scan())
             if u.path == "/api/studio/appearance":
                 items = m.workspace_items("appearance")
                 return self._json({"theme": items[0]["value"] if items else "original"})
@@ -115,8 +169,21 @@ def make_handler(brain):
             if u.path == "/api/attention":
                 if not self._require_token("Reload the dashboard."):
                     return None
-                from .initiative import suggestion
-                return self._json({"notice": suggestion(m)})
+                from .initiative import pulse, suggestion
+                return self._json({"notice": suggestion(m), "pulse": pulse(m)})
+            if u.path == "/api/owner":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .daily_context import owner, weather
+                return self._json({"owner": owner(m), "weather": weather(m)})
+            if u.path == "/api/memory/day":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .daily_context import timeline
+                try:
+                    return self._json(timeline(m, parse_qs(u.query).get("day", [""])[0]))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
             if u.path == "/api/patterns":
                 if not self._require_token("Reload the dashboard."):
                     return None
@@ -159,6 +226,20 @@ def make_handler(brain):
                     "assignments": brain.suite.assignment_list(include_done=False, limit=30),
                     "backups": list_backups(bdir) if bdir else [],
                 })
+            if u.path == "/api/suite/store":
+                if not self._require_token():
+                    return None
+                from requests.exceptions import RequestException
+
+                from .ecommerce import store_connection, store_status
+
+                if not store_connection()["configured"]:
+                    return self._json({"ok": False, "detail": "Needs setup. Connect WooCommerce first."}, 409)
+                try:
+                    status = store_status()
+                except (RequestException, RuntimeError, ValueError):
+                    return self._json({"ok": False, "detail": "Store unavailable. Test WooCommerce in Connections."}, 502)
+                return self._json({"ok": True, "processing_orders": status["open_orders"], "out_of_stock": status["out_of_stock"]})
             if u.path == "/api/backup/list":
                 if not self._require_token("Reload the dashboard."):
                     return None
@@ -166,6 +247,25 @@ def make_handler(brain):
 
                 bdir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
                 return self._json({"backups": list_backups(bdir) if bdir else []})
+            if u.path in ("/api/second-brain/graph", "/api/second-brain/note"):
+                if not self._studio_allowed() or not self._require_token():
+                    if not self._studio_allowed():
+                        return self._json({"error": "Open Second Brain on this computer."}, 403)
+                    return None
+                qs = parse_qs(u.query)
+                raw_id = qs.get("id", [""])[0]
+                if raw_id and (not raw_id.isascii() or not raw_id.isdecimal() or len(raw_id) > 18
+                               or int(raw_id) < 1):
+                    return self._json({"error": "Choose a valid note."}, 400)
+                eid = int(raw_id) if raw_id else None
+                sb = brain.second_brain
+                if u.path.endswith("/note"):
+                    entry = sb.get(eid) if eid is not None else None
+                    return self._json({"entry": entry}) if entry else self._json({"error": "Note not found."}, 404)
+                status = qs.get("status", [""])[0] or None
+                graph = sb.graph(domain=qs.get("domain", [""])[0] or None,
+                                 query=qs.get("q", [""])[0][:300], focus=eid, status=status)
+                return self._json(graph) if graph is not None else self._json({"error": "Note not found."}, 404)
             if u.path == "/api/second-brain":
                 if not self._require_token("Reload the dashboard."):
                     return None
@@ -175,18 +275,70 @@ def make_handler(brain):
                 dom = (qs.get("domain") or [""])[0].strip() or None
                 q = (qs.get("q") or [""])[0].strip()
                 sb = brain.second_brain
-                entries = sb.recall(q, domain=dom, limit=40) if q else sb.list_entries(domain=dom, limit=40)
+                status = (qs.get("status") or [""])[0] or None
+                semantic = False
+                if q and qs.get("semantic") == ["1"]:
+                    entries, semantic = sb.hybrid_recall(q[:300], domain=dom, status=status, limit=40)
+                else:
+                    entries = (sb.recall(q[:300], domain=dom, limit=40, status=status) if q
+                               else sb.list_entries(domain=dom, limit=40, status=status))
                 return self._json({
                     "stats": sb.stats(),
+                    "embedding": sb.embedding_status(),
+                    "semantic": semantic,
+                    "semantic_chat": sb.use_semantic_chat(),
                     "entries": entries,
                     "domains": list(DOMAINS),
                     "kinds": list(KINDS),
                 })
+            if u.path == "/api/gesture":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Workspace on this computer."}, 403)
+                if not self._require_token():
+                    return None
+                from .hand_tracking import status
+
+                return self._json(status())
+            if u.path == "/api/everyday/subtitles":
+                if not self._studio_allowed():
+                    return self._json({"error":"Open Tools on this computer."},403)
+                if not self._require_token():
+                    return None
+                from .everyday import translation_status
+
+                try:
+                    result=translation_status(parse_qs(u.query).get("id",[""])[0],m.db_path.parent/"subtitles")
+                    return self._json(result)
+                except ValueError as error:
+                    return self._json({"error":str(error)},404)
+            if u.path == "/api/app-usage":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Desktop tools on this computer."}, 403)
+                if not self._require_token():
+                    return None
+                from .app_usage import today
+
+                return self._json(today(m))
+            if u.path in ("/api/desktop/windows", "/api/desktop/buttons"):
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Desktop tools on this PC."}, 403)
+                if not self._require_token():
+                    return None
+                from . import desktop_access
+
+                if u.path.endswith("/windows"):
+                    result = desktop_access.windows()
+                else:
+                    raw = parse_qs(u.query).get("window", [""])[0]
+                    if not raw.isascii() or not raw.isdecimal() or len(raw) > 19:
+                        return self._json({"error": "Choose an open window."}, 400)
+                    result = desktop_access.buttons(int(raw))
+                return self._json(result, 200 if result.get("ok") else 409)
             if u.path == "/api/routing":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Open Models in the local Zeno window."}, 403)
                 from .providers.router import route_status
-                return self._json(route_status())
+                return self._json({**route_status(), "experience": brain.memory.route_experience()})
             if u.path == "/api/system-console":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Open System in the local Zeno window."}, 403)
@@ -296,7 +448,7 @@ def make_handler(brain):
                 if not self._require_token("Reload the dashboard to view system status."):
                     return None
                 from .workstation import system_status
-                # The dashboard needs memory/disk, not the slow Windows battery probe.
+                # The System overview only uses memory and disk.
                 return self._json({"system": system_status(include_battery=False)})
             if u.path == "/api/insights":
                 if not self._require_token("Reload the dashboard to view insights."):
@@ -333,10 +485,9 @@ def make_handler(brain):
             if u.path == "/api/profiles":
                 if not self._require_token("Reload the dashboard to view profiles."):
                     return None
-                from .profiles import list_profiles
+                from .profiles import workspace_profiles
 
-                data_dir = m.db_path.parent if str(m.db_path) != ":memory:" else None
-                return self._json(list_profiles(data_dir=data_dir))
+                return self._json(workspace_profiles(m))
             if u.path == "/api/update-check":
                 if not self._require_token("Reload the dashboard to check updates."):
                     return None
@@ -360,15 +511,34 @@ def make_handler(brain):
             if u.path == "/api/autostart":
                 from .autostart import status
                 return self._json(status())
+            if u.path == "/api/google-workspace":
+                from .google_workspace import status
+
+                if not self._studio_allowed():
+                    return self._json({"error":"Open Connections on this computer."},403)
+                if not self._require_token():
+                    return None
+                return self._json(status())
+            if u.path == "/api/voice/cloud":
+                from .cloud_speech import status
+
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Voice Studio on this computer."}, 403)
+                if not self._require_token():
+                    return None
+                return self._json(status())
             if u.path == "/api/voice":
                 from .voice import (
                     available_engines,
                     current_kokoro_speed,
                     current_kokoro_voice,
+                    kokoro_voice_override,
                     current_profile,
                     kokoro_ready,
                     kokoro_voice_catalog,
                     load_profiles,
+                    private_voice_enabled,
+                    voice_is_local,
                 )
                 profiles = load_profiles()
                 return self._json({
@@ -377,8 +547,11 @@ def make_handler(brain):
                     "current": current_profile(),
                     "kokoro_ready": kokoro_ready(),
                     "kokoro_voice": current_kokoro_voice(),
+                    "kokoro_override": kokoro_voice_override(),
                     "kokoro_speed": current_kokoro_speed(),
                     "kokoro_voices": kokoro_voice_catalog(),
+                    "private_voice": private_voice_enabled(),
+                    "voice_is_local": voice_is_local(),
                     "engines": ", ".join(f"{k}={'ready' if v else 'off'}" for k, v in available_engines().items()),
                 })
             if u.path == "/api/agents":
@@ -397,7 +570,14 @@ def make_handler(brain):
             if u.path == "/api/phone-companion":
                 if not self._require_token("Reload the dashboard to view phone pairing."):
                     return None
-                return self._json(companion_phone.status())
+                status = companion_phone.status()
+                status["connect"] = connect_gateway.status()
+                return self._json(status)
+            if u.path == "/api/groups":
+                if not self._require_token("Reload the dashboard to view groups."):
+                    return None
+                return self._json({"groups": group_store.list_groups(
+                    include_messages="history=1" in (u.query or ""))})
             if u.path == "/api/devices":
                 from .service_setup import probe, statuses
                 from .smarthome import list_entities, tuya_devices
@@ -524,7 +704,8 @@ def make_handler(brain):
                         "pending_approvals": len(m.pending_approvals()),
                         "watchers": m.list_watchers(),
                     }
-                    payload = json.dumps({"routing_revision": route_revision(), "mic": mic, "companion": comp, "jobs": jobs, "status": status})
+                    from .turn_lifecycle import snapshot
+                    payload = json.dumps({"turns": snapshot(brain), "routing_revision": route_revision(), "mic": mic, "companion": comp, "jobs": jobs, "status": status})
                     if payload != last_payload:
                         self.wfile.write(f"event: state\ndata: {payload}\n\n".encode("utf-8"))
                         self.wfile.flush()
@@ -568,6 +749,30 @@ def make_handler(brain):
                     pass
 
         def _post(self, path, body):
+            m = brain.memory
+            if path == "/api/owner":
+                from .daily_context import clear_weather, refresh_weather, save_owner
+                try:
+                    action = body.get("action")
+                    if action == "profile":
+                        return self._json({"owner": save_owner(m, body)})
+                    if action == "weather":
+                        return self._json({"weather": refresh_weather(m, body.get("city"))})
+                    if action == "clear-weather":
+                        clear_weather(m)
+                        return self._json({"weather": {}})
+                    raise ValueError("Choose an owner profile action.")
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except OSError:
+                    return self._json({"error": "The profile or weather service is unavailable."}, 503)
+            if path == "/api/pulse/dismiss":
+                from .initiative import dismiss_pulse
+                try:
+                    dismiss_pulse(m, body.get("id"))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                return self._json({"ok": True})
             if path == "/api/memory/fact":
                 from .private_text import mask_secrets
 
@@ -596,9 +801,81 @@ def make_handler(brain):
                 if not self._studio_allowed():
                     return self._json({"error": "Open System in the local Zeno window."}, 403)
                 from .config import set_interaction
+                from .providers.ollama import preload_preferred
 
                 try:
-                    return self._json({"interaction": set_interaction(body)})
+                    interaction = set_interaction(body)
+                    if body.get("local_only") is True or body.get("prefer_ollama") is True:
+                        preload_preferred()
+                    return self._json({"interaction": interaction})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/studio/space-cleaner/delete":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Space Cleaner in the local Zeno dashboard."}, 403)
+                from pathlib import Path as _Path
+
+                from .space_cleaner import default_roots
+                from .workstation import undoable_delete
+
+                paths = body.get("paths") if isinstance(body.get("paths"), list) else []
+                sizes = body.get("sizes") if isinstance(body.get("sizes"), dict) else {}
+                roots = [r.resolve() for r in default_roots()]
+                results = []
+                for raw in paths[:50]:
+                    target = _Path(str(raw)).expanduser()
+                    try:
+                        resolved = target.resolve()
+                    except OSError:
+                        results.append({"path": str(raw), "ok": False, "detail": "bad path"})
+                        continue
+                    if not any(resolved == root or root in resolved.parents for root in roots):
+                        results.append({"path": str(raw), "ok": False,
+                                        "detail": "outside the scanned folders"})
+                        continue
+                    if not resolved.is_file():
+                        results.append({"path": str(raw), "ok": False,
+                                        "detail": "missing or changed since scan"})
+                        continue
+                    expected = sizes.get(str(raw), sizes.get(str(resolved)))
+                    try:
+                        actual = resolved.stat().st_size
+                    except OSError:
+                        results.append({"path": str(raw), "ok": False, "detail": "unreadable"})
+                        continue
+                    if expected is not None and int(expected) != actual:
+                        results.append({"path": str(raw), "ok": False,
+                                        "detail": "changed since scan; skipped"})
+                        continue
+                    res = undoable_delete(str(resolved))
+                    results.append({"path": str(raw), "ok": bool(res.get("ok")),
+                                    "detail": res.get("detail", "")})
+                deleted = sum(1 for r in results if r["ok"])
+                return self._json({"results": results, "deleted": deleted})
+            if path in ("/api/studio/flowstate/save", "/api/studio/flowstate/open", "/api/studio/flowstate/delete"):
+                if not self._studio_allowed():
+                    return self._json({"error": "Open FlowState in the local Zeno dashboard."}, 403)
+                from .flowstate import capture_snapshot, launch_snapshot, store_for
+                from .studio import label
+
+                try:
+                    name = label(body.get("name"))
+                    store = store_for(brain.memory)
+                    if path.endswith("/save"):
+                        state = capture_snapshot(brain.memory)
+                        previous = store.get(name) if body.get("overwrite") is True else None
+                        if previous is not None:
+                            state["active_thread_id"] = previous["active_thread_id"]
+                        state.update({kind: body.get(kind, []) for kind in ("folders", "apps", "tabs")})
+                        state["restore_thread"] = body.get("restore_thread", True) is True
+                        state["tab_window"] = body.get("tab_window") is True
+                        return self._json({"snapshot": store.save(name, state, overwrite=body.get("overwrite") is True)})
+                    if path.endswith("/delete"):
+                        return self._json({"deleted": store.delete(name)})
+                    snapshot = store.get(name)
+                    if snapshot is None:
+                        return self._json({"error": "That project no longer exists."}, 404)
+                    return self._json(launch_snapshot(snapshot, brain.memory))
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
             if path.startswith("/api/studio/"):
@@ -685,26 +962,22 @@ def make_handler(brain):
                 res = run_recipe(str(body.get("id") or ""), brain)
                 return self._json(res, 200 if res.get("ok") else 400)
             if path == "/api/profiles/create":
-                from .profiles import create_profile, list_profiles
-
-                data_dir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+                from .profiles import create_profile, workspace_profiles
                 try:
                     res = create_profile(
                         str(body.get("slug") or ""),
                         str(body.get("label") or ""),
                         str(body.get("mode") or "default"),
-                        data_dir=data_dir,
+                        data_dir=m.profile_root,
                     )
-                    return self._json({**res, "profiles": list_profiles(data_dir=data_dir)}, 201)
+                    return self._json({**res, "profiles": workspace_profiles(m)}, 201)
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
             if path == "/api/profiles/use":
-                from .profiles import list_profiles, set_active_profile
-
-                data_dir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+                from .profiles import set_active_profile, workspace_profiles
                 try:
-                    res = set_active_profile(str(body.get("slug") or ""), data_dir=data_dir)
-                    return self._json({**res, "profiles": list_profiles(data_dir=data_dir)}, 200 if res.get("ok") else 404)
+                    res = set_active_profile(str(body.get("slug") or ""), data_dir=m.profile_root)
+                    return self._json({**res, "profiles": workspace_profiles(m)}, 200 if res.get("ok") else 404)
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
             if path == "/api/threads/model":
@@ -762,6 +1035,30 @@ def make_handler(brain):
                     return self._json({"ok": True, "id": did}, 201)
                 except (TypeError, ValueError) as error:
                     return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/calculate":
+                from .commerce2 import ad_plan
+                from .ecommerce import profit
+                from .suites import position_size
+
+                try:
+                    kind = body.get("kind")
+                    if kind == "position":
+                        target = body.get("target")
+                        result = position_size(float(body["account"]), float(body["risk_pct"]),
+                                               float(body["entry"]), float(body["stop"]),
+                                               float(target) if target is not None else None)
+                    elif kind == "profit":
+                        result = profit(float(body["cost"]), float(body["price"]), float(body.get("fees", 0)),
+                                        float(body.get("shipping", 0)))
+                    elif kind == "ads":
+                        result = ad_plan(float(body["budget"]), float(body["cpc"]), float(body.get("ctr_pct", 1)))
+                    else:
+                        return self._json({"error": "Choose a calculator."}, 400)
+                except (KeyError, TypeError, OverflowError):
+                    return self._json({"error": "Enter a number for each required field."}, 400)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                return self._json(result, 400 if result.get("ok") is False else 200)
             if path == "/api/suite/deal/stage":
                 try:
                     ok = brain.suite.deal_update_stage(int(body.get("id") or 0), str(body.get("stage") or ""))
@@ -795,11 +1092,25 @@ def make_handler(brain):
                 title = str(body.get("title") or "").strip()
                 audience = str(body.get("audience") or "All").strip()
                 raw_body = str(body.get("body") or "").strip()
-                if not title or not raw_body:
-                    return self._json({"error": "Title and content are required."}, 400)
-                text = draft_lesson_plan(raw_body, title, audience) if kind == "lesson" else draft_circular(title, audience, raw_body)
+                if kind not in ("circular", "lesson") or not (1 <= len(title) <= 180 and 1 <= len(raw_body) <= 4000):
+                    return self._json({"error": "Choose a draft type and enter a title and content."}, 400)
+                if kind == "lesson":
+                    duration = body.get("duration", 45)
+                    if type(duration) is not int or not 15 <= duration <= 180 or len(raw_body) > 120:
+                        return self._json({"error": "Enter a subject and a duration from 15 to 180 minutes."}, 400)
+                    text = draft_lesson_plan(raw_body, title, audience, duration)
+                else:
+                    text = draft_circular(title, audience, raw_body)
                 nid = brain.suite.notice_save(kind, title, audience, text)
                 return self._json({"ok": True, "id": nid, "body": text}, 201)
+            if path == "/api/suite/attendance":
+                from .suites import attendance_summary
+
+                records = body.get("records")
+                if not isinstance(records, str) or not (1 <= len(records.strip()) <= 32000):
+                    return self._json({"error": "Paste attendance rows with a name and P, A, or L."}, 400)
+                result = attendance_summary(records)
+                return self._json(result) if result["ok"] else self._json({"error": result["detail"]}, 400)
             if path == "/api/suite/notice/status":
                 try:
                     ok = brain.suite.notice_set_status(int(body.get("id") or 0), str(body.get("status") or ""))
@@ -854,7 +1165,66 @@ def make_handler(brain):
                     return self._json({"ok": True, "markdown": text})
                 res = export_report_markdown(f"Zeno {sec.title()} Report", text, out_dir=brain.memory.db_path.parent / "reports")
                 return self._json({**res, "markdown": text}, 201)
+            if path in ("/api/second-brain/entity", "/api/second-brain/semantic-chat"):
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Second Brain on this computer."}, 403)
+                sb = brain.second_brain
+                if path.endswith("/semantic-chat"):
+                    if type(body.get("enabled")) is not bool:
+                        return self._json({"error": "Choose whether to use local search in replies."}, 400)
+                    sb.set_semantic_chat(body["enabled"])
+                    return self._json({"ok": True})
+                note_id = body.get("note_id")
+                if type(note_id) is not int or not 1 <= note_id < 2**63:
+                    return self._json({"error": "Choose a valid evidence note."}, 400)
+                try:
+                    if body.get("action") == "remove":
+                        aid = body.get("id")
+                        if type(aid) is not int or not 1 <= aid < 2**63 or not sb.remove_assertion(note_id, aid):
+                            raise ValueError("Relationship not found in this note.")
+                    else:
+                        sb.add_assertion(note_id, body.get("subject"), body.get("subject_kind"), body.get("relation"),
+                                         body.get("object"), body.get("object_kind"))
+                    return self._json({"ok": True})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/second-brain/index":
+                if not self._studio_allowed():
+                    return self._json({"error": "Rebuild the local index on this computer."}, 403)
+                from requests import RequestException
+
+                try:
+                    count = brain.second_brain.reindex_embeddings()
+                except (RequestException, TypeError, ValueError):
+                    return self._json({"error": "Start Ollama and install all-minilm to index notes. Keyword search is still available."}, 409)
+                return self._json({"ok": True, "count": count, **brain.second_brain.embedding_status()})
+            if path in ("/api/second-brain/edit", "/api/second-brain/unlink"):
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Second Brain on this computer."}, 403)
+                sb = brain.second_brain
+                if path.endswith("/unlink"):
+                    start, end, relation = body.get("from_id"), body.get("to_id"), body.get("relation")
+                    if (any(type(value) is not int or not 1 <= value < 2**63 for value in (start, end))
+                            or not isinstance(relation, str) or not 1 <= len(relation) <= 40):
+                        return self._json({"error": "Choose a valid connection."}, 400)
+                    ok = sb.unlink(start, end, relation)
+                    return self._json({"ok": True}) if ok else self._json({"error": "Connection not found."}, 404)
+                eid, version = body.get("id"), body.get("version")
+                keys = ("title", "content", "tags", "domain", "kind", "status")
+                if (type(eid) is not int or not 1 <= eid < 2**63 or type(version) not in (int, float)
+                        or not all(isinstance(body.get(key), str) for key in keys)):
+                    return self._json({"error": "Select a valid note and supply its fields."}, 400)
+                try:
+                    entry = sb.update(eid, version=version, **{key: body[key] for key in keys})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                return self._json({"ok": True, "entry": entry}) if entry else self._json({"error": "Note not found."}, 404)
             if path == "/api/second-brain":
+                from .private_text import mask_secrets
+
+                if any(mask_secrets(str(body.get(key) or "")) != str(body.get(key) or "")
+                       for key in ("title", "content", "tags")):
+                    return self._json({"error": "Remove credentials or payment card details before saving."}, 400)
                 try:
                     entry_id = brain.second_brain.save(
                         domain=str(body.get("domain") or "business"),
@@ -862,8 +1232,10 @@ def make_handler(brain):
                         title=str(body.get("title") or ""),
                         content=str(body.get("content") or ""),
                         tags=str(body.get("tags") or ""),
-                        source="dashboard",
+                        source="dashboard", overwrite=False,
                     )
+                    if not entry_id:
+                        return self._json({"error": "This title already exists in that category. Open the note to edit it."}, 409)
                     return self._json({"ok": True, "id": entry_id, "entry": brain.second_brain.get(entry_id)}, 201)
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
@@ -885,7 +1257,7 @@ def make_handler(brain):
                 return self._json({"ok": ok}, 200 if ok else 404)
             if path == "/api/phone-companion/start":
                 try:
-                    return self._json(companion_phone.start(body.get("address")))
+                    return self._json(companion_phone.start(body.get("address"), reconnect=body.get("reconnect") is True))
                 except ImportError:
                     return self._json({"error": "The QR dependency is missing. Install the project requirements and restart Zeno."}, 503)
                 except ValueError as error:
@@ -894,8 +1266,102 @@ def make_handler(brain):
                 companion_phone.stop()
                 return self._json(companion_phone.status())
             if path == "/api/phone-companion/forget":
-                companion_phone.forget(str(body.get("id") or ""))
+                try:
+                    companion_phone.forget(str(body.get("id") or ""))
+                except OSError:
+                    return self._json({"error": "Zeno couldn’t remove the saved pairing."}, 503)
                 return self._json(companion_phone.status())
+            if path == "/api/connect/start":
+                try:
+                    return self._json(connect_gateway.start(body.get("address"),
+                        reconnect=body.get("reconnect") is True,
+                        use_tls=body.get("tls") is not False))
+                except ImportError:
+                    return self._json({"error": "The QR dependency is missing. Install the project requirements and restart Zeno."}, 503)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/connect/stop":
+                connect_gateway.stop()
+                return self._json(connect_gateway.status())
+            if path == "/api/connect/forget":
+                try:
+                    connect_gateway.forget(str(body.get("id") or ""))
+                except OSError:
+                    return self._json({"error": "Zeno couldn’t remove the saved device."}, 503)
+                return self._json(connect_gateway.status())
+            if path == "/api/connect/tier":
+                try:
+                    connect_gateway.set_tier(str(body.get("id") or ""), str(body.get("tier") or ""))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                return self._json(connect_gateway.status())
+            if path == "/api/connect/execute":
+                # Dashboard-token gated (PC user present). Approval flag comes
+                # from the user's own confirm action in this UI.
+                try:
+                    result = connect_gateway.execute(
+                        str(body.get("device_id") or ""), str(body.get("action") or ""),
+                        body.get("params") if isinstance(body.get("params"), dict) else {},
+                        approval_granted=body.get("approval") is True)
+                except PermissionError as error:
+                    return self._json({"error": str(error)}, 403)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except ConnectionError as error:
+                    return self._json({"error": str(error)}, 409)
+                except TimeoutError as error:
+                    return self._json({"error": str(error)}, 504)
+                return self._json(result)
+            if path == "/api/connect/push":
+                from .connect import protocol as _connect_protocol
+                ok = connect_gateway.push(str(body.get("device_id") or ""),
+                    _connect_protocol.build("chat_reply",
+                                            {"text": str(body.get("text") or "")[:4000]}))
+                return self._json({"ok": ok}, 200 if ok else 409)
+            if path in ("/api/groups/create", "/api/groups/members/add",
+                        "/api/groups/members/remove", "/api/groups/post",
+                        "/api/groups/chat", "/api/groups/thread"):
+                group_id = str(body.get("group_id") or "")
+                try:
+                    if path == "/api/groups/create":
+                        return self._json(group_store.create(str(body.get("name") or "")), 201)
+                    if path == "/api/groups/members/add":
+                        group_store.add_member(group_id, str(body.get("kind") or ""),
+                                               str(body.get("ref_id") or ""),
+                                               str(body.get("role") or "member"),
+                                               model=str(body.get("model") or ""),
+                                               thread_id=body.get("thread_id") or 0)
+                        return self._json(group_store.get(group_id))
+                    if path == "/api/groups/members/remove":
+                        group_store.remove_member(group_id, str(body.get("kind") or ""),
+                                                  str(body.get("ref_id") or ""))
+                        return self._json(group_store.get(group_id))
+                    if path == "/api/groups/post":
+                        return self._json(group_store.post_message(
+                            group_id, str(body.get("sender_kind") or "human"),
+                            str(body.get("sender_id") or "pc"),
+                            str(body.get("text") or "")), 201)
+                    if path == "/api/groups/chat":
+                        return self._json(group_runtime.post_and_reply(
+                            group_id, str(body.get("sender_kind") or "human"),
+                            str(body.get("sender_id") or "pc"),
+                            str(body.get("text") or "")), 201)
+                    # /api/groups/thread — bind (or reuse) a Memory thread
+                    memory = getattr(brain, "memory", None)
+                    if memory is None:
+                        return self._json({"error": "Memory unavailable in this session."}, 503)
+                    group = group_store.get(group_id)
+                    thread_id = int(group["thread_id"] or 0)
+                    if not thread_id or memory.get_thread(thread_id) is None:
+                        thread_id = int(memory.create_thread()["id"])
+                        group_store.set_thread(group_id, thread_id)
+                    return self._json({"group_id": group_id, "thread_id": thread_id})
+                except KeyError:
+                    return self._json({"error": "Group not found."}, 404)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except OSError:
+                    return self._json({"error": "Zeno could not save group changes."}, 503)
 
             if path == "/api/reminders/ack":
                 from .workstation import due_reminders, mark_reminders_done
@@ -971,7 +1437,11 @@ def make_handler(brain):
                     attachments = text_attachments(body.get("attachments", []))
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
-                turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments, early_voice=True)
+                request_id = body.get("request_id", "")
+                if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f-]{0,64}", request_id):
+                    return self._json({"error": "Invalid request ID."}, 400)
+                turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments,
+                                early_voice=True, request_id=request_id)
                 if not turn.get("spoken_early"):
                     self._speak_turn(text, turn["reply"], turn.get("delivery", "natural"))
                 return self._json(turn)
@@ -1012,7 +1482,12 @@ def make_handler(brain):
                 if execute and brain.memory.get_thread(thread_id) is None:
                     return self._json({"error": "This conversation was deleted."}, 404)
                 timeout_s = max(3, min(20, int(body.get("timeout_s") or 10)))
-                result = listen_for_turn(timeout_s=timeout_s)
+                from .cloud_speech import selected_provider
+
+                if execute and self._studio_allowed() and selected_provider("stt"):
+                    result = listen_for_turn(timeout_s=timeout_s, cloud=True)
+                else:
+                    result = listen_for_turn(timeout_s=timeout_s)
                 if not result.get("ok") or not (result.get("text") or "").strip():
                     return self._json({"error": result.get("detail") or "No speech recognized. Check the microphone and try again.",
                                        "engine": result.get("engine", "none")}, 503)
@@ -1032,7 +1507,7 @@ def make_handler(brain):
                                           str(body.get("output_device") or ""))
                 return self._json({"ok": True, "audio": audio})
             if path == "/api/services/setup":
-                from .service_setup import FORMS, save_setup
+                from .service_setup import FORMS, clear_setup, save_setup
 
                 if not self._studio_allowed():
                     return self._json({"error": "Open Connections on this PC."}, 403)
@@ -1040,9 +1515,13 @@ def make_handler(brain):
                 if not isinstance(service, str) or service not in FORMS:
                     return self._json({"error": "This service has no setup form."}, 400)
                 try:
+                    if body.get("clear") is True:
+                        return self._json(clear_setup(service))
                     return self._json(save_setup(service, body.get("fields")))
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
+                except OSError:
+                    return self._json({"error": "Zeno couldn’t write local connection settings."}, 503)
             if path == "/api/services/discord/start":
                 from .discord_bot import start_bot
 
@@ -1191,17 +1670,161 @@ def make_handler(brain):
                     from .voice import current_profile
                     brain.voice_profile = current_profile()
                 return self._json({"ok": True} if ok else {"error": "Choose an available voice profile."}, 200 if ok else 400)
+            if path == "/api/turn/cancel":
+                from .turn_lifecycle import cancel
+
+                if not self._studio_allowed():
+                    return self._json({"error": "Cancel from this computer."}, 403)
+                token = str(body.get("id") or "")
+                if not cancel(brain, token):
+                    return self._json({"error": "This request already finished or is executing an action."}, 409)
+                return self._json({"ok": True, "status": "cancelled"})
+            if path == "/api/app-usage":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Desktop tools on this computer."}, 403)
+                from .app_usage import today
+
+                if body == {"clear": True}:
+                    brain.memory.clear_app_usage()
+                elif set(body) == {"enabled"} and type(body["enabled"]) is bool:
+                    if body["enabled"] and not today(brain.memory)["available"]:
+                        return self._json({"error": "App usage tracking is only available on Windows."}, 409)
+                    brain.memory.set_app_usage(body["enabled"])
+                else:
+                    return self._json({"error": "Choose a valid tracking preference."}, 400)
+                return self._json(today(brain.memory))
+            if path == "/api/desktop/invoke":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Desktop tools on this PC."}, 403)
+                from .desktop_access import button_target
+
+                result = button_target(body.get("window"), body.get("runtime_id"))
+                if not result.get("ok"):
+                    return self._json(result, 409)
+                target = result["target"]
+                approval = brain._request_approval("desktop_button",
+                    f'Invoke Windows button "{target["name"]}" in process {target["pid"]}', target)
+                return self._json({"ok": True, "status": approval.status,
+                                   "approval_id": approval.approval_id, "detail": str(approval)})
+            if path in ("/api/gesture/detect", "/api/gesture/install"):
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Workspace on this computer."}, 403)
+                from . import hand_tracking
+                from requests import RequestException
+
+                try:
+                    if path.endswith("/install"):
+                        return self._json(hand_tracking.install_model())
+                    return self._json(hand_tracking.detect_preview(body.get("frame")))
+                except hand_tracking.SetupError as error:
+                    return self._json({"error": str(error), "state": error.state}, 409)
+                except RequestException:
+                    return self._json({"error": "Could not reach Google to download the hand model."}, 503)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except (OSError, RuntimeError):
+                    return self._json({"error": "The local hand detector could not complete. Check the hand model and try again."}, 503)
+            if path == "/api/everyday":
+                if not self._studio_allowed():
+                    return self._json({"error":"Use Tools on this computer."},403)
+                from . import everyday
+                from requests import RequestException
+
+                operation=body.get("operation")
+                home=brain.memory.db_path.parent
+                if str(brain.memory.db_path)==":memory:" and operation not in ("speed","breaches"):
+                    return self._json({"error":"Open a saved workspace to use this tool."},400)
+                try:
+                    if operation=="speed":
+                        return self._json(everyday.speed_sample())
+                    if operation=="breaches":
+                        return self._json(everyday.check_breaches(str(body.get("email") or "")))
+                    if operation in ("open","inspect"):
+                        return self._json(everyday.browser_task(home/"isolated-web-profile",
+                            str(body.get("url") or ""),operation))
+                    if operation=="follow":
+                        url, link = everyday.browser_link_request(str(body.get("url") or ""),
+                                                                  str(body.get("link") or ""))
+                        approval = brain._request_approval("isolated_browser_link",
+                            f"Follow the same-site link ‘{link}’ on {url}", {"url": url, "link": link})
+                        return self._json({"ok": True, "detail": str(approval), "approval_id": approval.approval_id})
+                    if operation=="translate":
+                        text=str(body.get("path") or "")
+                        file=Path(text).expanduser()
+                        if not file.is_absolute():
+                            raise ValueError("Enter an absolute path to a local media file.")
+                        return self._json(everyday.start_translation(file,home/"subtitles"),202)
+                    if operation=="skill-draft":
+                        return self._json(everyday.write_skill_draft(home/"skill_drafts",
+                            str(body.get("title") or ""),body.get("steps")),201)
+                except ValueError as error:
+                    return self._json({"error":str(error)},400)
+                except RequestException:
+                    return self._json({"error":"The external check timed out or the service is unavailable."},503)
+                return self._json({"error":"Choose an everyday tool."},400)
+            if path == "/api/google-workspace":
+                if not self._studio_allowed():
+                    return self._json({"error":"Open Connections on this computer."},403)
+                from . import google_workspace
+                from requests import RequestException
+
+                action = body.get("action")
+                try:
+                    if action == "save":
+                        google_workspace.set_token(body.get("token"))
+                        return self._json({"ok":True,**google_workspace.status()})
+                    if action == "list":
+                        return self._json(google_workspace.list_items(str(body.get("service") or "")))
+                    if action == "draft":
+                        draft=google_workspace.checked_draft(body)
+                        if not google_workspace.status()["configured"]:
+                            raise ValueError("Add a Google Workspace OAuth access token first.")
+                        approval=brain._request_approval("google_workspace_draft",
+                            f'Create Gmail draft for {draft["to"]}: {draft["subject"]}\n{draft["message"]}', draft)
+                        return self._json({"ok":True,"detail":str(approval),"approval_id":approval.approval_id})
+                except ValueError as error:
+                    return self._json({"error":str(error)},400)
+                except RequestException:
+                    return self._json({"error":"Could not reach Google Workspace."},503)
+                return self._json({"error":"Choose a Google Workspace action."},400)
+            if path == "/api/voice/cloud":
+                if not self._studio_allowed():
+                    return self._json({"error": "Change speech providers on this PC."}, 403)
+                from .cloud_speech import status, update
+
+                fields = ("tts", "stt", "provider", "key", "voice_id")
+                if any(not isinstance(body.get(field, ""), str) for field in fields):
+                    return self._json({"error": "Enter valid speech provider settings."}, 400)
+                try:
+                    update(**{field: body.get(field,"").strip() for field in fields})
+                except ValueError as error:
+                    return self._json({"error":str(error)}, 400)
+                return self._json({"ok": True, **status()})
+            if path == "/api/voice/settings":
+                from .voice import change_voice_settings
+
+                if not self._studio_allowed():
+                    return self._json({"error": "Change voice settings on this computer."}, 403)
+                fields = {"voice", "speed", "private"}
+                if not body or set(body) - fields or any(value is None for value in body.values()):
+                    return self._json({"error": "Invalid voice settings."}, 400)
+                try:
+                    change_voice_settings(**body)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                return self._json({"ok": True})
             if path == "/api/voice/preview":
                 import base64
                 import tempfile
-                from .voice import SAMPLE_LINE, synthesize
+                from .voice import HINDI_SAMPLE_LINE, SAMPLE_LINE, synthesize
                 with tempfile.TemporaryDirectory(prefix="zeno-preview-") as folder:
-                    result = synthesize(SAMPLE_LINE, str(body.get("profile") or "") or None,
+                    line = HINDI_SAMPLE_LINE if body.get("language") == "hi" else SAMPLE_LINE
+                    result = synthesize(line, str(body.get("profile") or "") or None,
                                         out_wav=Path(folder) / "preview.wav")
                     if result.get("ok") and result.get("wav"):
                         return self._json({"ok": True, "engine": result["engine"],
                                            "wav_b64": base64.b64encode(Path(result["wav"]).read_bytes()).decode()})
-                return self._json({"error": "This voice could not be generated. Check internet access or install its Windows voice. Choose Zeno for the general offline fallback."}, 503)
+                return self._json({"error": result.get("detail") or "This voice could not be generated."}, 503)
             return self._json({"error": "Not found"}, 404)
 
         def _speak_turn(self, text, reply, delivery="natural"):
@@ -1221,6 +1844,23 @@ class _DashboardServer(ThreadingHTTPServer):
         self._stop_event = threading.Event()
         super().__init__(server_address, RequestHandlerClass)
 
+    def start_app_usage(self, memory):
+        from .app_usage import poll
+
+        threading.Thread(target=poll, args=(memory, self._stop_event),
+                         daemon=True, name="zeno-app-usage").start()
+
+    def handle_error(self, request, client_address):
+        import sys
+
+        if not isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            super().handle_error(request, client_address)
+
+    def server_close(self):
+        self._stop_event.set()
+        self.RequestHandlerClass.close_phone()
+        super().server_close()
+
     def shutdown(self):
         self._stop_event.set()
         super().shutdown()
@@ -1228,6 +1868,7 @@ class _DashboardServer(ThreadingHTTPServer):
 
 def serve(brain, host: str = "127.0.0.1", port: int = 8765) -> None:
     server = _DashboardServer((host, port), make_handler(brain))
+    server.start_app_usage(brain.memory)
     print(f"Zeno workspace: http://{host}:{port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
@@ -1241,5 +1882,6 @@ def serve_async(brain, host: str = "127.0.0.1", port: int = 8765):
     """Start the dashboard on a background thread for service mode."""
     import threading
     server = _DashboardServer((host, port), make_handler(brain))
+    server.start_app_usage(brain.memory)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

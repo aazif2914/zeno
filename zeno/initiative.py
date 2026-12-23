@@ -46,34 +46,59 @@ def suggestion(memory):
     settings = interaction_settings()
     if not settings["suggestions"] or (settings["quiet_nights"] and not 8 <= datetime.now().hour < 22):
         return None
-    notice = attention(memory)
-    if notice or not settings["learn_routines"]:
-        return notice
+    return attention(memory)
+
+
+_ROUTINES = ("briefing", "reminders", "watchers", "orders")
+
+
+def pulse(memory) -> list[dict]:
+    """Show optional tips in the interface. Dismissals are remembered by profile."""
+    from .config import interaction_settings
     from .perception import top_commands
-    for item in top_commands(memory):
-        if item["count"] >= 4 and item["command"] in ("briefing", "reminders", "watchers", "orders"):
-            return {"view": "automation", "text": f"You often use {item['command']}. Set up a schedule?"}
-    return None
+
+    settings = interaction_settings()
+    if not (settings["suggestions"] and settings["learn_routines"]):
+        return []
+    if settings["quiet_nights"] and not 8 <= datetime.now().hour < 22:
+        return []
+    dismissed = {item["name"] for item in memory.workspace_items("pulse_dismissal")}
+    return [{"id": command, "view": "automation",
+             "text": f"You use {command} often. You can schedule it from Automation."}
+            for item in top_commands(memory)
+            if (command := item["command"]) in _ROUTINES and item["count"] >= 4 and command not in dismissed]
+
+
+def dismiss_pulse(memory, command: str) -> None:
+    if command not in _ROUTINES:
+        raise ValueError("Choose a visible tip.")
+    if not any(item["name"] == command for item in memory.workspace_items("pulse_dismissal")):
+        memory.save_workspace_item("pulse_dismissal", command, "")
 
 
 def _profile(memory):
-    from .persona import companion_detail
+    from .daily_context import owner
+    from .persona import profile_fact_value
 
-    profile = {}
+    profile = owner(memory)
     try:
         items = memory.companion_details()
     except Exception:
         return profile
     for item in items:
-        detail = companion_detail(item["text"])
-        if detail and detail[0] == item["topic"]:
-            profile[detail[0]] = detail[1]
+        topic = item["topic"]
+        if topic not in ("name", "project") and topic not in profile:
+            profile[topic] = profile_fact_value(topic, item["text"])
     return profile
 
 
 def _last_turn(memory):
     try:
-        turns = memory.recent_turns(limit=1, thread_id=memory.active_conversation())
+        from .turn_lifecycle import current_turn
+
+        turn = current_turn.get()
+        thread = turn.thread if turn is not None else memory.active_conversation()
+        turns = memory.recent_turns(limit=1, thread_id=thread)
     except Exception:
         return None
     return turns[0] if turns else None
@@ -89,31 +114,24 @@ def _last_turn_age(memory, now: float):
         return turn, None
 
 
-_GREETING_LINES = (
-    "Hey, I'm here. What are we working on?",
-    "Hey, I'm here and listening. What's up?",
-    "Good to hear from you. I'm right here, what do you want to jump into?",
-    "Hey, I'm here. What's on your list?",
+_GREETING = re.compile(
+    r"(?:hi|hey|hello|yo)(?:[\s,]+(?:zeno|there))?|zeno|"
+    r"good (?:morning|afternoon|evening)(?:[\s,]+zeno)?|i['’]m back", re.I
 )
-_SULKY_GREETING_LINES = (
-    "Welcome back. It's Zeno, with a Z, whenever you're ready.",
-    "Back again. Still Zeno.",
-    "Hey. Zeno here, ready when you are.",
-)
+
+
+def is_greeting(text: str) -> bool:
+    return bool(_GREETING.fullmatch(text.strip().rstrip(".!?").rstrip()))
+
+
 _REPEAT_GREETING_LINES = (
-    "Already said hi! Still right here, go ahead.",
-    "Still here. What did you want to do?",
-    "You caught me listening. Go for it.",
-)
-_LONG_AWAY_LINES = (
-    "Been a minute! Everything stayed quiet on my end. Want to pick up where we left off?",
-    "Good to have you back. Everything held steady while you were out.",
-    "Welcome back. Anything new you want to dive into?",
+    "I’m here. Go ahead.",
+    "Still here, whenever you’re ready.",
 )
 
 
 def welcome(memory, state=None, now=None):
-    moment = datetime.now()
+    moment = datetime.fromtimestamp(now) if now is not None else datetime.now()
     hour = moment.hour
     period = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
     profile = _profile(memory)
@@ -124,54 +142,27 @@ def welcome(memory, state=None, now=None):
     elif _last_turn(memory):
         detail = "We can pick up where we left off."
     else:
-        detail = "Good to see you. What’s on your mind?"
+        detail = "I’m here. What’s on your mind?"
     return {"title": hello, "detail": detail}
 
 
 def greeting(memory, state=None, now=None):
-    """Warm, context-aware greeting. With a mood state it can be sulky
-    after a misname, teasing when 'hi' is repeated, or relieved after a
-    long absence; without one it stays a plain friendly welcome."""
-    import time as _time
-
+    """Acknowledge a greeting in the current conversation."""
     from .emotion import decay_state, next_reaction_index
 
-    now = float(now if now is not None else _time.time())
-    message = welcome(memory)
-    profile = _profile(memory)
-    project = profile.get("current project", "")
-    notice = suggestion(memory)
-    current = decay_state(state, now) if isinstance(state, dict) else None
+    now = float(now if now is not None else time.time())
     last, age = _last_turn_age(memory, now)
-    last_text = str(last.get("text") or "").strip().lower().rstrip(".!?") if last else ""
-    is_repeat = bool(last and age is not None and age < 180 and last_text in {
-        "hi", "hey", "hello", "yo", "hi zeno", "hey zeno", "hello zeno",
-        "zeno", "yes", "yes zeno", "good morning", "good afternoon",
-        "good evening", "i'm back", "i’m back",
-    })
-
-    def pick(lines):
-        if current is not None:
-            line = lines[next_reaction_index(current) % len(lines)]
-            if isinstance(state, dict):
-                state["reaction_index"] = current["reaction_index"]
-            return line
-        return lines[int(now) % len(lines)]
-
-    if current and current.get("mood") in ("annoyed", "possessive"):
-        return f"{message['title']} {pick(_SULKY_GREETING_LINES)}"
-    if is_repeat:
-        return f"{message['title']} {pick(_REPEAT_GREETING_LINES)}"
-    if age is not None and age > 12 * 3600:
-        line = pick(_LONG_AWAY_LINES)
-        if project:
-            line = f"{line} Want to pick up {project}?"
-        return f"{message['title']} {line}"
-    if notice:
-        return f"{message['title']} {notice['text']}"
-    if project and current is not None:
-        return f"{message['title']} I’m here. Want to pick up {project}, or is something else on your mind?"
-    return f"{message['title']} {pick(_GREETING_LINES)}"
+    if last and age is not None and age < 180 and is_greeting(last["text"]):
+        index = int(now)
+        if isinstance(state, dict):
+            current = decay_state(state, now)
+            index = next_reaction_index(current)
+            state["reaction_index"] = current["reaction_index"]
+        return _REPEAT_GREETING_LINES[index % len(_REPEAT_GREETING_LINES)]
+    message = welcome(memory, now=now)
+    notice = suggestion(memory)
+    detail = notice["text"] if notice else message["detail"]
+    return f"{message['title']} {detail}"
 
 
 _ADDRESS_RE = re.compile(
@@ -203,11 +194,11 @@ _BORED_LINES = (
     "Let's fix that. What's the most interesting thing you've been putting off?",
 )
 _CORRECTION_LINES = (
-    "There we go, Zeno. What are we doing?",
-    "Got it right. Go ahead.",
+    "Right, Zeno. Go ahead.",
+    "You’ve got it. I’m listening.",
 )
 _CORRECTION_HOW_LINES = (
-    "I'm doing well now that you've got the name right, Zeno. How's your day going?",
+    "I'm doing well. How’s your day going?",
     "Zeno here, doing well. How about you?",
 )
 _HOW_LINES = (
@@ -301,7 +292,6 @@ def emotional_reply(text: str, memory=None, state: dict | None = None,
     core = strip_vocative(raw, wrong[0]) if wrong else raw
     core = _ADDRESS_RE.sub("", core).strip()
     low = core.lower().strip().strip(".!?").strip()
-    words = low.split()
 
     # 1 · misname with nothing (or only thanks) attached: full correction.
     if wrong and (not low or re.fullmatch(r"(?:thank you|thanks|thx)", low)):
@@ -319,7 +309,8 @@ def emotional_reply(text: str, memory=None, state: dict | None = None,
 
     # 1b · name said right again ("It's Zeno", optionally + how-are-you):
     # relieved, instantly — never the AI's odd "persistence pays off".
-    if len(words) <= 9 and re.search(r"\b(?:it'?s|its|that'?s|i meant|i said)\s+zeno\b", low):
+    if re.fullmatch(r"(?:it['’]?s|that['’]?s|i meant|i said)\s+zeno"
+                    r"(?:[,.!]?\s+how are you)?", low):
         updated = record_positive(current, "correct-name", now)
         updated = _touched(updated, "relieved", now)
         pool = _CORRECTION_HOW_LINES if "how are you" in low else _CORRECTION_LINES
@@ -368,8 +359,7 @@ def emotional_reply(text: str, memory=None, state: dict | None = None,
     if low in ("i'm tired", "i’m tired", "i am tired", "i feel tired", "so tired", "i'm sleepy", "i’m sleepy"):
         updated = _touched(current, "sleepy", now)
         return _TIRED_LINES[next_reaction_index(updated) % len(_TIRED_LINES)], "sleepy", updated
-    if len(words) <= 7 and re.fullmatch(
-            r"i(?:'m| am| feel) (?:sad|lonely|scared|anxious|down|not okay|not ok)", low):
+    if re.fullmatch(r"i(?:['’]m| am| feel) (?:sad|lonely|scared|anxious|down|not okay|not ok)", low):
         updated = _touched(current, "gentle", now)
         return _SAD_LINES[next_reaction_index(updated) % len(_SAD_LINES)], "gentle", updated
     if low in ("i'm bored", "i’m bored", "i am bored", "so bored"):
@@ -377,8 +367,9 @@ def emotional_reply(text: str, memory=None, state: dict | None = None,
         return _BORED_LINES[next_reaction_index(updated) % len(_BORED_LINES)], "playful", updated
 
     # 6 · short good-news announcement.
-    if len(words) <= 9 and re.search(
-            r"\b(?:i got the job|we did it|i passed|i got accepted|i finally finished|i won|i got promoted)\b", low):
+    if not core.endswith("?") and re.fullmatch(
+            r"i got the job|we did it|i passed(?: my exam)?|i got accepted|"
+            r"i finally finished|i won|i got promoted", low):
         updated = _touched(current, "excited", now)
         return _GOOD_NEWS_LINES[next_reaction_index(updated) % len(_GOOD_NEWS_LINES)], "excited", updated
     return None
@@ -402,30 +393,70 @@ def _forgiven(state, now):
 
 def local_request(brain, text):
     from .conversation import active_thread
+    from .daily_context import owner
+    from .persona import profile_fact_value
     from .workstation import add_reminder
 
     memory = brain.memory
     request = text.strip().rstrip("?!").strip()
     lower = request.lower()
-    if lower in ("good morning", "good afternoon", "good evening", "i'm back", "i’m back"):
-        return greeting(memory)
     if lower in ("what do you remember about me", "what do you know about me"):
+        owner(memory)
         facts = memory.companion_details()
-        personal = memory.conn.execute(
-            "SELECT text FROM facts WHERE topic='user-profile' ORDER BY created_at DESC LIMIT 8"
-        ).fetchall()
         notes = [item["text"].replace("My ", "Your ", 1) for item in facts]
-        notes.extend(str(item[0]) for item in personal)
+        notes.extend(memory.personal_facts())
         if notes:
             return "Here’s what you’ve shared with me. " + " ".join(dict.fromkeys(notes))
         return "Your profile is empty. You can tell me your name, current project or goal."
-    preference = re.fullmatch(r"what(?: is|'s|’s) my (favou?rite (?:colou?r|food|music|movie|sport)|hobby|occupation|birthday)", lower)
-    if preference:
-        topic = preference[1].replace("favourite", "favorite").replace("colour", "color")
+    if lower in ("what projects am i working on", "what are my projects", "list my projects", "show my projects"):
+        current = ""
+        others = {}
+        for item in memory.companion_details():
+            topic = item["topic"]
+            if topic == "current project" and not current:
+                current = profile_fact_value(topic, item["text"])
+            elif topic == "project":
+                name = profile_fact_value(topic, item["text"])
+                others.setdefault(name.casefold(), name)
+        others.pop(current.casefold(), None)
+        lines = [f"Your current project is {current}."] if current else []
+        if others:
+            projects = ", ".join(others.values())
+            lines.append(f"You’re also working on {projects}." if current else f"You’re working on {projects}.")
+        return " ".join(lines) or "You haven’t told me about your projects yet."
+    preference = re.fullmatch(r"what(?: is|'s|’s) my (favou?rite (?:colou?r|food|music|movie|sport)"
+                             r"|hobby|occupation|birthday|answer length|preferred editor)", lower)
+    topic = preference[1].replace("favourite", "favorite").replace("colour", "color") if preference else ""
+    if lower in ("how do i like my answers", "how do i prefer my replies"):
+        topic = "answer length"
+    if topic:
         for item in memory.companion_details():
             if item["topic"] == topic:
+                if topic == "answer length":
+                    return f"You prefer {profile_fact_value(topic, item['text'])} answers."
                 return item["text"].replace("My ", "Your ", 1)
         return f"You haven’t told me your {topic} yet."
+    if lower in ("show today's timeline", "show today’s timeline", "what did we do today",
+                 "what did we talk about today"):
+        from .daily_context import timeline
+
+        summary = timeline(memory)
+        if not summary["items"]:
+            return "We don’t have any saved exchanges for today yet."
+        recent = list(dict.fromkeys(item["text"] for item in summary["items"]
+                                    if item["text"].lower().rstrip("?!.") != lower))[:5]
+        lines = [f"I saved {summary['count']} exchanges today. Here’s what we discussed recently."]
+        return "\n".join(lines + [f"- {text}" for text in recent])
+    click = re.fullmatch(r"(?:please )?click (?:the )?(?:windows )?button (.{1,120}?) in (.{1,120})", request, re.I)
+    if click:
+        from .desktop_access import named_button
+
+        outcome = named_button(click[2].strip(), click[1].strip())
+        if not outcome.get("ok"):
+            return ActionResult(outcome["detail"], "failed")
+        item = outcome["target"]
+        return brain._request_approval("desktop_button",
+                                      f"Invoke Windows button ‘{item['name']}’ in process {item['pid']}", item)
     if lower in ("what needs my attention", "what should i do next", "what's next", "what’s next"):
         notice = attention(memory)
         if notice:
@@ -437,9 +468,12 @@ def local_request(brain, text):
             if topic.lower().rstrip("?!.") not in (lower, "hello", "hi", "hey", "thanks", "i'm back"):
                 return f'You said “{topic[:220]}” on {datetime.fromtimestamp(turn["created_at"]):%b %d}.'
         return "There’s no earlier topic in this conversation yet."
-    if lower in ("what is my name", "what's my name", "what am i working on", "what is my goal",
-                 "what's my goal", "what is my current project"):
+    if lower.replace("’", "'") in ("what is my name", "what's my name", "what am i working on", "what is my goal",
+                                  "what's my goal", "what is my current project", "what's my current project"):
         key = "name" if "name" in lower else "goal" if "goal" in lower else "current project"
+        if key == "name":
+            name = owner(memory).get("name")
+            return f"Your name is {name}." if name else "You haven’t told me what to call you yet."
         for item in memory.companion_details():
             if item["topic"] == key:
                 return item["text"].replace("My ", "Your ", 1)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -17,6 +18,7 @@ from zeno.chat_tools import execute_tool_call
 from zeno.dashboard import serve_async
 from zeno.memory import Memory
 from zeno.modes import active_mode_id, parse_mode_command, set_active_mode
+from zeno.profiles import create_profile, open_workspace_memory, set_active_profile, workspace_profiles
 from zeno.suites import (
     WorkspaceSuite,
     attendance_summary,
@@ -57,6 +59,52 @@ class ModeTests(unittest.TestCase):
         brain.handle("school mode")
         self.assertTrue(brain.second_brain.recall("circular checklist", domain="admin"))
 
+    def test_voice_aliases_switch_mode_and_request_one_screen_read(self):
+        from zeno.conversation import run_turn
+
+        mem = Memory(Path(self.tmp.name) / "voice-commands.db")
+        self.addCleanup(mem.close)
+        brain = Brain(mem)
+        self.addCleanup(brain.second_brain.close)
+        with mock.patch("zeno.brain.describe_screen", return_value={"text": "Sample screen text"}) as screen, \
+             mock.patch("zeno.brain.call_brain") as model, mock.patch("zeno.brain.start_watch") as watch:
+            mode = run_turn(brain, "Hey Zeno, trading mode", "voice")
+            self.assertIn("Trader mode is active", mode["reply"])
+            look = run_turn(brain, "Hey Zeno, please look through my screen?", "voice")
+            self.assertEqual(look["reply"], "Sample screen text")
+            screen.assert_called_once_with()
+            watch.assert_not_called()
+            model.assert_not_called()
+
+    def test_workspace_switch_loads_separate_memory_and_drafts_on_restart(self):
+        root = Path(self.tmp.name)
+        create_profile("school-demo", label="School demo", data_dir=root)
+        personal = open_workspace_memory(data_dir=root)
+        personal.remember("Aster is my personal project.")
+        set_active_profile("school-demo", data_dir=personal.profile_root)
+        self.assertEqual(workspace_profiles(personal)["current"], "default")
+        self.assertEqual(workspace_profiles(personal)["active"], "school-demo")
+        personal.close()
+
+        school = open_workspace_memory(data_dir=root)
+        school_brain = Brain(school)
+        self.assertEqual(school.db_path.parent, root / "profiles" / "school-demo")
+        self.assertEqual(workspace_profiles(school)["current"], "school-demo")
+        self.assertFalse(school.recall("Aster"))
+        school.remember("The sample science fair is on Friday.")
+        school_brain.suite.notice_save("circular", "Science fair", "Grade 10", "Starts at 10 am.")
+        set_active_profile("default", data_dir=school.profile_root)
+        school_brain.second_brain.close()
+        school.close()
+
+        personal = open_workspace_memory(data_dir=root)
+        self.addCleanup(personal.close)
+        personal_brain = Brain(personal)
+        self.addCleanup(personal_brain.second_brain.close)
+        self.assertTrue(personal.recall("Aster"))
+        self.assertFalse(personal.recall("science fair"))
+        self.assertEqual(personal_brain.suite.notice_list(), [])
+
 
 class SuiteUnitTests(unittest.TestCase):
     def setUp(self):
@@ -71,6 +119,10 @@ class SuiteUnitTests(unittest.TestCase):
         self.assertTrue(self.suite.deal_update_stage(did, "won"))
         self.assertEqual(self.suite.deal_summary()["won_value"], 2500.0)
         self.assertEqual(self.suite.deal_summary()["open_value"], 0.0)
+        for i in range(201):
+            self.suite.deal_add(f"Sample deal {i}", value=5)
+        self.assertEqual(self.suite.deal_summary()["total"], 202)
+        self.assertEqual(self.suite.deal_summary()["open_value"], 1005.0)
 
     def test_position_size_and_trade_journal(self):
         sized = position_size(10000, 1.0, 100, 95, target=115)
@@ -79,10 +131,18 @@ class SuiteUnitTests(unittest.TestCase):
         self.assertEqual(sized["units"], 20.0)
         self.assertEqual(sized["risk_reward"], 3.0)
         self.assertFalse(position_size(10000, 1.0, 100, 100)["ok"])
+        self.assertFalse(position_size(10000, 1.0, 100, 95, target=90)["ok"])
+        self.assertFalse(position_size(10000, 1.0, float("nan"), 95)["ok"])
+        self.assertEqual(position_size(10000, 1.0, 100, 105, target=85)["risk_reward"], 3.0)
 
         tid = self.suite.journal_log("BTC", "long", 100, 95, 2, target=115, strategy="ORB")
         closed = self.suite.journal_close(tid, 110)
         self.assertEqual(closed["pnl"], 20.0)
+        self.assertIsNone(self.suite.journal_stats()["profit_factor"])
+        json.dumps(self.suite.journal_stats(), allow_nan=False)
+        with self.assertRaisesRegex(ValueError, "already closed"):
+            self.suite.journal_close(tid, 99)
+        self.assertEqual(self.suite.journal_stats()["net_pnl"], 20.0)
         tid2 = self.suite.journal_log("ETH", "short", 50, 55, 2)
         self.suite.journal_close(tid2, 55)
         stats = self.suite.journal_stats()
@@ -97,10 +157,14 @@ class SuiteUnitTests(unittest.TestCase):
         self.assertEqual(self.suite.notice_list()[0]["status"], "approved")
         plan = draft_lesson_plan("Physics", "Kinematics", "10", 45)
         self.assertIn("45 minutes", plan)
-        att = attendance_summary("Alice,P\nBob,A\nCara,L\nDan,P")
+        for duration in (15, 45, 180):
+            plan = draft_lesson_plan("Physics", "Kinematics", "10", duration)
+            self.assertEqual(sum(map(int, re.findall(r"\((\d+) min\)", plan))), duration)
+        att = attendance_summary("Name,Status\nAlice,P\nBob,A\nCara,L\nDan,P\nIncomplete row")
         self.assertTrue(att["ok"])
         self.assertEqual((att["present"], att["absent"], att["late"]), (2, 1, 1))
         self.assertEqual(att["absent_names"], ["Bob"])
+        self.assertEqual(att["ignored"], 1)
 
     def test_student_flashcards_leitner_and_assignments(self):
         cid = self.suite.card_add("Chemistry", "Symbol for Gold?", "Au")
@@ -207,6 +271,57 @@ class ToolsAndDashboardApiTests(unittest.TestCase):
         sreq = urllib.request.Request(base + "/api/suite", headers={"X-Zeno-Token": token})
         suite_data = json.loads(urllib.request.urlopen(sreq).read().decode("utf-8"))
         self.assertEqual(suite_data["mode"], "trader")
+
+        def post(path, values):
+            request = urllib.request.Request(
+                base + path,
+                data=json.dumps(values).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Zeno-Token": token},
+                method="POST",
+            )
+            with urllib.request.urlopen(request) as response:
+                return json.load(response)
+
+        draft = post("/api/suite/notice", {
+            "kind": "lesson", "title": "Refraction", "body": "Physics", "duration": 15,
+        })
+        self.assertIn("15 minutes", draft["body"])
+        self.assertEqual(self.brain.suite.notice_list()[0]["body"], draft["body"])
+        attendance = post("/api/suite/attendance", {"records": "Sample A,P\nSample B,A\nIncomplete"})
+        self.assertEqual((attendance["present"], attendance["absent"], attendance["ignored"]), (1, 1, 1))
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            post("/api/suite/notice", {"kind": "lesson", "title": "Refraction", "body": "Physics", "duration": 5})
+        self.assertEqual(ctx.exception.code, 400)
+
+        margin = post("/api/suite/calculate", {"kind": "profit", "cost": 20, "price": 40, "fees": 3, "shipping": 2})
+        self.assertEqual((margin["margin"], margin["margin_pct"], margin["breakeven_price"]), (15, 37.5, 25))
+        ads = post("/api/suite/calculate", {"kind": "ads", "budget": 100, "cpc": 0.5, "ctr_pct": 2})
+        self.assertEqual((ads["est_clicks"], ads["est_impressions"]), (200, 10000))
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            post("/api/suite/calculate", {"kind": "ads", "budget": 100, "cpc": 0})
+        self.assertEqual(ctx.exception.code, 400)
+        self.assertEqual(self.brain.handle("profit -20 40").status, "failed")
+        with mock.patch("zeno.broker.broker_status", return_value={"configured": False}), \
+             mock.patch("zeno.market.fetch_quote", return_value={"ok": True, "price": 100}), \
+             mock.patch("zeno.commerce2.paper_trade", return_value={"ok": False, "detail": "insufficient paper cash"}):
+            reply = self.brain.handle("trade buy ACME 150")
+        self.assertEqual(reply.status, "failed")
+        self.assertIn("insufficient paper cash", reply)
+
+        store_req = urllib.request.Request(base + "/api/suite/store", headers={"X-Zeno-Token": token})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(store_req)
+        self.assertEqual(ctx.exception.code, 409)
+        with mock.patch("zeno.ecommerce.store_connection", return_value={"configured": True}), \
+             mock.patch("zeno.ecommerce.woo_request", side_effect=[[{"id": 1}], [{"id": 2}]]) as woo:
+            with urllib.request.urlopen(store_req) as store_response:
+                self.assertEqual(json.load(store_response), {"ok": True, "processing_orders": 1, "out_of_stock": 1})
+            woo.assert_called_with("products?per_page=20&stock_status=outofstock")
+        with mock.patch("zeno.ecommerce.store_connection", return_value={"configured": True}), \
+             mock.patch("zeno.ecommerce.woo_request", side_effect=[[], {"code": "invalid"}]):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(store_req)
+            self.assertEqual(ctx.exception.code, 502)
 
 
 if __name__ == "__main__":

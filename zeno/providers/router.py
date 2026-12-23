@@ -7,11 +7,13 @@ import re
 import time
 import threading
 from collections import deque
+from contextvars import ContextVar
 from time import monotonic as trace_clock
 
 from ..config import interaction_settings, load_settings, resolve_key
 from ..persona import SYSTEM_PROMPT, is_persona_leak
 from ..private_text import mask_secrets
+from ..turn_lifecycle import TurnCancelled, checkpoint
 from .base import active_attempt, ProviderError, is_free_limit_text, reply_budget, reply_text_sink
 from .direct import call_direct
 from .ollama import call_ollama
@@ -32,6 +34,7 @@ _route_lock = threading.RLock()
 _route_history = deque(maxlen=16)
 _active = {}
 _revision = 0
+route_observer = ContextVar("route_observer", default=None)
 
 
 def route_revision():
@@ -87,6 +90,7 @@ def _record(route, outcome, since, result=None):
     with _route_lock:
         _route_history.appendleft({"route": route, "outcome": outcome,
                                    "model": _model_label((result or {}).get("model")),
+                                   "reason": (result or {}).get("reason", ""),
                                    "ms": round((trace_clock() - since) * 1000),
                                    "at": time.time()})
 
@@ -104,11 +108,11 @@ def _pause_service(route: str, error) -> None:
             _service_cooldown[route] = time.monotonic() + 60
 
 
-def _try(route: str, call, model=""):
+def _try(route: str, call, model="", *, reason=""):
     global _revision
     started = trace_clock()
     key = object()
-    item = {"route": route, "model": _model_label(model), "at": time.time()}
+    item = {"route": route, "model": _model_label(model), "at": time.time(), "reason": reason}
     with _route_lock:
         _active[key] = item
         _revision += 1
@@ -123,9 +127,14 @@ def _try(route: str, call, model=""):
     result = None
     outcome = "unavailable"
     try:
+        checkpoint()
         result = call()
+        checkpoint()
         outcome = "partial" if result.get("incomplete") else "answered"
         return result
+    except TurnCancelled:
+        outcome = "cancelled"
+        raise
     except Exception as error:
         if route.startswith("opencode-"):
             _pause_service(route, error)
@@ -135,8 +144,14 @@ def _try(route: str, call, model=""):
         active_attempt.reset(token)
         with _route_lock:
             _active.pop(key, None)
-            _record(route, outcome, started, result or item)
+            _record(route, outcome, started, {**item, **(result or {}), "reason": reason})
             _revision += 1
+        observer = route_observer.get()
+        if observer:
+            try:
+                observer(route, outcome, round((trace_clock() - started) * 1000))
+            except Exception:
+                pass
 
 
 def routing_purpose(text: str) -> str:
@@ -147,13 +162,20 @@ def routing_purpose(text: str) -> str:
 def call_brain(prompt: str, system: str | None = None, tools=None,
                image_b64: str | None = None, model: str | None = None,
                provider: str | None = None, mode: str | None = None,
-               purpose: str | None = None, *, text_only: bool = False) -> dict:
+               purpose: str | None = None, *, text_only: bool = False,
+               local_voice: tuple[str, str] | None = None,
+               local_followup: tuple[str, str, list[dict[str, str]]] | None = None,
+               brief_local_text: bool = False) -> dict:
     prompt = mask_secrets(prompt)
     cfg = load_settings()
     mode = (mode or cfg.get("mode") or "auto").lower()
-    system = system if system is not None else SYSTEM_PROMPT
+    system = mask_secrets(system) if system is not None else SYSTEM_PROMPT
     model_id = model or cfg.get("default_model") or "muse-ember-1.1-free"
     errors: list[str] = []
+    rate_limited = False
+
+    if text_only and (tools or image_b64):
+        raise ProviderError("unavailable", "This surface supports text generation only.")
 
     def ask_direct(name: str) -> dict:
         def request():
@@ -165,12 +187,14 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             if not tools and is_persona_leak(result.get("content", "")) and reply_text_sink.get() is None:
                 raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
             return result
-        return _try(name, request, _direct_model(name))
+        reason = "Saved API key for chat" if purpose != "complex" else "OpenCode unavailable"
+        return _try(name, request, _direct_model(name), reason=reason)
 
     if interaction_settings().get("local_only"):
         mode = "ollama"
     if provider and mode != "ollama":
-        return _try(provider, lambda: call_direct(provider, prompt, system, tools=tools, image_b64=image_b64), _direct_model(provider))
+        return _try(provider, lambda: call_direct(provider, prompt, system, tools=tools, image_b64=image_b64),
+                    _direct_model(provider), reason="Selected explicitly")
     purpose = purpose or routing_purpose(prompt)
     offline_eligible = not tools and not image_b64 and purpose != "complex"
     offline_attempted = False
@@ -178,16 +202,30 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
     def offline():
         nonlocal offline_attempted
         offline_attempted = True
+        reason = "Local-only setting" if mode == "ollama" else "Other routes unavailable" if errors else "Prefer Ollama"
         # An exhausted remote deadline must leave the offline fallback a chance to start.
         with reply_budget(32):
             from .ollama import MODEL
-            return _try("ollama-local", lambda: call_ollama(prompt, system), MODEL)
+            if local_voice is not None:
+                local_prompt, local_system = map(mask_secrets, local_voice)
+                return _try("ollama-local", lambda: call_ollama(local_prompt, local_system, brief_voice=True),
+                            MODEL, reason=reason)
+            if local_followup is not None:
+                current, instructions, recent = local_followup
+                history = [{"role": message["role"], "content": mask_secrets(message["content"])}
+                           for message in recent]
+                return _try("ollama-local", lambda: call_ollama(mask_secrets(current), mask_secrets(instructions),
+                                                               brief_text=brief_local_text, history=history),
+                            MODEL, reason=reason)
+            return _try("ollama-local", lambda: call_ollama(prompt, system), MODEL, reason=reason)
 
     if mode == "ollama" or (mode == "auto" and offline_eligible and interaction_settings()["prefer_ollama"]):
         if not offline_eligible:
             raise ProviderError("unavailable", "Ollama is reserved for ordinary text requests.")
         try:
             return offline()
+        except TurnCancelled:
+            raise
         except Exception as error:
             errors.append("Ollama: offline model unavailable")
             if mode == "ollama":
@@ -196,6 +234,7 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     "Ollama isn't running locally. Turn off Local-only in Settings or add an API key in Connections.",
                 ) from error
     def try_direct_keys() -> dict | None:
+        nonlocal rate_limited
         for name in DIRECT_ORDER:
             key = resolve_key(name)
             if not key:
@@ -206,6 +245,8 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                 continue
             try:
                 return ask_direct(name)
+            except TurnCancelled:
+                raise
             except Exception as error:
                 if isinstance(error, ProviderError) and error.kind == "rate_limit":
                     delay = error.retry_after_s
@@ -214,6 +255,9 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     with _route_lock:
                         _cooldown[identity] = time.monotonic() + max(1, delay)
                     errors.append(f"{name}: rate limited")
+                    rate_limited = True
+                    if mode == "auto" and purpose != "complex":
+                        return None
                     continue
                 if isinstance(error, ProviderError) and error.kind in ("auth", "gone"):
                     if len(key) >= 8:
@@ -233,15 +277,20 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         if mode == "direct":
             raise ProviderError("unavailable", "Direct mode: no configured key worked. " + "; ".join(errors))
 
-    if text_only and (tools or image_b64):
-        raise ProviderError("unavailable", "This surface supports text generation only.")
+    service_reason = ("API rate limited" if rate_limited else "Coding request" if purpose == "complex"
+                      else "Earlier routes unavailable" if errors else "Selected OpenCode" if mode != "auto"
+                      else "No API key available")
     if mode in ("auto", "service"):
         try:
             if _closed("opencode-desktop"):
                 raise ProviderError("cooldown", "OpenCode Desktop cooling down.")
             if text_only:
-                return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, text_only=True), model_id)
-            return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, image_b64=image_b64, tools=tools), model_id)
+                return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, text_only=True),
+                            model_id, reason=service_reason)
+            return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, image_b64=image_b64, tools=tools),
+                        model_id, reason=service_reason)
+        except TurnCancelled:
+            raise
         except Exception as error:
             errors.append(f"OpenCode desktop: {error}")
             if mode == "service":
@@ -251,7 +300,9 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             if _closed("opencode-local"):
                 raise ProviderError("cooldown", "OpenCode local service cooling down.")
             return _try("opencode-local", lambda: call_local(prompt, system, cfg.get("free_models") or [model_id],
-                        cfg.get("local_url") or "", tools=tools))
+                        cfg.get("local_url") or "", tools=tools), reason=service_reason)
+        except TurnCancelled:
+            raise
         except Exception as error:
             errors.append(f"OpenCode local: {error}")
     elif mode == "local":
@@ -263,6 +314,8 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
     if mode == "auto" and offline_eligible and not offline_attempted:
         try:
             return offline()
+        except TurnCancelled:
+            raise
         except Exception:
             errors.append("Ollama: offline model unavailable")
     raise ProviderError("unavailable", "No route answered. " + " | ".join(errors))

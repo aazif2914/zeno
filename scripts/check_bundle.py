@@ -26,12 +26,29 @@ def check_bundle(root: Path) -> list[str]:
     for rel in ("zeno/sapi_worker.ps1", "zeno/sapi_synth.ps1", "config/persona.md"):
         if not (internal / rel).is_file():
             problems.append(f"_internal/{rel} missing")
+    if any(internal.glob("kokoro_onnx-*.dist-info")):
+        espeak = internal / "espeakng_loader"
+        if not any(espeak.glob("*espeak*.dll")) or not (espeak / "espeak-ng-data" / "phondata").is_file():
+            problems.append("Kokoro's bundled eSpeak library or phoneme data is missing")
+        if not (internal / "kokoro_onnx" / "config.json").is_file():
+            problems.append("Kokoro's bundled vocabulary is missing")
     return problems
 
 
 def main(argv: list[str]) -> int:
     root = Path(argv[1]) if len(argv) > 1 else Path("dist/Zeno")
     problems = check_bundle(root)
+    if not problems:
+        from PyInstaller.archive.readers import CArchiveReader
+        from PyInstaller.loader.pyimod01_archive import ArchiveReadError
+
+        try:
+            archive = CArchiveReader(str(root / "Zeno.exe"))
+            embedded = next((name for name in archive.toc if name.endswith(".pyz")), None)
+            if not embedded or "pytesseract" not in archive.open_embedded_archive(embedded).toc:
+                problems.append("Bundled local OCR dependency (pytesseract) is missing")
+        except (OSError, ArchiveReadError) as error:
+            problems.append(f"Cannot read the executable archive: {error}")
     if problems:
         print(f"BUNDLE CHECK FAILED for {root}:")
         for problem in problems:

@@ -24,6 +24,7 @@ from pathlib import Path
 import requests
 
 from .config import DATA_DIR, hidden_subprocess_kwargs, load_settings, resolve_key
+from .private_text import mask_secrets
 from .providers.base import ProviderError
 from .providers.router import call_brain
 
@@ -49,10 +50,13 @@ def slugify(text: str, fallback: str = "site") -> str:
 
 def _unique_site_dir(title: str) -> Path:
     base = DATA_DIR / "sites" / slugify(title)
-    if (base / "index.html").exists():
-        base = base.with_name(f"{base.name}-{time.strftime('%H%M%S')}")
-    base.mkdir(parents=True, exist_ok=True)
-    return base
+    try:
+        base.mkdir(parents=True)
+        return base
+    except FileExistsError:
+        unique = base.with_name(f"{base.name}-{uuid.uuid4().hex[:10]}")
+        unique.mkdir()
+        return unique
 
 
 def _download_video(url: str, work_dir: Path) -> Path | None:
@@ -506,14 +510,17 @@ def _run_job(job_id: str, kind: str, fn, brain, memory) -> None:
     except Exception as error:
         result = {"ok": False, "detail": str(error)[:250]}
     ok = bool(result.get("ok"))
-    detail = str(result.get("detail") or ("Completed." if ok else "Failed."))
+    detail = mask_secrets(str(result.get("detail") or ("Completed." if ok else "Failed.")))
     preview_opened = False
     if ok and result.get("path"):
         from .workstation import open_url
 
         path = Path(result["path"])
         if path.is_file():
-            preview_opened = bool(open_url(path.resolve().as_uri()).get("ok"))
+            try:
+                preview_opened = bool(open_url(path.resolve().as_uri()).get("ok"))
+            except (OSError, RuntimeError, ValueError):
+                preview_opened = False
             detail += " Preview opened." if preview_opened else " Preview did not open. Open the saved file directly."
         else:
             ok = False
@@ -542,7 +549,7 @@ def _start_job(kind: str, title: str, fn, brain, memory) -> str:
             old = next((key for key, job in _jobs.items() if job["status"] != "running"), None)
             if old:
                 del _jobs[old]
-        _jobs[job_id] = {"id": job_id, "status": "running", "kind": kind, "title": title,
+        _jobs[job_id] = {"id": job_id, "status": "running", "kind": kind, "title": mask_secrets(title),
                          "detail": "Working.", "started_at": time.time()}
     threading.Thread(target=_run_job, args=(job_id, kind, fn, brain, memory),
                      daemon=True, name=f"zeno-{kind}-{job_id}").start()

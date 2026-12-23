@@ -6,13 +6,10 @@ and Google Gemini generateContent (text + vision).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-
 import requests
 
 from ..config import custom_endpoint, resolve_key
-from .base import request_timeout, ProviderError, finish
+from .base import request_timeout, retry_after_seconds, ProviderError, finish
 
 OPENAI_COMPAT = {
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
@@ -29,16 +26,7 @@ CLAUDE_DEFAULT = "claude-sonnet-4-5"
 def _check_status(response, provider: str) -> None:
     status = response.status_code
     if status == 429:
-        raw = response.headers.get("Retry-After")
-        delay = None
-        if raw:
-            try:
-                delay = float(raw)
-            except ValueError:
-                try:
-                    delay = (parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds()
-                except (TypeError, ValueError, OverflowError):
-                    pass
+        delay = retry_after_seconds(response.headers.get("Retry-After"))
         raise ProviderError("rate_limit", f"{provider} HTTP 429", retry_after_s=delay)
     if status >= 400:
         if status in (401, 403):

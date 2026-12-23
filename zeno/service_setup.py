@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlsplit
 
 from . import broker, discord_bot, ecommerce, gmail, meta_api, phone, smarthome, spotify
-from .config import instagram_account_id, load_settings, resolve_key, save_connection_fields
+from .config import clear_connection_fields, instagram_account_id, load_settings, resolve_key, save_connection_fields
 
 _results: dict[str, tuple[float, dict]] = {}
 
@@ -66,6 +66,13 @@ def save_setup(service: str, fields: dict) -> dict:
     if not values:
         raise ValueError("Enter at least one field to save.")
     save_connection_fields(section, values)
+    _results.pop(service, None)
+    return statuses()[service]
+
+
+def clear_setup(service: str) -> dict:
+    section, fields = FORMS[service]
+    clear_connection_fields(section, tuple(fields))
     _results.pop(service, None)
     return statuses()[service]
 

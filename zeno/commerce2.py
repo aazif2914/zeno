@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import time
+from math import isfinite
 from pathlib import Path
 
 from .config import DATA_DIR, hidden_subprocess_kwargs, load_settings
@@ -138,9 +139,13 @@ def forge_reel(title: str, facts: list[str], price: float | None = None) -> dict
 # ── ad lab (planning math; no platform posting) ────────────────────────────
 
 def ad_plan(budget: float, cpc: float, ctr_pct: float = 1.0) -> dict:
-    clicks = budget / cpc if cpc else 0
-    impressions = clicks / (ctr_pct / 100) if ctr_pct else 0
-    return {"budget": budget, "cpc": cpc, "est_clicks": round(clicks),
+    if not all(map(isfinite, (budget, cpc, ctr_pct))) or budget < 0 or cpc <= 0 or not 0 < ctr_pct <= 100:
+        raise ValueError("Budget must be nonnegative, CPC must be positive, and CTR must be above 0 and at most 100%.")
+    clicks = budget / cpc
+    impressions = clicks * 100 / ctr_pct
+    if not all(map(isfinite, (clicks, impressions))):
+        raise ValueError("The calculated estimate exceeds the supported range.")
+    return {"budget": budget, "cpc": cpc, "ctr_pct": ctr_pct, "est_clicks": round(clicks),
             "est_impressions": round(impressions),
             "note": "Planning estimates only — run ads in the platform dashboard "
                     "and track real CTR/CPC here over time."}
@@ -225,8 +230,10 @@ def _paper_save(state: dict) -> None:
 
 def paper_trade(symbol: str, qty: float, price: float, side: str = "buy") -> dict:
     sym = (symbol or "").upper().strip()
-    if not sym or qty <= 0 or price <= 0:
-        return {"ok": False, "detail": "symbol, positive qty and price required"}
+    if not sym or side not in {"buy", "sell"} or not all(
+        isfinite(value) and value > 0 for value in (qty, price, qty * price)
+    ):
+        return {"ok": False, "detail": "provide a symbol, buy or sell, and positive finite quantity and price"}
     state = _paper_load()
     pos = state["positions"].get(sym, {"qty": 0.0, "avg": 0.0, "last": price})
     cost = qty * price

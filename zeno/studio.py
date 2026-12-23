@@ -193,6 +193,10 @@ def operate(memory, action: str, body: dict) -> dict:
         from .workspace_sync import operate as sync
 
         return sync(memory, action.split("/", 1)[1], body)
+    if action == "plugin-sandbox":
+        from .plugin_sandbox import prepare
+
+        return prepare(memory, id, str(body.get("runtime") or ""))
     if action in ("plugin-install", "plugin-run"):
         from .workspace_plugins import install, prepare
 

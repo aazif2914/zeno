@@ -80,7 +80,7 @@ async function busy(button, label, fn) {
   try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
 }
 const titles={models:'Models',system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',modes:'Modes & Second Brain',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
-let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
+let activeView='home', chatBusy=false, chatRequest=null, audio=null, memoryRequest=null;
 const viewLoaders={models:loadRouting,system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,modes:loadModes,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
@@ -124,10 +124,15 @@ function route() {
   }
   if(viewLoaders[activeView]) viewLoaders[activeView]();
   const query=new URLSearchParams(params);
+  if(activeView==='modes'&&query.get('tab')==='brain'){
+    setBrainGraphView(query.get('graph')==='1',Number(query.get('note'))||null,false);
+    setModesTab('brain');
+  }
   if(activeView==='studio'&&query.get('tab')==='sequences')studioTab('sequences');
-  if(activeView==='connections'&&query.has('service'))document.querySelector('.connection-models').open=false;
+  if(activeView==='studio'&&query.get('tab')==='flowstate')studioTab('flowstate');
+  if(activeView==='connections'&&query.has('service'))$('model-key-connections').open=false;
   if(activeView==='connections'&&query.has('keys')){
-    const keys=document.querySelector('.connection-models');
+    const keys=$('model-key-connections');
     keys.open=true;
     keys.querySelector('summary').focus({preventScroll:true});
     requestAnimationFrame(()=>keys.scrollIntoView({block:'start'}));
@@ -164,6 +169,8 @@ function refreshClock(){
 }
 refreshClock();
 setInterval(refreshClock,10000);
+let turnLifecycle=[];
+const cancelTurnButtons=document.querySelectorAll('[data-cancel-turn]');
 let appConnected=false, pendingApprovals=0, serverWakeActive=false, backendListening=false, presenceStream={};
 let welcomeMessage=null, welcomeRequest=0;
 async function loadWelcome(){
@@ -182,15 +189,21 @@ function refreshAppState(){
     : backendListening||presenceStream.awake||presenceStream.phase==='listening' ? 'listening' : 'online';
   document.body.dataset.state = state;
   $('stop-speaking').hidden = state !== 'speaking';
+  const running=turnLifecycle.find(turn=>turn.thread===currentThread && turn.cancellable &&
+    (!chatRequest || turn.request_id===chatRequest.id));
+  cancelTurnButtons.forEach(button=>{
+    button.hidden=!running;
+    button.dataset.id=running?.id||'';
+  });
   $('attention-link').hidden = state !== 'online' || !$('attention-link').textContent;
   const [label, detail] = {
     offline:['Local service unavailable','Start Zeno to reconnect.'],
     speaking:['Speaking', companionSettings.mic_enabled===false||backendListening||chatBusy?'':'Press Talk to interrupt.'],
     thinking:['One moment','I’m working on your request.'],
     listening:['I’m listening','Go ahead.'],
-    online:[welcomeMessage?.title||'I’m here.',companionSettings.mic_enabled===false
+    online:[welcomeMessage?.title||'I’m here.',welcomeMessage?.detail||(companionSettings.mic_enabled===false
       ?'Mic is off. Open Conversation to type or turn the mic back on.'
-      :welcomeMessage?.detail||(serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?')]
+      :serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?')]
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
   $('presence-detail').textContent=(state==='online'&&presenceStream.error)|| (presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail);
@@ -272,6 +285,12 @@ async function loadApprovals() {
 $('refresh-approvals').addEventListener('click',e=>busy(e.currentTarget,'Refreshing…',loadApprovals));
 function sourceNode(source) {
   const text=String(source||'Unspecified source');
+  const chat=/^chat #(\d+)$/.exec(text);
+  if(chat){
+    const link=node('a','source-link',chat[1]==='0'?'Inbox':`Conversation #${chat[1]}`);
+    link.href=threadHash(chat[1]);
+    return link;
+  }
   try {const url=new URL(text);if(['http:','https:'].includes(url.protocol)){const link=node('a','source-link',text);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';return link;}}catch(error){}
   return node('span','',text);
 }
@@ -290,7 +309,7 @@ async function loadMemory() {
     results.replaceChildren();
     $('memory-count').textContent=`${facts.length} shown · ${query?'pinned matches first':'pinned first, then newest'}`;
     if(!facts.length)empty(results,query?'No matching facts':'A fresh page','Save something useful with “remember:”, or learn from a source.','bookmark','remember: ');
-    for(const fact of facts) {const row=node('article','item-row'),body=node('div','item-body'),meta=node('div','item-meta');body.append(node('p','',fact.text));meta.append(sourceNode(fact.source),node('span','',when(fact.created_at)));if(fact.topic)meta.append(node('span','',fact.topic));body.append(meta);
+    for(const fact of facts) {const row=node('article','item-row'),body=node('div','item-body'),meta=node('div','item-meta');body.append(node('p','',fact.text));meta.append(sourceNode(fact.origin||fact.source),node('span','',when(fact.created_at)));if(fact.topic)meta.append(node('span','',fact.topic));body.append(meta);
       const editor=node('details','fact-editor');
       const field=node('textarea');field.value=fact.text;field.maxLength=2000;
       field.setAttribute('aria-label','Saved fact');
@@ -428,17 +447,83 @@ async function loadKeys() {
   }catch(error){errorIn($('keys'),error,loadKeys);}
 }
 $('test-keys').addEventListener('click',async e=>{const output=$('key-result');output.hidden=false;output.textContent='Testing configured keys. Providers may take a moment…';try{await busy(e.currentTarget,'Testing…',async()=>{const result=await api('/api/keys/test?scope=models',undefined,120000);output.textContent=result.report||'Checks completed.';});}catch(error){output.textContent=error.message;}});
-document.querySelector('.connection-models').addEventListener('toggle',event=>{if(event.currentTarget.open)loadKeys();});
+$('model-key-connections').addEventListener('toggle',event=>{if(event.currentTarget.open)loadKeys();});
 function voiceName(profile){return String(profile).replace(/^zeno_/, '').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());}
+function loadVoicePreferences(data) {
+  const input=$('kokoro-voice');
+  input.replaceChildren(new Option('Use character voice',''));
+  for(const voice of data.kokoro_voices||[])input.append(new Option(voice.label+' · '+voice.style,voice.id));
+  input.value=data.kokoro_override||'';
+  $('kokoro-speed').value=data.kokoro_speed||1.08;
+  $('kokoro-speed-value').textContent=Number($('kokoro-speed').value).toFixed(2)+'×';
+  $('private-voice').checked=Boolean(data.private_voice);
+  const state=data.kokoro_ready?'Kokoro is ready.':'Kokoro needs its local runtime, model and voice files. An available fallback can still speak.';
+  $('kokoro-readiness').textContent=state+(data.voice_is_local?' Speech synthesis is offline.':' Hindi text can use the online Hindi voice.');
+}
+async function previewVoice(button,body,errorId='voice-pref-error') {
+  setError(errorId);
+  if(audio){audio.pause();audio=null;}
+  try{
+    await busy(button,'Preparing…',async()=>{
+      const result=await api('/api/voice/preview',body,35000);
+      if(!result.wav_b64)throw new Error('No audio was returned.');
+      audio=new Audio('data:audio/wav;base64,'+result.wav_b64);
+      await audio.play();
+      const label={hi:'Hindi',en:'English'}[body.language]||'Voice';
+      $('voice-preview-status').textContent=label+' sample · '+result.engine;
+      notify('Playing sample · '+result.engine);
+    });
+  }catch(error){setError(errorId,error.message);}
+}
+$('kokoro-speed').addEventListener('input',event=>{
+  $('kokoro-speed-value').textContent=Number(event.target.value).toFixed(2)+'×';
+});
+$('voice-preferences').addEventListener('submit',async event=>{
+  event.preventDefault();
+  setError('voice-pref-error');
+  const settings={voice:$('kokoro-voice').value,speed:Number($('kokoro-speed').value),private:$('private-voice').checked};
+  try{
+    await busy(event.submitter,'Saving…',()=>api('/api/voice/settings',settings));
+    if(settings.private&&audio){audio.pause();audio=null;}
+    await loadVoice();
+    $('voice-preview-status').textContent='Saved. Play a sample to hear the new settings.';
+  }catch(error){setError('voice-pref-error',error.message);}
+});
+for(const lang of ['en','hi'])$('voice-compare-'+lang).addEventListener('click',event=>previewVoice(event.currentTarget,{language:lang}));
+function showCloudSpeech(data){
+  const form=$('cloud-speech-form');
+  form.elements.tts.value=data.tts;
+  form.elements.stt.value=data.stt;
+  const cooling=Object.entries(data.cooldown||{}).filter(([,seconds])=>seconds>0)
+    .map(([key,seconds])=>key+' ('+seconds+' s)');
+  $('cloud-speech-status').textContent='Keys available · '+(Object.keys(data.configured).filter(key=>data.configured[key]).join(', ')||'None')+
+    (cooling.length?' · Using local speech while '+cooling.join(', ')+' is rate limited.':'');
+}
+$('cloud-speech-form').parentElement.addEventListener('toggle',async event=>{
+  if(!event.currentTarget.open)return;
+  try{showCloudSpeech(await api('/api/voice/cloud'));}
+  catch(error){$('cloud-speech-status').textContent=error.message;}
+});
+$('cloud-speech-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  try{
+    const data=await busy(event.submitter,'Saving…',()=>api('/api/voice/cloud',Object.fromEntries(new FormData(form))));
+    form.elements.key.value='';
+    form.elements.voice_id.value='';
+    showCloudSpeech(data);
+  }catch(error){$('cloud-speech-status').textContent=error.message;}
+});
 async function loadVoice() {
   try {
     loadMicStatus(); loadAudioDevices(); loadCompanion();
     const data=await api('/api/voice',undefined,7000);$('selected-voice').textContent=data.details?.[data.current]?.label||voiceName(data.current||'No voice selected');$('voice-engines').textContent=data.engines||'No engines detected';$('voices').replaceChildren();
+    loadVoicePreferences(data);
     for(const [index,profile] of (data.profiles||[]).entries()) {
       const selected=profile===data.current,row=node('article','item-row voice-row'+(selected?' selected':'')),body=node('div','item-body'),title=node('h3','',data.details?.[profile]?.label||voiceName(profile)),actions=node('div','item-actions');
       if(selected)title.append(node('span','selected-label','Selected'));
       body.append(title,node('p','',data.details?.[profile]?.description||'Voice profile'));
-      actions.append(action('Preview',async button=>{setError('voice-error');if(audio){audio.pause();audio=null;}try{await busy(button,'Preparing…',async()=>{const result=await api('/api/voice/preview',{profile},35000);if(!result.wav_b64)throw new Error('No audio was returned. Check the voice engine setup.');audio=new Audio('data:audio/wav;base64,'+result.wav_b64);try{await audio.play();}catch(error){throw new Error('Playback was blocked. Press Preview again to retry.');}notify('Playing '+(data.details?.[profile]?.label||voiceName(profile))+' · '+result.engine);});}catch(error){setError('voice-error',error.message);}},'secondary','play'));
+      actions.append(action('Preview',button=>previewVoice(button,{profile},'voice-error'),'secondary','play'));
       if(!selected)actions.append(action('Use voice',async button=>{setError('voice-error');try{await busy(button,'Selecting…',()=>api('/api/voice/set',{profile}));await loadVoice();notify('Voice selected: '+voiceName(profile));}catch(error){setError('voice-error',error.message);}}));
       row.append(node('span','voice-number',String(index+1).padStart(2,'0')),body,actions);$('voices').append(row);
     }
@@ -580,7 +665,8 @@ function setMessageBody(body,text){
     if(rest) body.append(node('pre','message-pre',displayText(rest)));
   } else {
     const prose=node('div');
-    for(const part of displayText(text).split(/(https?:\/\/[^\s<>"']+)/g)){
+    const parts=displayText(text).split('\n\nSecond Brain sources · ');
+    for(const part of parts[0].split(/(https?:\/\/[^\s<>"']+)/g)){
       if(/^https?:\/\//i.test(part)){
         const href=part.replace(/[),.;!?]+$/,'');
         const link=node('a','source-link',href);
@@ -589,6 +675,17 @@ function setMessageBody(body,text){
       }else prose.append(part);
     }
     body.append(prose);
+    const cites=parts.slice(1).join('\n\nSecond Brain sources · ');
+    if(cites){
+      const row=node('p','item-meta','Second Brain sources ');
+      for(const part of cites.split(/(Note #\d+)/g)){
+        const note=part.match(/^Note #(\d+)$/);
+        if(!note){row.append(part);continue;}
+        const link=node('a','source-link',part);link.href='#modes?tab=brain&graph=1&note='+note[1];
+        row.append(link);
+      }
+      body.append(row);
+    }
   }
 }
 function showVoiceLine(turn){
@@ -740,8 +837,9 @@ function renderTranscript(){
           if(turn.status==='failed'){
             const setup=node('a','text-link','Check setup');
             const guide=Object.keys(SERVICE_LABELS).find(key=>[key,SERVICE_LABELS[key]].some(label=>turn.reply.toLowerCase().includes(label.toLowerCase())));
-            const destination=guide?'#connections?service='+guide:/AI connection|provider/i.test(turn.reply)?'#models':
-              /microphone|recognizer/i.test(turn.reply)?'#voice':/credentials|API key/i.test(turn.reply)?'#connections?keys=1':'';
+            const destination=guide?'#connections?service='+guide:/credentials|API key/i.test(turn.reply)?'#connections?keys=1':
+              /AI connection|(?:AI|local) model|provider/i.test(turn.reply)?'#models':
+              /microphone|recognizer/i.test(turn.reply)?'#voice':'';
             if(destination){setup.href=destination;receipt.append(setup);}
           }
           if(turn.text&&!turn.attachment_names?.length)receipt.append(action('Edit & retry',()=>{
@@ -812,6 +910,22 @@ function renderAttachments(){
 function clearDraft(){
   $('q').value='';selectedFiles=[];drafts.delete(currentThread);renderAttachments();
 }
+function finishCancelledChat(request){
+  if(request!==chatRequest)return;
+  chatRequest=null;chatBusy=false;
+  if(currentThread===request.thread){
+    showExchange({text:request.display,reply:'I stopped that request.',status:'cancelled'});
+    if($('transcript-panel').open){
+      if(request.draft&&!$('q').value.trim()&&!selectedFiles.length){
+        $('q').value=request.draft.text;
+        selectedFiles=request.draft.files;
+        renderAttachments();
+      }
+      $('q').focus();
+    }
+  }
+  refreshAppState();
+}
 $('attach-file').addEventListener('click',()=>$('file-input').click());
 $('file-input').addEventListener('change',async e=>{
   const id=currentThread, input=e.currentTarget, files=Array.from(input.files), previous=selectedFiles;
@@ -838,28 +952,37 @@ $('file-input').addEventListener('change',async e=>{
 async function runCommand(rawText,{useDraft=true}={}){
   const text=(rawText||'').trim();if(!text||chatBusy||backendListening||readingFiles)return false;
   const id=currentThread, files=useDraft?selectedFiles:[];
-  chatBusy=true;refreshAppState();setError('command-error');
-  const display=/\b(?:keys\s+set|vault\s+(?:set|unlock))\b/i.test(text)?'Credential command':text;
+  const display=/\b(?:keys\s+set|vault\s+(?:set|unlock)|(?:set|save|add|change|enter)\s+(?:my\s+)?(?:[\w-]+\s+)?(?:api[ _-]*key|access[ _-]*token|password|pin))\b/i.test(text)?'Credential command':text;
+  const request={id:crypto.getRandomValues(new Uint32Array(4)).join('-'),thread:id,display,
+    draft:useDraft&&display===text?{text,files}:null};
+  chatRequest=request;chatBusy=true;refreshAppState();setError('command-error');
   showExchange({text:display,reply:'One moment…'});if(useDraft)clearDraft();
   try{
-    const result=await api('/api/chat',{text,thread_id:id,attachments:files.map(({name,text})=>({name,text}))},120000);
+    const result=await api('/api/chat',{text,thread_id:id,request_id:request.id,
+      attachments:files.map(({name,text})=>({name,text}))},120000);
+    if(chatRequest!==request)return false;
+    if(result.status==='cancelled'){finishCancelledChat(request);return false;}
     if(id===currentThread){
       const saved=result.id&&activeView==='home' ? (await loadConversation())?.some(turn=>turn.id===result.id) : false;
-      if(id===currentThread){
+      if(id===currentThread&&chatRequest===request){
         showExchange(saved?null:result);showVoiceLine(result);
         if(saved)$('conversation').scrollTop=$('conversation').scrollHeight;
       }
       if(result.history_warning)notify(result.history_warning);
     }
-    loadThreads();loadStatus();loadReminders();loadWelcome();return result.status!=='failed';
+    if(chatRequest!==request)return false;
+    loadThreads();loadStatus();loadReminders();loadWelcome();
+    return !['failed','cancelled','partial','clarify'].includes(result.status);
   }catch(error){
-    if(id===currentThread){
+    if(id===currentThread&&chatRequest===request){
       showExchange(null);setError('command-error',error.message);
       if(useDraft&&display===text&&!$('q').value&&!selectedFiles.length){$('q').value=text;selectedFiles=files;renderAttachments();}
     }
     return false;
   }
-  finally{chatBusy=false;refreshAppState();}
+  finally{
+    if(chatRequest===request){chatRequest=null;chatBusy=false;refreshAppState();}
+  }
 }
 $('command-form').addEventListener('submit',e=>{e.preventDefault();runCommand($('q').value);});
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('command-form').requestSubmit();}});
@@ -1217,14 +1340,18 @@ async function refreshPhoneCompanion(){
   }
   $('phone-qr-create').disabled=!address.options.length;
   $('phone-stop').hidden=!state.active;
+  $('phone-resume').hidden=state.active||!state.devices?.length;
+  $('phone-resume').disabled=!address.options.length;
   const devices=$('phone-devices');devices.replaceChildren();
-  if(state.devices?.length&&$('phone-feedback').textContent==='Waiting for phone confirmation…'){
-    $('phone-feedback').textContent='Phone paired.';
+  if(!$('phone-code').hidden&&state.pairing!=='waiting'){
+    $('phone-code').hidden=true;
+    $('phone-feedback').textContent=state.pairing==='expired'?'Code expired. Generate a new code.':'Phone paired.';
   }
   for(const dev of state.devices||[]){
     const row=node('div','item-row');
     row.append(node('strong','',dev.name),action('Forget device',async()=>{
-      await api('/api/phone-companion/forget',{id:dev.id}); await refreshPhoneCompanion();
+      try{await api('/api/phone-companion/forget',{id:dev.id});await refreshPhoneCompanion();}
+      catch(error){$('phone-feedback').textContent=error.message;}
     }));
     devices.append(row);
   }
@@ -1244,13 +1371,70 @@ $('phone-qr-create').addEventListener('click',async e=>{
     await refreshPhoneCompanion();
   }catch(error){$('phone-feedback').textContent=error.message;}
 });
-$('phone-stop').addEventListener('click',async e=>{
+$('phone-resume').addEventListener('click',async e=>{
   try{
-    await busy(e.currentTarget,'Stopping…',()=>api('/api/phone-companion/stop',{}));
-    $('phone-code').hidden=true;$('phone-feedback').textContent='Phone access stopped.';
+    await busy(e.currentTarget,'Resuming…',()=>api('/api/phone-companion/start',{address:$('phone-address').value,reconnect:true}));
+    $('phone-feedback').textContent='Phone access is open. Reopen the saved link on your phone.';
     await refreshPhoneCompanion();
   }catch(error){$('phone-feedback').textContent=error.message;}
 });
+$('phone-stop').addEventListener('click',async e=>{
+  try{
+    await busy(e.currentTarget,'Stopping…',()=>api('/api/phone-companion/stop',{}));
+    $('phone-code').hidden=true;$('phone-feedback').textContent='Phone access stopped. Pairings are still saved.';
+    await refreshPhoneCompanion();
+  }catch(error){$('phone-feedback').textContent=error.message;}
+});
+async function refreshGroups(){
+  const wrap=$('groups-list');
+  if(!wrap)return;
+  const data=await api('/api/groups?history=1');
+  wrap.replaceChildren();
+  for(const group of data.groups||[]){
+    const row=node('div','item-row');
+    const head=node('div');
+    head.append(node('strong','',group.name),
+      node('span','muted',' · '+(group.members||[]).length+' members · '+(group.message_count||0)+' messages'));
+    row.append(head);
+    row.append(node('p','muted',(group.members||[]).map(m=>m.kind+':'+m.ref_id).join(', ')||'No members yet — add an agent below.'));
+    for(const m of (group.messages||[]).slice(-10))
+      row.append(node('p','',(m.sender_id||m.sender_kind)+': '+m.text));
+    const form=node('form','inline-form');
+    const input=node('input');
+    input.placeholder='Message the group…';input.maxLength=4000;
+    input.setAttribute('aria-label','Message '+group.name);
+    const send=node('button','secondary','Send');send.type='submit';
+    form.append(input,send);
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();
+      const text=input.value.trim();
+      if(!text)return;
+      try{await api('/api/groups/chat',{group_id:group.id,text,sender_kind:'human',sender_id:'pc'});input.value='';await refreshGroups();}
+      catch(error){$('groups-status').textContent=error.message;}
+    });
+    row.append(form);
+    const agentRow=node('div','inline-actions');
+    for(const agentId of ['critic','marketer']){
+      agentRow.append(action('+ '+agentId,async()=>{
+        try{await api('/api/groups/members/add',{group_id:group.id,kind:'agent',ref_id:agentId});await refreshGroups();}
+        catch(error){$('groups-status').textContent=error.message;}
+      }));
+    }
+    row.append(agentRow);
+    wrap.append(row);
+  }
+  if(!wrap.children.length)wrap.append(node('p','muted','No groups yet. Create one above.'));
+}
+$('group-create-form')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  try{
+    await api('/api/groups/create',{name:new FormData(e.currentTarget).get('name')});
+    e.currentTarget.reset();
+    await refreshGroups();
+    $('groups-status').textContent='Group created.';
+  }catch(error){$('groups-status').textContent=error.message;}
+});
+refreshGroups().catch(()=>{});
 async function loadDevices() {
   const wrap = $('devices-grid');
   try {
@@ -1361,7 +1545,7 @@ const SERVICE_GUIDES = {
   },
   broker:{
     about:'Check access to the Alpaca account selected in Zeno’s configuration.',
-    steps:['Create paper trading keys in the Alpaca dashboard. Existing advanced settings determine whether the account uses paper or live endpoints.','Save the keys, then test account read access.'],
+    steps:['Create paper trading keys in the Alpaca dashboard. Zeno accepts paper accounts only.','Save the keys, then test account read access.'],
     fields:[['api_key_id','API key ID','password'],['api_secret_key','API secret key','password']]
   },
   woocommerce:{
@@ -1484,6 +1668,17 @@ async function loadServices(selected) {
           fields.append(group);
           inputs.push(input);
         }
+        controls.append(action('Clear saved settings',async button=>{
+          if(!window.confirm('Clear the values saved for this service on this PC? Environment settings will still apply.'))return;
+          try {
+            const state=await busy(button,'Clearing…',()=>api('/api/services/setup',{service:current,clear:true}));
+            if(request!==connectionLoad)return;
+            await loadServices(current);
+            $('service-detail').querySelector('[role=status]').textContent=
+              state.configured?'Saved values cleared. Other settings still configure this service.':'Saved connection settings cleared.';
+            loadRailServices();
+          }catch(error){result.textContent=error.message;}
+        }));
         form.append(fields,controls);
         form.addEventListener('submit',async event => {
           event.preventDefault();
@@ -1569,8 +1764,8 @@ for (const [id, key] of [['audio-in', 'input_device'], ['audio-out', 'output_dev
   });
 }
 function outcomeLabel(status) {
-  return {clarify:'Needs details',done:'Completed', failed:'Failed', waiting_approval:'Waiting for approval',
-          partial:'Partially completed', queued:'Queued', running:'Running',
+  return {cancelled:'Cancelled',clarify:'Needs details',done:'Completed', failed:'Failed', waiting_approval:'Waiting for approval',
+          partial:'Partially completed', queued:'Queued', running:'Running', blocked:'Blocked',
           denied:'Denied', interrupted:'Interrupted', unverified:'Unverified'}[status] || 'Unverified';
 }
 
@@ -1578,12 +1773,41 @@ async function checkAttention(){
   const link=$('attention-link');
   if(document.hidden || activeView!=='home')return;
   try{
-    const {notice}=await api('/api/attention');
+    const {notice,pulse=[]}=await api('/api/attention');
+    const digest=$('quiet-pulse'), items=$('quiet-pulse-items');
+    digest.hidden=!pulse.length;
+    $('quiet-pulse-count').textContent=pulse.length?String(pulse.length):'';
+    items.replaceChildren();
+    for(const tip of pulse){
+      const row=node('div','studio-row'), target=node('a','',tip.text), dismiss=node('button','secondary','Dismiss');
+      target.href='#'+tip.view;
+      dismiss.type='button';
+      dismiss.addEventListener('click',async()=>{
+        try{await api('/api/pulse/dismiss',{id:tip.id});checkAttention();}
+        catch(error){notify(error.message);}
+      });
+      row.append(target,dismiss);items.append(row);
+    }
     link.textContent=notice?.text||'';
     link.hidden=!notice||document.body.dataset.state!=='online';
     link.onclick=()=>{if(!notice)return;if(notice.view==='reminders')openDrawer('quick-panel');else location.hash=notice.view;};
   }catch{link.hidden=true;link.textContent='';}
 }
+async function cancelTurn(event){
+  const button=event.currentTarget;
+  const id=button.dataset.id, turn=turnLifecycle.find(turn=>turn.id===id), request=chatRequest;
+  if(!turn)return;
+  try{
+    await busy(button,'Stopping…',()=>api('/api/turn/cancel',{id}));
+    turnLifecycle=turnLifecycle.filter(turn=>turn.id!==id);
+    if(request&&turn.request_id===request.id)finishCancelledChat(request);
+    refreshAppState();notify('Request stopped.');
+  }catch(error){
+    if($('transcript-panel').open)setError('command-error',error.message);
+    else notify(error.message);
+  }
+}
+cancelTurnButtons.forEach(button=>button.addEventListener('click',cancelTurn));
 $('stop-speaking').addEventListener('click',async()=>{
   try{await api('/api/speech/stop',{});}catch(error){notify(error.message);}
 });
@@ -1725,6 +1949,7 @@ function connectEventStream(){
       sseConnected=true;
       try{
         const data=JSON.parse(ev.data||'{}');
+        if(data.turns){turnLifecycle=data.turns;refreshAppState();}
         if(data.routing_revision!==undefined && routeRevision!==data.routing_revision)loadRouting();
         if(data.status)applyStatusState(data.status);
         if(data.companion)applyCompanionState(data.companion);
@@ -1755,7 +1980,7 @@ function setModesTab(tabId){
   for(const k of ['tools','brain','lab','backup']){
     const panel=$('mpanel-'+k);if(panel)panel.hidden=(k!==tabId);
   }
-  if(tabId==='brain')loadSecondBrainData().then(renderSecondBrain).catch(()=>{});
+  if(tabId==='brain')refreshSecondBrain();
   if(tabId==='lab')loadLab();
   if(tabId==='backup')fetch('/api/artifacts',{headers:modesHeaders()}).then(r=>r.json()).then(renderArtifacts).catch(()=>{});
 }
@@ -1813,20 +2038,23 @@ function renderRecipes(data){
 }
 function renderProfiles(data){
   const activeEl=$('lab-profile-active'),list=$('lab-profiles-list');
-  if(activeEl)activeEl.textContent=data&&data.active?('Active: '+data.active):'';
+  const current=data?.current||data?.active;
+  if(activeEl)activeEl.textContent=current?(current===data.active?'Current: '+current:
+    'Current: '+current+' · Next launch: '+data.active):'';
   if(!list)return;
   list.replaceChildren();
   const rows=(data&&data.profiles)||[];
   for(const p of rows){
     const row=node('div','suite-row'),info=node('div','suite-row-main');
-    info.append(node('h4','',p.label+(p.active?' (active)':'')),node('p','muted',`${p.slug} · mode ${p.mode}`));
+    const suffix=p.slug===current?' (open)':p.active?' (next launch)':'';
+    info.append(node('h4','',p.label+suffix),node('p','muted',`${p.slug} · mode ${p.mode}`));
     row.append(info);
     if(!p.active){
       const sw=node('button','secondary compact-btn','Switch');
       sw.type='button';
       sw.addEventListener('click',async()=>{
         const r=await fetch('/api/profiles/use',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({slug:p.slug})}).then(x=>x.json());
-        if(r.ok){setModesMsg(`Switched to profile '${p.slug}'. Restart Zeno to load that vault.`);renderProfiles(r.profiles);}
+        if(r.ok){setModesMsg(`Restart Zeno to open the '${p.slug}' workspace.`);renderProfiles(r.profiles);}
         else setModesMsg(r.error||r.detail||'Switch failed.',true);
       });
       row.append(sw);
@@ -1885,7 +2113,7 @@ function setActiveSuitePane(suiteId){
   document.querySelectorAll('.suite-chip').forEach(btn=>{
     btn.setAttribute('aria-pressed',btn.dataset.suite===suiteId?'true':'false');
   });
-  for(const k of ['business','trader','school','student']){
+  for(const k of ['business','ecommerce','trader','school','student']){
     const pane=$('suite-pane-'+k);if(pane)pane.hidden=(k!==suiteId);
   }
 }
@@ -1964,13 +2192,30 @@ async function loadModes(keepSuite=false){
     renderSuite(suiteRes);
   }catch(_){setModesMsg('Could not load workspace modes.',true);}
 }
-async function loadSecondBrainData(){
-  const dom=($('sb-domain-filter')&&$('sb-domain-filter').value)||'';
-  const q=($('sb-query')&&$('sb-query').value.trim())||'';
+function secondBrainFilters() {
   const qs=new URLSearchParams();
-  if(dom)qs.set('domain',dom);
-  if(q)qs.set('q',q);
-  return fetch('/api/second-brain'+(qs.toString()?'?'+qs.toString():''),{headers:modesHeaders()}).then(r=>r.json());
+  for(const [key,id] of [['domain','sb-domain-filter'],['q','sb-query'],['status','sb-status-filter']]){
+    const value=$(id).value.trim();
+    if(value)qs.set(key,value);
+  }
+  if($('sb-semantic').checked)qs.set('semantic','1');
+  return qs;
+}
+function loadSecondBrainData(){
+  return api('/api/second-brain?'+secondBrainFilters());
+}
+let sbListRequest=0;
+async function refreshSecondBrain({resetGraph=false}={}){
+  const request=++sbListRequest;
+  if(resetGraph && !$('sb-graph').hidden)showBrainGraph();
+  try{
+    const result=await loadSecondBrainData();
+    if(request!==sbListRequest)return;
+    renderSecondBrain(result);
+    if(!resetGraph && !$('sb-graph').hidden)showBrainGraph({preserve:true});
+  }catch(error){
+    if(request===sbListRequest)errorIn($('sb-entries'),error,refreshSecondBrain);
+  }
 }
 function renderSecondBrain(data){
   const list=$('sb-entries');if(!list)return;
@@ -1980,6 +2225,13 @@ function renderSecondBrain(data){
   if(st.total){
     const summary=node('p','muted empty-note',`${st.auto_learned||0} auto-learned · ${st.manual_count||0} saved by you · ${st.template_count||0} starter templates · ${st.links||0} links`);
     list.append(summary);
+  }
+  const index=data?.embedding;
+  $('sb-semantic-chat').checked=Boolean(data.semantic_chat);
+  if(index){
+    const label=$('sb-semantic').checked&&$('sb-query').value.trim()
+      ?data.semantic?' · related meanings included':index.indexed?' · keyword search only':' · keyword search until notes are indexed':'';
+    $('sb-index-status').textContent=index.indexed+' of '+Math.min(index.eligible,index.limit)+' notes indexed locally'+label;
   }
   const entries=(data&&data.entries)||[];
   if(!entries.length){
@@ -1994,23 +2246,14 @@ function renderSecondBrain(data){
     if(e.kind&&e.kind!=='note')meta.append(node('span','kind-tag',e.kind));
     if(String(e.source||'').startsWith('chat'))meta.append(node('span','kind-tag','Auto-learned'));
     else if(String(e.source||'')==='framework-template')meta.append(node('span','kind-tag','Starter'));
+    if(e.status==='review')meta.append(node('span','kind-tag','Needs review'));
+    if(e.status==='archived')meta.append(node('span','kind-tag','Archived'));
     const body=node('div','brain-card-body');
     body.append(node('h4','',e.title),node('p','',String(e.content||'').slice(0,220)));
-    const ask=node('button','secondary compact-btn','Ask Zeno');
-    ask.type='button';
-    ask.addEventListener('click',()=>{
-      const prompt=`Using my saved note "${e.title}", help me apply it right now.`;
-      if(typeof compose==='function')compose(prompt);else location.hash='#home';
-    });
-    const del=node('button','text-button danger-link','Delete');
-    del.type='button';
-    del.addEventListener('click',async()=>{
-      await fetch('/api/second-brain/delete',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:e.id})});
-      setModesMsg('Deleted "'+e.title+'".');
-      renderSecondBrain(await loadSecondBrainData());
-    });
     const foot=node('div','brain-card-foot');
-    foot.append(ask,del);
+    foot.append(action('Open note',()=>openBrainNote(e.id),'secondary compact-btn'),
+      action('Show in graph',()=>setBrainGraphView(true,e.id),'secondary compact-btn'));
+    if(['active','reference'].includes(e.status))foot.append(action('Ask Zeno',()=>askAboutBrainNote(e),'text-button compact-btn'));
     card.append(meta,body,foot);
     list.append(card);
   }
@@ -2021,7 +2264,7 @@ function renderSuite(s){
   const js=s.journal_stats||{total:0,open:0,win_rate_pct:0,net_pnl:0};
   const cs=s.card_stats||{total:0,due:0,mastered:0};
   const kb=$('kpi-business');
-  if(kb){kb.replaceChildren(buildKpi('Deals',ds.total),buildKpi('Open pipeline',ds.open_value),buildKpi('Won value',ds.won_value),buildKpi('Due today',ds.due_today));}
+  if(kb){kb.replaceChildren(buildKpi('Deals',ds.total),buildKpi('Open pipeline',ds.open_value),buildKpi('Won value',ds.won_value),buildKpi('Due or overdue',ds.due_today));}
   if($('deal-count-label'))$('deal-count-label').textContent=ds.total+' total';
   const deals=$('suite-deals');
   if(deals){
@@ -2036,8 +2279,13 @@ function renderSuite(s){
         const opt=new Option(st[0].toUpperCase()+st.slice(1),st,false,d.stage===st);sel.append(opt);
       }
       sel.addEventListener('change',async()=>{
-        const r=await fetch('/api/suite/deal/stage',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:d.id,stage:sel.value})}).then(x=>x.json());
-        if(r.ok){setModesMsg(`${d.name} moved to ${sel.value}.`);loadModes(true);}
+        const stage=sel.value;
+        sel.disabled=true;
+        try{
+          await api('/api/suite/deal/stage',{id:d.id,stage});
+          d.stage=stage;setModesMsg(`${d.name} moved to ${stage}.`);loadModes(true);
+        }catch(error){sel.value=d.stage;setModesMsg(error.message,true);}
+        finally{sel.disabled=false;}
       });
       row.append(info,sel);deals.append(row);
     }
@@ -2061,9 +2309,11 @@ function renderSuite(s){
           const raw=window.prompt('Exit price for '+t.symbol+':');
           if(!raw)return;
           const xp=Number(raw);
-          if(!Number.isFinite(xp)){setModesMsg('Enter a valid exit price.',true);return;}
-          const r=await fetch('/api/suite/journal/close',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:t.id,exit_price:xp})}).then(x=>x.json());
-          if(r.ok){setModesMsg(`Closed ${t.symbol} (PnL ${r.trade.pnl}).`);loadModes(true);}
+          if(!Number.isFinite(xp)||xp<=0){setModesMsg('Enter a positive exit price.',true);return;}
+          try{
+            const r=await busy(closeBtn,'Saving…',()=>api('/api/suite/journal/close',{id:t.id,exit_price:xp}));
+            setModesMsg(`Closed ${t.symbol} (PnL ${r.trade.pnl}).`);loadModes(true);
+          }catch(error){setModesMsg(error.message,true);}
         });
         row.append(closeBtn);
       }
@@ -2079,6 +2329,9 @@ function renderSuite(s){
     for(const n of notices.slice(0,20)){
       const row=node('article','suite-row'),info=node('div','suite-row-main');
       info.append(node('h4','',`${n.title}`),node('p','muted',`${n.kind} · To: ${n.audience}`));
+      const preview=node('details','notice-preview'), text=node('pre','',n.body);
+      preview.append(node('summary','','Read draft'),text);
+      info.append(preview);
       const sel=node('select','inline-select');
       sel.setAttribute('aria-label','Status for '+n.title);
       for(const st of ['draft','approved','archived'])sel.append(new Option(st[0].toUpperCase()+st.slice(1),st,false,n.status===st));
@@ -2161,34 +2414,72 @@ document.querySelectorAll('[data-sb-cat]').forEach(btn=>btn.addEventListener('cl
   const val=btn.dataset.sbCat||'';
   if($('sb-domain-filter'))$('sb-domain-filter').value=val;
   document.querySelectorAll('[data-sb-cat]').forEach(b=>b.setAttribute('aria-pressed',b===btn?'true':'false'));
-  renderSecondBrain(await loadSecondBrainData());
+  refreshSecondBrain({resetGraph:true});
 }));
 if($('mode-guide-toggle'))$('mode-guide-toggle').addEventListener('click',()=>{
   const next=localStorage.getItem('zeno_hide_mode_guide')==='1'?'0':'1';
   localStorage.setItem('zeno_hide_mode_guide',next);syncGuideToggle();
 });
-if($('risk-calc-form'))$('risk-calc-form').addEventListener('submit',ev=>{
+$('risk-calc-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
-  const acct=Number($('risk-account').value),rpct=Number($('risk-pct').value),entry=Number($('risk-entry').value),stop=Number($('risk-stop').value),tp=Number($('risk-target').value||0);
-  const dist=Math.abs(entry-stop);
   const out=$('risk-calc-result');
-  if(!(acct>0&&rpct>0&&dist>0)){out.textContent='Account and risk % must be > 0, and entry must differ from stop.';return;}
-  const riskAmt=acct*(rpct/100),units=riskAmt/dist,side=entry>stop?'Long':'Short';
-  let txt=`${side} · Size: ${units.toFixed(4)} units (value ${(units*entry).toFixed(2)}) · Risk: ${riskAmt.toFixed(2)} (${rpct}%)`;
-  if(tp>0)txt+=` · R:R: ${(Math.abs(tp-entry)/dist).toFixed(2)}`;
-  out.textContent=txt;
+  try{
+    const values={kind:'position',account:$('risk-account').value,risk_pct:$('risk-pct').value,
+      entry:$('risk-entry').value,stop:$('risk-stop').value,target:$('risk-target').value||null};
+    const r=await busy(ev.submitter,'Calculating…',()=>api('/api/suite/calculate',values));
+    const side=r.side==='long'?'Long':'Short';
+    const ratio=r.risk_reward===undefined?'':` · Reward/risk ${r.risk_reward}`;
+    out.textContent=`${side} · ${r.units} units (position value ${r.position_value}) · Risk ${r.risk_amount} (${r.risk_pct}%)${ratio}`;
+  }catch(error){out.textContent=error.message;}
 });
-if($('sb-search-form'))$('sb-search-form').addEventListener('submit',async ev=>{ev.preventDefault();renderSecondBrain(await loadSecondBrainData());});
-if($('sb-domain-filter'))$('sb-domain-filter').addEventListener('change',async()=>renderSecondBrain(await loadSecondBrainData()));
+const commerceResults={
+  profit:r=>`Unit profit ${r.margin.toFixed(2)} · Margin ${r.margin_pct}% · Break-even price ${r.breakeven_price.toFixed(2)}`,
+  ads:r=>`${r.est_clicks.toLocaleString()} estimated clicks · ${r.est_impressions.toLocaleString()} estimated impressions`
+};
+for(const [kind, format] of Object.entries(commerceResults)){
+  $(`${kind}-calc-form`).addEventListener('submit',async ev=>{
+    ev.preventDefault();
+    const output=$(`${kind}-calc-result`);
+    try{
+      const fields=Object.fromEntries(new FormData(ev.currentTarget));
+      const result=await busy(ev.submitter,'Calculating…',()=>api('/api/suite/calculate',{kind,...fields}));
+      output.textContent=format(result);
+    }catch(error){output.textContent=error.message;}
+  });
+}
+$('store-snapshot-btn').addEventListener('click',async ev=>{
+  const output=$('store-snapshot-result');
+  try{
+    const store=await busy(ev.currentTarget,'Checking…',()=>api('/api/suite/store',undefined,65000));
+    output.textContent=`Sample found ${store.processing_orders} processing orders and ${store.out_of_stock} out-of-stock products.`;
+  }catch(error){output.textContent=error.message;}
+});
+if($('sb-search-form'))$('sb-search-form').addEventListener('submit',ev=>{ev.preventDefault();refreshSecondBrain({resetGraph:true});});
+if($('sb-domain-filter'))$('sb-domain-filter').addEventListener('change',()=>refreshSecondBrain({resetGraph:true}));
+$('sb-status-filter').addEventListener('change',()=>refreshSecondBrain({resetGraph:true}));
+$('sb-semantic').addEventListener('change',()=>refreshSecondBrain({resetGraph:true}));
+$('sb-semantic-chat').addEventListener('change',async event=>{
+  const setting=event.currentTarget;
+  try{await api('/api/second-brain/semantic-chat',{enabled:setting.checked});}
+  catch(error){setting.checked=!setting.checked;notify(error.message);}
+});
+$('sb-index').addEventListener('click',async event=>{
+  try{
+    const data=await busy(event.currentTarget,'Indexing locally…',
+      ()=>api('/api/second-brain/index',{},42000));
+    await refreshSecondBrain();
+    notify(data.count?'Indexed '+data.count+' notes on this PC.':'The local index is up to date.');
+  }catch(error){$('sb-index-status').textContent=error.message;}
+});
 if($('sb-add-form'))$('sb-add-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
   const payload={domain:$('sb-add-domain').value,kind:$('sb-add-kind').value,title:$('sb-add-title').value.trim(),tags:$('sb-add-tags').value.trim(),content:$('sb-add-content').value.trim()};
   const res=await fetch('/api/second-brain',{method:'POST',headers:modesHeaders(true),body:JSON.stringify(payload)}).then(r=>r.json());
-  if(res.ok){ev.target.reset();setModesMsg('Saved to Second Brain.');renderSecondBrain(await loadSecondBrainData());}else setModesMsg(res.error||'Could not save.',true);
+  if(res.ok){ev.target.reset();setModesMsg('Saved to Second Brain.');refreshSecondBrain();}else setModesMsg(res.error||'Could not save.',true);
 });
 if($('sb-seed-btn'))$('sb-seed-btn').addEventListener('click',async()=>{
   const res=await fetch('/api/second-brain/seed',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({pack:'all'})}).then(r=>r.json());
-  setModesMsg(`Loaded ${res.added||0} starter framework(s).`);renderSecondBrain(await loadSecondBrainData());
+  setModesMsg(`Loaded ${res.added||0} starter framework(s).`);refreshSecondBrain();
 });
 if($('report-export-btn'))$('report-export-btn').addEventListener('click',async()=>{
   const sec=($('report-section-select')&&$('report-section-select').value)||'business';
@@ -2209,10 +2500,34 @@ if($('suite-journal-form'))$('suite-journal-form').addEventListener('submit',asy
   const res=await fetch('/api/suite/journal',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({symbol:$('j-symbol').value,side:$('j-side').value,entry:Number($('j-entry').value),stop:Number($('j-stop').value),qty:Number($('j-qty').value),strategy:$('j-strategy').value})}).then(r=>r.json());
   if(res.ok){ev.target.reset();setModesMsg('Trade logged.');loadModes(true);}else setModesMsg(res.error||'Could not log trade.',true);
 });
-if($('suite-notice-form'))$('suite-notice-form').addEventListener('submit',async ev=>{
+function syncNoticeFields(){
+  const lesson=$('notice-kind').value==='lesson';
+  $('notice-body-label').textContent=lesson?'Subject':'Details';
+  $('notice-body').placeholder=lesson?'Physics':'Date, time, venue, and required action…';
+  $('notice-body').maxLength=lesson?120:4000;
+  $('notice-duration-field').hidden=!lesson;
+  $('notice-duration').disabled=!lesson;
+}
+$('notice-kind').addEventListener('change',syncNoticeFields);
+syncNoticeFields();
+$('suite-notice-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
-  const res=await fetch('/api/suite/notice',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({kind:$('notice-kind').value,title:$('notice-title').value,audience:$('notice-audience').value,body:$('notice-body').value})}).then(r=>r.json());
-  if(res.ok){ev.target.reset();setModesMsg('Draft saved.');loadModes(true);}else setModesMsg(res.error||'Could not save draft.',true);
+  const form=ev.currentTarget;
+  try{
+    await busy(ev.submitter,'Saving…',()=>api('/api/suite/notice',{kind:$('notice-kind').value,title:$('notice-title').value,
+      audience:$('notice-audience').value,body:$('notice-body').value,duration:Number($('notice-duration').value)}));
+    form.reset();syncNoticeFields();setModesMsg('Draft saved.');loadModes(true);
+  }catch(error){setModesMsg(error.message,true);}
+});
+$('suite-attendance-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const output=$('attendance-result');
+  output.textContent='';
+  try{
+    const result=await busy(ev.submitter,'Summarizing…',()=>api('/api/suite/attendance',{records:$('attendance-rows').value}));
+    output.textContent=`${result.attendance_pct}% attendance · ${result.present} present · ${result.late} late · ${result.absent} absent`;
+    if(result.ignored)output.textContent+=` · ${result.ignored} invalid row${result.ignored===1?'':'s'} skipped`;
+  }catch(error){output.textContent=error.message;}
 });
 if($('suite-card-form'))$('suite-card-form').addEventListener('submit',async ev=>{
   ev.preventDefault();

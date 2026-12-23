@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -12,7 +13,104 @@ sys.path.insert(0, str(ROOT))
 OUT = ROOT / "data" / "ui-check"
 
 
-def main():
+def check_conversation_interrupt(page, base, brain, expect):
+    thread = brain.memory.create_thread()["id"]
+    brain.memory.save_turn("The Atlas prototype is mint green.", "We’ll use mint green for Atlas.",
+                           "text", thread_id=thread)
+    first = "Write two paragraphs about the Atlas prototype."
+    correction = "Actually, make it one sentence."
+    release = Event()
+
+    def answer(prompt, **kwargs):
+        if prompt.endswith(first):
+            release.wait(30)
+            return {"content": "Discard this late reply."}
+        assert prompt.endswith(correction)
+        assert "The Atlas prototype is mint green." in prompt
+        return {"content": "Atlas is our mint green prototype."}
+
+    page.goto(base + f"/#home?thread={thread}")
+    page.locator("#transcript-open").click()
+    editor = page.locator("#q")
+    dialog = page.locator("#transcript-panel")
+    expect(dialog).to_be_visible()
+    with patch("zeno.brain.call_brain", side_effect=answer):
+        try:
+            editor.fill(first)
+            editor.press("Enter")
+            dialog.get_by_role("button", name="Cancel request").click(timeout=8000)
+            expect(page.locator("#latest-reply")).to_have_text("I stopped that request.")
+            expect(editor).to_have_value(first)
+            editor.fill(correction)
+            editor.press("Enter")
+            expect(dialog.get_by_text("Atlas is our mint green prototype.", exact=True)).to_be_visible()
+            with page.expect_response(lambda response: response.url.endswith("/api/chat"), timeout=7000) as late:
+                release.set()
+            assert late.value.json()["status"] == "cancelled"
+            expect(dialog.get_by_text("Discard this late reply.")).to_have_count(0)
+        finally:
+            release.set()
+    assert [row["text"] for row in brain.memory.thread_turns(thread)] == [
+        "The Atlas prototype is mint green.", correction,
+    ]
+
+
+def check_deep_plan(page, base, brain, expect):
+    from zeno.conversation import run_turn
+
+    page.set_viewport_size({"width":1366,"height":768})
+    page.goto(base+"/#memory")
+    page.locator("#owner-profile-panel summary").click()
+    expect(page.locator("#owner-profile-status")).to_contain_text("No weather snapshot")
+    profile = page.locator("#owner-profile-form")
+    profile.locator("[name=name]").fill("Ada")
+    profile.locator("[name=tone]").fill("Warm and concise")
+    profile.get_by_role("button", name="Save profile").click()
+    expect(page.locator("#owner-profile-status")).to_contain_text("Owner profile saved")
+    page.locator("#daily-memory-panel summary").click()
+    expect(page.locator("#daily-memory-items")).to_contain_text("I found another supplier in Seattle.")
+    page.reload()
+    page.locator("#owner-profile-panel summary").click()
+    expect(profile.locator("[name=name]")).to_have_value("Ada")
+    run_turn(brain, "Call me Ari", "text")
+    profile.locator("[name=tone]").fill("Direct and concise")
+    profile.get_by_role("button", name="Save profile").click()
+    expect(profile.locator("[name=name]")).to_have_value("Ari")
+    assert brain.memory.companion_name() == "Ari"
+
+    one = brain.second_brain.save("business", "Particle prototype", "Ada is reviewing the prototype.")
+    two = brain.second_brain.save("business", "Design notes", "Sketch the revised animation.")
+    brain.second_brain.link(one, two, "supports")
+    page.goto(base+f"/#modes?tab=brain&graph=1&note={one}")
+    detail = page.locator("#sb-graph-details")
+    expect(detail).to_contain_text("Design notes")
+    detail.get_by_text("People, projects and other entities").click()
+    detail.locator("[name=subject]").fill("Ada")
+    detail.locator("[name=object]").fill("Particle prototype")
+    detail.locator("[name=object_kind]").select_option("project")
+    detail.locator("[name=relation]").select_option("works_on")
+    detail.get_by_role("button", name="Save with this note as evidence").click()
+    expect(detail).to_contain_text(f"Evidence note #{one}")
+    assert brain.second_brain.graph(focus=one)["entities"][0]["subject"] == "Ada"
+
+    page.goto(base+"/#voice")
+    expect(page.locator("#kokoro-voice option")).to_have_count(10, timeout=12000)
+    page.locator("#private-voice").check()
+    page.locator("#voice-preferences button[type=submit]").click()
+    expect(page.locator("#voice-preview-status")).to_contain_text("Saved")
+    page.reload()
+    expect(page.locator("#private-voice")).to_be_checked()
+    with patch("zeno.google_workspace.list_items", return_value={
+        "ok": True, "items": [{"title": "Fixture calendar event", "detail": "Tomorrow"}],
+    }):
+        page.goto(base+"/#connections")
+        page.locator("#google-workspace-panel > summary").click()
+        page.locator("#google-read-form button").click()
+        expect(page.locator("#google-workspace-results")).to_contain_text("Fixture calendar event")
+
+
+
+def main(*, deep_only=False):
     from playwright.sync_api import expect, sync_playwright
     from zeno.brain import Brain
     from zeno.browser_profile import chrome_executable
@@ -48,6 +146,12 @@ def main():
                 page.on("pageerror", lambda error: results["errors"].append(str(error)))
                 page.goto(base)
                 page.wait_for_function("document.body.dataset.state==='online'")
+                if deep_only:
+                    check_deep_plan(page, base, brain, expect)
+                    assert not results["errors"], results["errors"]
+                    print("Source dashboard passed deep-plan interactions.")
+                    browser.close()
+                    return
                 page.locator("#route-now").filter(has_text="Automatic").wait_for()
                 page.set_viewport_size({"width":1366,"height":768})
                 page.evaluate("document.fonts.ready")
@@ -77,6 +181,18 @@ def main():
                 page.locator("#right-toggle").click()
                 page.locator("#connection-status").get_by_text("Zeno is connected", exact=True).wait_for()
                 page.locator("#memory-used").filter(has_text="%").wait_for()
+                for width,height in ((1366,768),(1093,614),(910,512)):
+                    page.set_viewport_size({"width":width,"height":height})
+                    rail=page.get_by_role("region",name="System overview content")
+                    rail.focus()
+                    rail.press("End")
+                    page.wait_for_function("""() => {
+                      const body = document.querySelector('.overview-scroll');
+                      const last = document.querySelector('#system-note');
+                      return last.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom;
+                    }""")
+                    expect(page.get_by_role("button",name="Close system overview")).to_be_in_viewport()
+                page.set_viewport_size({"width":1440,"height":1000})
                 page.get_by_role("button",name="Close system overview").click()
                 page.evaluate("document.fonts.ready")
                 page.screenshot(path=str(OUT / "desktop.png"), full_page=True)
@@ -87,8 +203,8 @@ def main():
                     for view in ["home","models","modes","studio","system","approvals","memory","automation","army","tools","devices","settings","connections","voice","privacy"]:
                         page.goto(base+"/#"+view)
                         page.locator("#view-"+view).wait_for(state="visible")
-                        if view == "connections" and not page.locator(".connection-models").evaluate("el=>el.open"):
-                            page.locator(".connection-models summary").click()
+                        if view == "connections" and not page.locator("#model-key-connections").evaluate("el=>el.open"):
+                            page.locator("#model-key-connections summary").click()
                         # Wait for view data, rather than arbitrary screenshot sleeps.
                         selector={"models":"#model-catalog .model-row","modes":".mode-card","studio":".studio-tabs","system":"#ops-current","home":"#presence-core","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","tools":"#tool-list .item-row","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
                         page.locator(selector).first.wait_for(timeout=8000)
@@ -186,18 +302,28 @@ def main():
                 page.locator("#privacy-result").filter(has_text="Deleted").wait_for()
                 assert memory.fact_count()==1
                 results["interactions"].append("Source deletion confirmation cancels safely and deletes selected source on acceptance")
-                page.goto(base+"/?mic-check#home")
+                page.goto(base+"/?mic-check#home?thread=0")
                 page.locator("#mic-button").wait_for()
                 assert page.locator("#mic-button").get_attribute("aria-pressed")=="false"
                 assert page.locator("#wake-toggle").count()==0
-                page.locator("#mic-button").click()
-                page.wait_for_function("() => document.getElementById('mic-button').getAttribute('aria-pressed')==='true'", timeout=15000)
-                brain.voice_on=False
-                zeno_ears._handle_utterance(brain, "hey zeno briefing")
-                page.locator("#voice-line").filter(has_text="Daily briefing").wait_for(timeout=30000)
-                page.locator("#mic-button").click()
-                page.wait_for_function("() => document.getElementById('mic-button').getAttribute('aria-pressed')==='false'", timeout=15000)
-                results["interactions"].append("Wake word toggle starts companion ears, a Hey Zeno turn runs the directive, and the reply appears in Companion.")
+
+                def fixture_stream(_, stop, ready):
+                    ready.set()
+                    stop.wait(25)
+
+                with patch.object(zeno_ears, "_streaming_available", return_value=True), \
+                     patch.object(zeno_ears, "_stream_thread", side_effect=fixture_stream), \
+                     patch("zeno.ecommerce.store_status", return_value={"open_orders": 0, "low_stock": 0}):
+                    page.locator("#mic-button").click()
+                    expect(page.locator("#mic-button")).to_have_attribute("aria-pressed", "true")
+                    brain.voice_on=False
+                    zeno_ears._handle_utterance(brain, "hey zeno briefing")
+                    turn = memory.recent_turns(limit=1, thread_id=0)[0]
+                    assert "Daily briefing" in turn["reply"], turn["reply"]
+                    page.locator("#voice-line").filter(has_text="Daily briefing").wait_for(timeout=8000)
+                    page.locator("#mic-button").click()
+                    expect(page.locator("#mic-button")).to_have_attribute("aria-pressed", "false")
+                results["interactions"].append("Wake stream fixture exercises the toggle, briefing dispatch, and Companion reply")
                 page.set_viewport_size({"width":1440,"height":1000})
                 with patch("zeno.brain.describe_screen",
                            return_value={"via": "ocr", "text": "You are watching a video page on screen."}):
@@ -223,6 +349,11 @@ def main():
                 expect(page.locator("#sidebar")).to_be_hidden()
                 page.set_viewport_size({"width":390,"height":844})
                 results["interactions"].append("Command palette (Ctrl+K) navigates; workspace menu opens and closes")
+
+                check_deep_plan(page, base, brain, expect)
+                results["interactions"].append("Owner profile, daily timeline, evidence-backed knowledge graph, private voice persistence, and Google read fixture")
+                check_conversation_interrupt(page, base, brain, expect)
+                results["interactions"].append("Cancel in the conversation drawer, edit the draft, and ignore the late model response")
                 page.route("**/api/events?*",lambda route:route.abort())
                 page.route("**/api/status",lambda route:route.abort())
                 page.goto(base+"/#home")
@@ -250,4 +381,4 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    main(deep_only="--deep-plan" in sys.argv[1:])

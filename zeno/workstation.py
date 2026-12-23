@@ -123,7 +123,7 @@ SEARCH_SITES = {
 }
 
 
-def open_url(url: str) -> dict:
+def open_url(url: str, *, new_tab: bool = False) -> dict:
     """Open a URL in the default browser. Returns {ok, detail, url}."""
     import webbrowser
 
@@ -131,7 +131,7 @@ def open_url(url: str) -> dict:
     if not target:
         return {"ok": False, "detail": "no URL given", "url": ""}
     try:
-        ok = bool(webbrowser.open(target))
+        ok = bool(webbrowser.open_new_tab(target) if new_tab else webbrowser.open(target))
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": f"could not open browser: {e}", "url": target}
     return {"ok": bool(ok), "detail": f"opened {target}" if ok else "browser did not open",
@@ -263,16 +263,88 @@ def move_to_trash(path: str) -> dict:
     return {"ok": True, "detail": f"moved to {dest} (undo with `undo`)"}
 
 
+def _undo_backup_dir() -> Path:
+    folder = DATA_DIR / "undo-backup"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def undoable_move(src: str, dst: str) -> dict:
+    """Move with an undo record and a verified postcondition."""
+    from .reflect import verify_expectations
+    s, d = Path(src).expanduser(), Path(dst).expanduser()
+    if not s.exists():
+        return {"ok": False, "detail": f"not found: {s}"}
+    if d.exists():
+        return {"ok": False, "detail": f"destination exists: {d}"}
+    d.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(s), str(d))
+    _record_undo({"action": "move", "from": str(s), "to": str(d), "at": time.time()})
+    verified = verify_expectations([
+        {"kind": "file_missing", "path": str(s)},
+        {"kind": "dir_exists" if d.is_dir() else "file_exists", "path": str(d)},
+    ])["ok"]
+    return {"ok": True, "detail": f"moved {s} -> {d} (undo with `undo`)",
+            "verified": verified}
+
+
+def undoable_write(path: str, content) -> dict:
+    """Write a file, backing up previous content so `undo` can restore it."""
+    p = Path(path).expanduser()
+    existed = p.is_file()
+    backup = ""
+    if existed:
+        backup_path = _undo_backup_dir() / f"{int(time.time() * 1000)}_{p.name}.bak"
+        shutil.copy2(p, backup_path)
+        backup = str(backup_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+    p.write_bytes(data)
+    _record_undo({"action": "write", "path": str(p), "backup": backup,
+                  "existed": existed, "at": time.time()})
+    try:
+        verified = p.read_bytes() == data
+    except OSError:
+        verified = False
+    return {"ok": True, "detail": f"wrote {p} (undo with `undo`)",
+            "verified": verified}
+
+
+def undoable_delete(path: str) -> dict:
+    """Delete via the trash (undoable) — never a hard unlink through here."""
+    p = Path(path).expanduser()
+    if not p.exists():
+        return {"ok": False, "detail": f"not found: {p}"}
+    if p.resolve() == Path.home().resolve() or str(p) in ("/", "\\"):
+        return {"ok": False, "detail": "refusing to delete a root/home directory"}
+    dest = _recycle_path(p)
+    _record_undo({"action": "delete", "from": str(p), "to": str(dest), "at": time.time()})
+    return {"ok": True, "detail": f"deleted {p} (undo with `undo`)",
+            "verified": not p.exists() and dest.exists()}
+
+
 def undo_last() -> dict:
-    """Undo the most recent trash move (restores the file to its place)."""
+    """Undo the most recent recorded action (trash, delete, move, or write)."""
     try:
         hist = json.loads(UNDO_FILE.read_text(encoding="utf-8")) if UNDO_FILE.exists() else []
     except (OSError, ValueError):
         hist = []
     while hist:
         entry = hist.pop()
-        src, dst = Path(entry.get("to") or ""), Path(entry.get("from") or "")
         UNDO_FILE.write_text(json.dumps(hist, indent=2), encoding="utf-8")
+        if entry.get("action") == "write":
+            target = Path(entry.get("path") or "")
+            backup = Path(entry.get("backup") or "")
+            if entry.get("existed"):
+                if backup.is_file():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(backup, target)
+                    return {"ok": True, "detail": f"restored previous content of {target}"}
+                return {"ok": False,
+                        "detail": f"backup missing; cannot undo write to {target}"}
+            target.unlink(missing_ok=True)
+            return {"ok": True, "detail": f"removed created file {target}"}
+        src, dst = Path(entry.get("to") or ""), Path(entry.get("from") or "")
         if src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dst))
@@ -339,6 +411,48 @@ def clipboard_set(text: str) -> bool:
 
 # ── system status / settings / volume ──────────────────────────────────────
 
+def _windows_battery_status() -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    class PowerStatus(ctypes.Structure):
+        _fields_ = [
+            ("ac_line", ctypes.c_ubyte),
+            ("flag", ctypes.c_ubyte),
+            ("percent", ctypes.c_ubyte),
+            ("saver", ctypes.c_ubyte),
+            ("lifetime", wintypes.DWORD),
+            ("full_lifetime", wintypes.DWORD),
+        ]
+
+    status = PowerStatus()
+    try:
+        read_power = ctypes.WinDLL("kernel32").GetSystemPowerStatus
+        read_power.argtypes = (ctypes.POINTER(PowerStatus),)
+        read_power.restype = wintypes.BOOL
+        if not read_power(ctypes.byref(status)):
+            return "unknown"
+    except (AttributeError, OSError):
+        return "unknown"
+
+    if status.flag & 128 or status.percent > 100:
+        return "unknown"
+
+    # Keep the existing Win32_Battery status-code:percent format.
+    if status.flag & 8:
+        code = next((charging for flag, charging in ((4, 9), (2, 8), (1, 7))
+                     if status.flag & flag), 6)
+    elif status.percent == 100:
+        code = 3
+    elif status.flag & 4:
+        code = 5
+    elif status.flag & 2:
+        code = 4
+    else:
+        code = {0: 1, 1: 2}.get(status.ac_line, 11)
+    return f"{code}:{status.percent}"
+
+
 def system_status(include_battery: bool = True) -> dict:
     try:
         disk = shutil.disk_usage(str(Path.home()))
@@ -367,22 +481,12 @@ def system_status(include_battery: bool = True) -> dict:
                        "used_pct": ms.dwMemoryLoad}
         except Exception:
             pass
-    battery = ""
-    if include_battery and sys.platform == "win32":
-        try:
-            r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                "(Get-CimInstance Win32_Battery | Select-Object -First 1 "
-                                "BatteryStatus,EstimatedChargeRemaining | "
-                                "ForEach-Object { \"$($_.BatteryStatus):$($_.EstimatedChargeRemaining)\" })"],
-                               capture_output=True, text=True, timeout=20, **hidden_subprocess_kwargs())
-            battery = (r.stdout or "").strip()
-        except Exception:
-            battery = ""
+    battery = _windows_battery_status() if include_battery and sys.platform == "win32" else "unknown"
     return {"platform": platform.platform(), "python": sys.version.split()[0],
             "cpu_count": os.cpu_count(),
             "disk_total_gb": round(disk.total / 1e9, 1) if disk else None,
             "disk_free_gb": round(disk.free / 1e9, 1) if disk else None,
-            "memory": mem, "battery": battery or "unknown"}
+            "memory": mem, "battery": battery}
 
 
 def open_settings(page: str = "") -> dict:

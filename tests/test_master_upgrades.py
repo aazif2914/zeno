@@ -196,23 +196,27 @@ class ContextSecondBrainMemoryTests(unittest.TestCase):
     def test_natural_greetings_dailybriefing_and_gone_key_cooldown(self):
         from zeno import initiative
         from zeno.brain import Brain
+        from zeno.conversation import run_turn
         from zeno.providers import router
         from zeno.providers.base import ProviderError
 
-        for pool in (initiative._GREETING_LINES, initiative._REPEAT_GREETING_LINES, initiative._HOW_LINES, initiative._INTRO_LINES):
-            for line in pool:
-                self.assertNotIn("Boss", line)
-                self.assertNotIn("Standing by here", line)
-                self.assertNotIn("Present and accounted for", line)
-
         with tempfile.TemporaryDirectory() as td:
             mem = Memory(Path(td) / "b.db")
+            br = Brain(mem)
             try:
-                br = Brain(mem)
+                with patch.object(initiative, "suggestion", return_value=None), \
+                     patch.object(br, "_save_emotion_state"), \
+                     patch("zeno.brain.call_brain", side_effect=AssertionError("Local greeting called a model.")):
+                    for message in ("Hello!", "Hi, Zeno!", "How are you?", "Introduce yourself"):
+                        line = run_turn(br, message, "text")["reply"]
+                        self.assertNotIn("Boss", line)
+                        self.assertNotIn("Standing by here", line)
+                        self.assertNotIn("Present and accounted for", line)
                 with patch("zeno.brain.build_briefing", return_value="Brief ready") as mb:
                     self.assertEqual(br.handle("dailybriefing"), "Brief ready")
                     self.assertTrue(mb.called)
             finally:
+                br.second_brain.close()
                 mem.close()
 
         router._cooldown.clear()

@@ -102,18 +102,18 @@ async function speakerAction(action='status'){
   if(speakerBusy)return;
   speakerBusy=true;
   const label=$('speaker-result');
-  const recording=['enroll','add','test','wake-test'].includes(action);
+  const recording=['enroll','enroll-resnet','add','test','wake-test'].includes(action);
   if(action!=='status')label.textContent=action==='wake-test'?'Say “Hey Zeno, what time is it?” now. No command will run.':recording?'Speak naturally for five seconds, then pause.':'Working…';
   speakerButtons.forEach(b=>b.disabled=true);
   try{
     const data=await api('/api/speaker',{action},180000);
     const ready=data.engine.startsWith('faster-whisper');
-    $('speaker-status').textContent=[data.engine,data.wake_detector?'Vosk wake detector':'Transcript wake detection',data.enrolled?'Voice filter on':data.model?'Ready to enroll':'No voice profile'].join(' · ');
+    $('speaker-status').textContent=[data.engine,data.wake_detector?'Vosk wake detector':'Transcript wake detection',data.enrolled?'Voice filter on · '+data.speaker_engine:data.model?'Ready to enroll':'No voice profile'].join(' · ');
     interruptOption.checked=data.interruptions;
     interruptOption.disabled=!ready&&!data.interruptions;
     for(const b of speakerButtons){
       const key=b.dataset.speaker;
-      b.hidden=({install:data.model,recognizer:ready,'wake-test':!ready&&!data.wake_detector,add:!data.enrolled||!ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
+      b.hidden=({install:data.model,'install-resnet':data.resnet_ready,'enroll-resnet':!ready||!data.resnet_ready||data.resnet_active,'use-campplus':!data.resnet_active||!data.camp_enrolled,recognizer:ready,'wake-test':!ready&&!data.wake_detector,add:!data.enrolled||!ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
     }
     const matchMessage={
       matched:'Voice matched.',
@@ -156,7 +156,8 @@ function paintRouting(data){
   $('route-hint').title=current?.model||'';
   const feature=(item,label)=>{
     const wrap=node('div');
-    wrap.append(node('h2','',routeName(item.route)),node('code','',item.model||'Model unreported'),node('p','muted',label));
+    wrap.append(node('h2','',routeName(item.route)),node('code','',item.model||'Model unreported'),
+      node('p','muted',[item.reason,label].filter(Boolean).join(' · ')));
     return wrap;
   };
   $('running-models').replaceChildren(...(active.length?active.map(a=>feature(a,'Waiting for a response')):
@@ -164,7 +165,7 @@ function paintRouting(data){
   $('last-model').replaceChildren(...(last?[feature(last,(last.outcome==='partial'?'Partial · ':'')+(last.ms/1000).toFixed(2)+' s · '+when(last.at))]:
     [node('h2','','No replies yet'),node('p','muted','Your first model reply will appear here.')]));
   const guide={
-    auto:(local?'For everyday chat, try Ollama first. ':'')+'Zeno tries saved keys in order, then OpenCode.'+(!local?' Ollama can answer offline.':'')+' Coding starts with OpenCode.',
+    auto:(local?'Everyday chat tries Ollama first. ':'')+'Chat prefers saved keys and switches to OpenCode on a rate limit.'+(!local?' Ollama can answer offline.':'')+' Coding starts with OpenCode.',
     direct:'Only configured API providers handle chat. Add a key in Connections.',
     local:'Chat uses the local OpenCode service. Its models may still use the internet.',
     service:'Chat uses OpenCode Desktop. Start it and sign in on this computer.',
@@ -179,8 +180,11 @@ function paintRouting(data){
   if(!keys.length)catalog.unshift(modelRow('API providers','No keys saved','Optional'));
   $('model-catalog').replaceChildren(...catalog);
   $('model-history').replaceChildren(...(activity.length?activity.map(a=>modelRow(
-    routeName(a.route),a.model,a.outcome.replaceAll('_',' '),new Date(a.at*1000).toLocaleTimeString()+' · '+a.ms+' ms')):
+    routeName(a.route),a.model,a.outcome.replaceAll('_',' '),[a.reason,new Date(a.at*1000).toLocaleTimeString(),a.ms+' ms'].filter(Boolean).join(' · '))):
     [node('p','muted','No requests recorded since Zeno started.')]));
+  $('model-experience').replaceChildren(...(data.experience?.length?data.experience.map(item=>modelRow(
+    routeName(item.route),item.outcome.replaceAll('_',' '),item.attempts+' attempts','Last · '+item.last_ms+' ms')):
+    [node('p','muted','No saved route results.')]));
 }
 async function loadRouting(){
   if(routingBusy){routingDirty=true;return;}

@@ -22,9 +22,13 @@ TOOLS = [
 
 
 def _safe(path_str: str) -> Path:
+    from .security_shield import is_secret_path
+
     p = (ROOT / (path_str or ".")).resolve()
     if ROOT not in p.parents and p != ROOT:
         raise ValueError("path escapes the project root")
+    if is_secret_path(p):
+        raise ValueError("access to credential/secret files is blocked")
     return p
 
 

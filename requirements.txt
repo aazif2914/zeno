@@ -2,4 +2,6 @@
 requests>=2.32
 Pillow>=10.0
 pywebview>=5.0,<7   # desktop app window (Edge WebView2 on Windows); browser fallback if unavailable
+cryptography>=44
 qrcode>=8.0,<9
+zeroconf>=0.132,<1  # Zeno Connect Wi-Fi discovery

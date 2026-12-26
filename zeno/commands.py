@@ -139,6 +139,89 @@ def _spoken_desktop(brain, text, low, match):
     return _launch_known(brain, target)
 
 
+_QUICK_SITE_URLS = {
+    "gmail": ("Gmail", "https://mail.google.com"),
+    "mail": ("Gmail", "https://mail.google.com"),
+    "youtube": ("YouTube", "https://www.youtube.com"),
+    "google": ("Google", "https://www.google.com"),
+    "drive": ("Google Drive", "https://drive.google.com"),
+    "calendar": ("Google Calendar", "https://calendar.google.com"),
+    "docs": ("Google Docs", "https://docs.google.com"),
+    "sheets": ("Google Sheets", "https://sheets.google.com"),
+    "github": ("GitHub", "https://github.com"),
+    "amazon": ("Amazon", "https://www.amazon.com"),
+    "whatsapp": ("WhatsApp Web", "https://web.whatsapp.com"),
+    "instagram": ("Instagram", "https://www.instagram.com"),
+    "linkedin": ("LinkedIn", "https://www.linkedin.com"),
+    "twitter": ("X", "https://x.com"),
+    "x": ("X", "https://x.com"),
+    "notion": ("Notion", "https://www.notion.so"),
+    "chatgpt": ("ChatGPT", "https://chatgpt.com"),
+}
+
+
+def _handle_compound_chrome(tail: str) -> ActionResult | None:
+    """Handle 'open chrome and ...' so follow-up actions never become profile names."""
+    from .workstation import open_app, open_search, open_url
+
+    cleaned = tail.strip(" \t\r\n'\".,!?")
+    m_after = re.match(r"^(?:and|then|,?\s*and)\s+(.+)$", cleaned, re.I)
+    if not m_after:
+        return None
+    action = m_after.group(1).strip(" \t\r\n'\".,!?")
+    # Strip trailing filler like "through that", "in it", "there", "please".
+    action = re.sub(r"\s+(?:through|in|on|with|using)\s+(?:that|it|chrome|there)\b.*$", "", action, flags=re.I).strip()
+    action = re.sub(r",?\s*please$", "", action, flags=re.I).strip(" \t\r\n'\".,!?")
+
+    # 1. Search / google / look up / find <query> (optionally on YouTube/Amazon/GitHub)
+    m_on = re.match(r"^(?:search|serach|searcg|find|look\s+up|play)\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+(yout(?:u?be|ub)|google|amazon|github)$", action, re.I)
+    if m_on:
+        site = "youtube" if m_on.group(2).lower().startswith("yout") else m_on.group(2).lower()
+        q = m_on.group(1).strip(" .!?")
+        res = open_search(site, q)
+        label = {"youtube": "YouTube", "google": "Google", "amazon": "Amazon", "github": "GitHub"}.get(site, site.title())
+        return ActionResult(
+            f"Pulled up {label} search for '{q}' in your browser." if res["ok"] else f"Couldn't open {label}: {res['detail']}",
+            "done" if res["ok"] else "failed",
+        )
+    m_search = re.match(r"^(?:search|serach|searcg|google|find|look\s+up)\s+(?:for\s+)?(.+)$", action, re.I)
+    if m_search:
+        q = m_search.group(1).strip(" .!?")
+        res = open_search("google", q)
+        return ActionResult(
+            f"Opening Chrome and searching Google for '{q}'. Want me to pull a quick summary right here too?"
+            if res["ok"] else f"Couldn't launch that search: {res['detail']}",
+            "done" if res["ok"] else "failed",
+        )
+
+    # 2. Open / go to / visit <known site or URL>
+    m_go = re.match(r"^(?:open|go\s+to|visit|launch)\s+(.+)$", action, re.I)
+    target = (m_go.group(1) if m_go else action).strip(" .!?'\"")
+    low_target = target.lower()
+    if low_target in _QUICK_SITE_URLS:
+        label, url = _QUICK_SITE_URLS[low_target]
+        res = open_url(url)
+        return ActionResult(
+            f"Opening {label} in your browser now." if res["ok"] else f"Couldn't open {label}: {res['detail']}",
+            "done" if res["ok"] else "failed",
+        )
+    if re.fullmatch(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?", target, re.I):
+        url = target if target.lower().startswith(("http://", "https://")) else f"https://{target}"
+        res = open_url(url)
+        return ActionResult(
+            f"Opening {url} in your browser now." if res["ok"] else f"Couldn't open {url}: {res['detail']}",
+            "done" if res["ok"] else "failed",
+        )
+
+    # 3. Unknown compound tail — still open Chrome cleanly instead of blaming a fake profile!
+    res = open_app("chrome")
+    return ActionResult(
+        f"Chrome is open — tell me the exact page or search you want for '{action}' and I'll jump straight to it."
+        if res["ok"] else res["detail"],
+        "done" if res["ok"] else "failed",
+    )
+
+
 @COMMAND_REGISTRY.register(
     "chrome_profile_open",
     lambda t, low: re.match(r"^(?:open|launch|start)\s+chrome(?:\s+(?:with\s+)?(.+))?$", t, re.I),
@@ -148,7 +231,13 @@ def _spoken_desktop(brain, text, low, match):
 def _handle_chrome_open(brain, text: str, low: str, match) -> str:
     from .workstation import open_chrome_profile
 
-    res = open_chrome_profile((match.group(1) or "").strip())
+    tail = (match.group(1) or "").strip()
+    compound = _handle_compound_chrome(tail)
+    if compound is not None:
+        return compound
+    res = open_chrome_profile(tail)
+    if res["ok"] and not tail:
+        return ActionResult("Chrome is open — want me to pull up a site or search something for you?", "done")
     return ActionResult(res["detail"], "done" if res["ok"] else "failed")
 
 

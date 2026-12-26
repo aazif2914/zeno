@@ -220,14 +220,17 @@ class TestBrainPhases(unittest.TestCase):
                 self.assertIn("stretch", out)
 
     def test_macro_create_and_run_gated(self):
-        out = self.brain.handle("macro create greet | type hello ; key enter")
-        self.assertIn("saved", out)
-        out = self.brain.handle("macro run greet")
-        self.assertIn("Approval #", out)
-        aid = self.brain.memory.pending_approvals()[0]["id"]
-        with mock.patch("zeno.hands.perform", return_value={"ok": True, "detail": "done"}):
-            out = self.brain.handle(f"approve {aid}")
-        self.assertIn("Macro:", out)
+        from zeno import hands
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(hands, "MACROS_FILE", Path(td) / "macros.json"):
+                out = self.brain.handle("macro create greet | type hello ; key enter")
+                self.assertIn("saved", out)
+                out = self.brain.handle("macro run greet")
+                self.assertIn("Approval #", out)
+                aid = self.brain.memory.pending_approvals()[0]["id"]
+                with mock.patch("zeno.hands.perform", return_value={"ok": True, "detail": "done"}):
+                    out = self.brain.handle(f"approve {aid}")
+                self.assertIn("Macro:", out)
 
     def test_click_gated(self):
         out = self.brain.handle("click 100 200")
@@ -272,6 +275,26 @@ class TestTierUpgrades(unittest.TestCase):
         self.assertEqual(r2["every_seconds"], 7200)
         self.assertEqual(r2["command"], "run watchers")
         self.assertIsNone(parse_schedule("whenever you feel like it"))
+
+    def test_weekly_schedule_is_due_only_on_its_local_weekday(self):
+        from datetime import datetime
+        from zeno.automation import add_schedule
+        from zeno.memory import Memory
+
+        with tempfile.TemporaryDirectory() as td:
+            database = Path(td) / "schedule.db"
+            memory = Memory(database)
+            schedule = add_schedule(memory, "every monday at 9am briefing")
+            self.assertTrue(schedule["ok"])
+            memory.close()
+            memory = Memory(database)
+            try:
+                self.assertEqual(memory.due_jobs(datetime(2026, 12, 28, 8, 59).timestamp()), [])
+                due = memory.due_jobs(datetime(2026, 12, 28, 9).timestamp())
+                self.assertEqual([job["id"] for job in due], [schedule["job_id"]])
+                self.assertEqual(memory.due_jobs(datetime(2026, 12, 29, 10).timestamp()), [])
+            finally:
+                memory.close()
 
     def test_rule_price_below(self):
         from zeno.automation import _price_below

@@ -37,6 +37,14 @@ class PairingLinkTest {
     }
 
     @Test
+    fun secureOverlayRequiresFingerprint() {
+        val url = "wss://100.77.4.2:8767/connect#pair=$code"
+        assertNull(parsePairingLink(url))
+        assertNotNull(parsePairingLink(url + "&fp=" + "ad".repeat(32)))
+        assertNull(parsePairingLink(url.replace("100.77","100.128") + "&fp=" + "ad".repeat(32)))
+    }
+
+    @Test
     fun lanBoundaries() {
         assertTrue(isLanHost("172.16.0.1"))
         assertTrue(isLanHost("172.31.255.254"))

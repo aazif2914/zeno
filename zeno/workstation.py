@@ -482,7 +482,13 @@ def system_status(include_battery: bool = True) -> dict:
         except Exception:
             pass
     battery = _windows_battery_status() if include_battery and sys.platform == "win32" else "unknown"
-    return {"platform": platform.platform(), "python": sys.version.split()[0],
+    # platform.platform() can launch cmd.exe on a cold Windows dashboard.
+    if sys.platform == "win32":
+        version = sys.getwindowsversion()
+        platform_label = f"Windows {version.major}.{version.minor} (build {version.build})"
+    else:
+        platform_label = platform.platform()
+    return {"platform": platform_label, "python": sys.version.split()[0],
             "cpu_count": os.cpu_count(),
             "disk_total_gb": round(disk.total / 1e9, 1) if disk else None,
             "disk_free_gb": round(disk.free / 1e9, 1) if disk else None,

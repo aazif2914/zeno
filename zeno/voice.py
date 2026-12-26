@@ -81,7 +81,7 @@ _BUILTIN_PROFILES = {
         ]
     }
 }
-SAMPLE_LINE = "Good to see you. We can pick up where we left off, or start with whatever’s on your mind."
+SAMPLE_LINE = "Ready whenever you are. Give me the first thing on your list."
 
 
 # ── profiles ───────────────────────────────────────────────────────────────
@@ -920,7 +920,7 @@ def playback_levels(path: Path, frame_seconds: float = .050) -> tuple[float, ...
             return ()
         count = max(1, int(wav.getframerate() * frame_seconds))
         levels = []
-        for _ in range(2400):
+        for _ in range(4800):
             frame = wav.readframes(count)
             if not frame:
                 break
@@ -1179,6 +1179,27 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
     return emitted
 
 
+TTS_MAX_CONSECUTIVE_FAILURES = 3
+_tts_failures: dict[str, int] = {}
+_tts_latched: set[str] = set()
+
+
+def _record_tts_result(eng_name: str, ok: bool) -> None:
+    if ok:
+        _tts_failures.pop(eng_name, None)
+        return
+    count = _tts_failures.get(eng_name, 0) + 1
+    _tts_failures[eng_name] = count
+    if count >= TTS_MAX_CONSECUTIVE_FAILURES:
+        _tts_latched.add(eng_name)
+
+
+def reset_tts_latches() -> None:
+    """Clear per-engine failure latches for this session."""
+    _tts_failures.clear()
+    _tts_latched.clear()
+
+
 def synthesize(text: str, profile_name: str | None = None,
                out_wav: Path | None = None) -> dict:
     """Synthesize + warp. Returns {ok, engine, profile, wav, seconds}.
@@ -1234,8 +1255,11 @@ def synthesize(text: str, profile_name: str | None = None,
         for eng_name, fn in candidates:
             if (local or explicit_cloud) and eng_name == "edge-neural":
                 continue
+            if eng_name in _tts_latched and len(candidates) > 1:
+                continue
             try:
                 if fn(text, profile, raw):
+                    _record_tts_result(eng_name, True)
                     t0 = time.time()
                     if eng_name == "kokoro-neural" and float(profile.get("pitch", 1.0)) == 1.0 and float(profile.get("intensity", 0.0)) == 0.0:
                         shutil.copyfile(raw, out_wav)
@@ -1255,18 +1279,102 @@ def synthesize(text: str, profile_name: str | None = None,
                     return {"ok": True, "engine": eng_name, "profile": name,
                             "wav": str(out_wav), "seconds": round(float(secs), 2),
                             "took_s": round(time.time() - t0, 2)}
+                _record_tts_result(eng_name, False)
             except Exception:
+                _record_tts_result(eng_name, False)
                 continue
     detail = ("No offline Hindi voice is available. Add a Hindi Windows speech voice or allow online speech."
               if profile.get("sapi_culture") and local else "Voice synthesis did not return audio.")
     return {"ok": False, "engine": "", "profile": name, "wav": "", "seconds": 0, "detail": detail}
 
 
-def clean_for_speech(text: str) -> str:
-    """Strip markdown/symbols so TTS never reads '*', '-', '##' or URLs aloud."""
+_MONTH_NAMES = (
+    "", "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def speed_for_audience(audience: str = "owner", base_speed: float | None = None) -> float:
+    """Return a calm, register-aware TTS speed without ignoring manual overrides."""
+    base = current_kokoro_speed() if base_speed is None else float(base_speed)
+    aud = (audience or "owner").strip().lower()
+    if aud in ("customer", "parent", "meeting"):
+        return max(0.92, min(1.04, round(base - 0.05, 2)))
+    return max(0.85, min(1.35, round(base, 2)))
+
+
+def normalize_for_speech(text: str) -> str:
+    """Expand dates, currencies, shorthand, URLs, markdown, and acronyms for natural TTS."""
     t = text or ""
-    t = re.sub(r"(?m)^\s*Boss:\s*", "", t, flags=re.I)
-    t = re.sub(r",\s*Boss(?=\s*(?:[.!?:,—–(]|$))", "", t, flags=re.I)
+    # Markdown cleanup before number/URL handling
+    t = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1", t)
+    t = re.sub(r"```[\s\S]*?```", " ", t)
+    t = re.sub(r"`([^`]+)`", r"\1", t)
+    t = re.sub(r"^\s{0,3}#{1,6}\s+", "", t, flags=re.M)
+    t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
+    t = re.sub(r"__([^_]+)__", r"\1", t)
+    t = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", t)
+    # Shorten bare URLs to spoken domain
+    t = re.sub(
+        r"https?://(?:www\.)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)(?:/[^\s)]*)?",
+        lambda m: m.group(1).replace(".", " dot "),
+        t,
+    )
+    # ISO dates: 2026-12-24 -> December 24, 2026
+    def _iso_date(m: re.Match[str]) -> str:
+        yr, mo, dy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= dy <= 31:
+            return f"{_MONTH_NAMES[mo]} {dy}, {yr}"
+        return m.group(0)
+    t = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", _iso_date, t)
+    # Currency shorthand: $12k -> 12 thousand dollars, ₹2.5L -> 2.5 lakh rupees
+    _curr_map = {"$": "dollars", "₹": "rupees", "€": "euros", "£": "pounds"}
+    _scale_map = {"k": "thousand", "m": "million", "b": "billion", "l": "lakh", "cr": "crore"}
+    def _curr_short(m: re.Match[str]) -> str:
+        sym, num, sc = m.group(1), m.group(2), m.group(3).lower()
+        return f"{num} {_scale_map[sc]} {_curr_map[sym]}"
+    t = re.sub(r"([$₹€£])(\d+(?:\.\d{1,2})?)\s*(cr|k|m|b|l)\b", _curr_short, t, flags=re.I)
+    # Currencies: $2,500 -> 2,500 dollars, ₹1,500 -> 1,500 rupees
+    t = re.sub(r"\$(\d(?:[\d,]*\d)?(?:\.\d{1,2})?)", r"\1 dollars", t)
+    t = re.sub(r"₹(\d(?:[\d,]*\d)?(?:\.\d{1,2})?)", r"\1 rupees", t)
+    t = re.sub(r"€(\d(?:[\d,]*\d)?(?:\.\d{1,2})?)", r"\1 euros", t)
+    t = re.sub(r"£(\d(?:[\d,]*\d)?(?:\.\d{1,2})?)", r"\1 pounds", t)
+    # Percentages, multipliers, ticket/order IDs
+    t = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"\1 percent", t)
+    t = re.sub(r"\b(\d+(?:\.\d+)?)x\b", r"\1 times", t, flags=re.I)
+    t = re.sub(r"(?<!\w)#(\d+)\b", r"number \1", t)
+    # Times: 8:00 AM -> 8 AM; 14:30 -> 2 30 PM
+    t = re.sub(r"\b(\d{1,2}):00\s*(AM|PM)\b", r"\1 \2", t, flags=re.I)
+    def _mil_time(m: re.Match[str]) -> str:
+        hh, mm = int(m.group(1)), int(m.group(2))
+        if hh > 23 or mm > 59:
+            return m.group(0)
+        suffix = "AM" if hh < 12 else "PM"
+        h12 = hh % 12 or 12
+        return f"{h12} {suffix}" if mm == 0 else f"{h12} {mm:02d} {suffix}"
+    t = re.sub(r"\b([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:AM|PM))", _mil_time, t, flags=re.I)
+    # Common abbreviations and business acronyms
+    t = re.sub(r"\be\.g\.,?\s*", "for example ", t, flags=re.I)
+    t = re.sub(r"\bi\.e\.,?\s*", "that is ", t, flags=re.I)
+    t = re.sub(r"\betc\.", "and so on", t, flags=re.I)
+    t = re.sub(r"\bvs\.", "versus", t, flags=re.I)
+    t = re.sub(r"\bROAS\b", "row-as", t)
+    t = re.sub(r"\bSKU\b", "S K U", t)
+    t = re.sub(r"\bCAC\b", "C A C", t)
+    t = re.sub(r"\bLTV\b", "L T V", t)
+    t = re.sub(r"\bCEO\b", "C E O", t)
+    # Smooth em-dash pauses into commas so voices breathe naturally
+    t = re.sub(r"\s*—\s*", ", ", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def clean_for_speech(text: str, *, keep_honorific: bool = False) -> str:
+    """Strip markdown/symbols and normalize prose so TTS sounds human."""
+    t = text or ""
+    if not keep_honorific:
+        t = re.sub(r"(?m)^\s*Boss:\s*", "", t, flags=re.I)
+        t = re.sub(r",\s*Boss(?=\s*(?:[.!?:,—–(]|$))", "", t, flags=re.I)
+    t = normalize_for_speech(t)
     # Give formatted lists and headings a breath without interrupting prose
     # that simply wraps onto a new line.
     t = re.sub(r"\n\s*(?=(?:[-*•]|\d+[.)]|#{1,6})\s)", " · ", t)

@@ -38,7 +38,7 @@ class OfflineDeliveryTests(unittest.TestCase):
                 run_turn(brain, "Why does the moon shine?", "text")
                 self.assertTrue(local.call_args.kwargs["brief_text"])
                 self.assertEqual(local.call_args.args[0], "Why does the moon shine?")
-                self.assertIn("at most two short sentences", local.call_args.args[1])
+                self.assertIn("Lead with the answer", local.call_args.args[1])
                 run_turn(brain, "Explain in detail why the moon shines.", "text")
                 self.assertEqual(local.call_args.kwargs, {})
                 direct.assert_not_called()

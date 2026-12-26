@@ -109,6 +109,14 @@ CREATE TABLE IF NOT EXISTS approval_results (
     status TEXT NOT NULL,
     output TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS phone_approval_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    approval_id INTEGER NOT NULL,
+    queued_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'queued',
+    received_at REAL
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor TEXT NOT NULL,
@@ -123,6 +131,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     every_seconds INTEGER NOT NULL DEFAULT 3600,
     last_run REAL NOT NULL DEFAULT 0,
     local_time TEXT NOT NULL DEFAULT '',
+    days_mask INTEGER NOT NULL DEFAULT 127,
     enabled INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS objectives (
@@ -272,6 +281,12 @@ class Memory:
                 self.conn.execute("ALTER TABLE jobs ADD COLUMN local_time TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 if "local_time" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
+                    raise
+        if "days_mask" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
+            try:
+                self.conn.execute("ALTER TABLE jobs ADD COLUMN days_mask INTEGER NOT NULL DEFAULT 127")
+            except sqlite3.OperationalError:
+                if "days_mask" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
                     raise
         if "owner_pid" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(objectives)")}:
             try:
@@ -799,16 +814,57 @@ class Memory:
             "SELECT * FROM approvals WHERE status='pending' ORDER BY id").fetchall()
         return [dict(r) for r in rows]
 
-    def decide(self, approval_id: int, approve: bool) -> bool:
+    def decide(self, approval_id: int, approve: bool, *, expected: dict | None = None,
+               phone_call_id: int | None = None) -> bool:
+        now = time.time()
+        query = "UPDATE approvals SET status=?, decided_at=? WHERE id=? AND status='pending'"
+        params = ("approved" if approve else "denied", now, approval_id)
+        if expected is not None:
+            query += " AND kind=? AND detail=? AND payload=? AND created_at=?"
+            params += tuple(expected[key] for key in ("kind", "detail", "payload", "created_at"))
+        if phone_call_id is not None:
+            if not approve or expected is None:
+                return False
+            query += (" AND EXISTS (SELECT 1 FROM phone_approval_calls "
+                      "WHERE id=? AND approval_id=? AND stage='queued')")
+            params += (phone_call_id, approval_id)
         cur = self.conn.execute(
-            "UPDATE approvals SET status=?, decided_at=? WHERE id=? AND status='pending'",
-            ("approved" if approve else "denied", time.time(), approval_id))
+            query, params)
+        if cur.rowcount and phone_call_id is not None:
+            self.conn.execute("UPDATE phone_approval_calls SET stage='received', received_at=? WHERE id=?",
+                              (now, phone_call_id))
         self.conn.commit()
         if cur.rowcount:
             self.audit("boss", "approve" if approve else "deny", f"approval #{approval_id}")
             if not approve:
                 self.finish_approval(approval_id, "denied", "Approval denied.")
         return cur.rowcount > 0
+
+    def record_phone_approval_call(self, approval_id: int, expires_at: float) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO phone_approval_calls(approval_id,queued_at,expires_at) VALUES (?,?,?)",
+            (approval_id, time.time(), expires_at))
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def close_phone_approval_call(self, call_id: int, stage: str) -> None:
+        self.conn.execute("UPDATE phone_approval_calls SET stage=? WHERE id=? AND stage='queued'",
+                          (stage, call_id))
+        self.conn.commit()
+
+    def list_phone_approval_calls(self) -> list[dict]:
+        rows = self.conn.execute("""
+            SELECT c.id, c.approval_id, a.detail, c.queued_at, c.received_at,
+                   CASE WHEN c.stage='queued' AND c.expires_at <= ? THEN 'expired'
+                        ELSE c.stage END AS call_status,
+                   CASE WHEN c.stage='received' THEN COALESCE(r.status, a.status) END AS action_status,
+                   CASE WHEN c.stage='received' THEN r.output END AS output
+            FROM phone_approval_calls c
+            JOIN approvals a ON a.id=c.approval_id
+            LEFT JOIN approval_results r ON r.approval_id=c.approval_id
+            ORDER BY c.id DESC LIMIT 12
+            """, (time.time(),)).fetchall()
+        return [dict(row) for row in rows]
 
     def update_approval_payload(self, approval_id: int, payload: str) -> bool:
         """Replace a still-pending approval's payload (e.g. to bind a
@@ -871,10 +927,10 @@ class Memory:
                 return result.lastrowid
         return None
 
-    def add_job(self, command: str, interval: int, local_time: str = "") -> int:
+    def add_job(self, command: str, interval: int, local_time: str = "", *, days_mask: int = 127) -> int:
         cur = self.conn.execute(
-            "INSERT INTO jobs(kind, name, every_seconds, local_time, last_run) VALUES (?,?,?,?,?)",
-            ("scheduled_command", f"cmd:{command}", interval, local_time, 0 if local_time else time.time()))
+            "INSERT INTO jobs(kind, name, every_seconds, local_time, last_run, days_mask) VALUES (?,?,?,?,?,?)",
+            ("scheduled_command", f"cmd:{command}", interval, local_time, 0 if local_time else time.time(), days_mask))
         self.conn.commit()
         return int(cur.lastrowid)
 
@@ -887,6 +943,8 @@ class Memory:
         due = []
         for row in self.conn.execute("SELECT * FROM jobs WHERE enabled=1"):
             if row["local_time"]:
+                if not row["days_mask"] & (1 << today.weekday()):
+                    continue
                 hour, minute = map(int, row["local_time"].split(":"))
                 last = datetime.fromtimestamp(row["last_run"])
                 if (today.hour, today.minute) >= (hour, minute) and last.date() < today.date():

@@ -54,7 +54,15 @@ _ABSTAIN_PHRASES = (
 )
 
 
-def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
+def _strip_citations(text: str) -> str:
+    """Remove inline [S#] markers cleanly without leaving dangling punctuation."""
+    out = re.sub(r"[ \t]*\[\s*S#?\d+(?:\s*,\s*S#?\d+)*\s*\]", "", text)
+    out = re.sub(r"\s+\b(?:and|or)\s*([.,!?])", r"\1", out)
+    out = re.sub(r"[ \t]+([.,!?])", r"\1", out)
+    return re.sub(r"[ \t]{2,}", " ", out).strip()
+
+
+def compose_grounded_reply(raw_answer: str, sources: list[dict], *, audience: str = "owner", channel: str | None = None) -> str:
     """Post-process a model answer.
 
     Discipline: persona leaks and empty replies abstain. When Boss's own
@@ -66,10 +74,10 @@ def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
     """
     text = (raw_answer or "").strip()
     if not sources:
-        text = re.sub(r"[ \t]*\[S#?\d+\]", "", text).strip()
+        text = _strip_citations(text)
     if not text:
         return ABSTAIN
-    from .persona import fix_persona_leak, is_persona_leak  # local import: avoid cycle
+    from .persona import fix_persona_leak, humanize_reply, is_persona_leak  # local import: avoid cycle
 
     if is_persona_leak(text):
         # Reference behaviour (OpenUltron _persona): rewrite the model's
@@ -78,13 +86,22 @@ def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
         text = fix_persona_leak(text).strip()
         if not text or is_persona_leak(text):
             return ABSTAIN
+    if channel is None:
+        try:
+            from .speech_stream import current_speech
+
+            channel = "voice" if current_speech.get() else "text"
+        except Exception:
+            channel = "text"
+    text = humanize_reply(text, audience=audience, channel=channel)
     if sources:
         lower = text.lower()
         if any(p in lower for p in _ABSTAIN_PHRASES):
             return ABSTAIN
-        if "[S" in text:  # cited answer: its numbers must trace to sources
+        if "[S" in text:  # cited answer: verify numbers first, then clean inline tags for human speech
             ok, _ = verify(text, sources_block(sources) + "\n" + "\n".join(
                 str(s.get("text") or "") for s in sources))
+            text = _strip_citations(text)
             if not ok and _NUMBER_RE.search(text):
                 return text + "\n\nSome numbers above aren't in my sources. Verify them before relying on them."
         return text

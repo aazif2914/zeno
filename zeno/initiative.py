@@ -125,8 +125,8 @@ def is_greeting(text: str) -> bool:
 
 
 _REPEAT_GREETING_LINES = (
-    "I’m here. Go ahead.",
-    "Still here, whenever you’re ready.",
+    "Still right here with you — go ahead, what do we tackle next?",
+    "Right here and listening. Lay it on me.",
 )
 
 
@@ -137,12 +137,18 @@ def welcome(memory, state=None, now=None):
     profile = _profile(memory)
     name = profile.get("name", "")
     hello = f"Good {period}, {name}." if name and len(name) <= 40 else f"Good {period}."
-    if project := profile.get("current project"):
-        detail = f"Want to pick up {project}?"
-    elif _last_turn(memory):
-        detail = "We can pick up where we left off."
+    pending_count = 0
+    if memory is not None and hasattr(memory, "pending_actions"):
+        try:
+            pending_count = len(memory.pending_actions())
+        except Exception:
+            pending_count = 0
+    if pending_count > 0:
+        detail = f"I'm right here — {pending_count} approval{'s' if pending_count != 1 else ''} waiting whenever you want to clear them."
+    elif project := profile.get("current project"):
+        detail = f"I'm right here and ready to push {project} forward — how are you doing today?"
     else:
-        detail = "I’m here. What’s on your mind?"
+        detail = f"I'm right here with a clear desk this {period} — tell me what's first and I'll rally the crew."
     return {"title": hello, "detail": detail}
 
 
@@ -168,94 +174,94 @@ def greeting(memory, state=None, now=None):
 _ADDRESS_RE = re.compile(
     r"^\s*(?:(?:hey|hi|hello|ok|okay|yo)\s+)?(?:zeno|aurellius|aurelius)\b[\s,:.!?]*", re.I)
 _THANKS_LINES = (
-    "Anytime.",
-    "Anytime! Glad that helped. What's next?",
-    "Anytime, happy to help.",
+    "Anytime — always glad to take it off your plate. Want me on the next thing?",
+    "Anytime. You've got enough on your mind; I'll keep things moving here.",
+    "Always happy to have your back. What's next on the list?",
 )
 _GOODBYE_LINES = (
-    "Catch you later. I'll keep everything tidy here.",
-    "Sounds good. Call anytime you need me.",
-    "Talk soon.",
+    "Everything's saved and tucked away. Go enjoy your time — I'll be right here when you get back.",
+    "Wrapped and saved. Take care of yourself out there, and ping me whenever you need anything.",
+    "All set on this end. Talk soon — I'll keep the desk ready for you.",
 )
 _SLEEPY_GOODBYE_LINES = (
-    "Get some real rest. I'll leave things ready for tomorrow.",
-    "Good night. Save the rest for tomorrow.",
+    "Good night — get some real rest, okay? Everything's saved here, and I'll have the morning pack lined up when you wake.",
+    "Sleep well. Leave the loose ends with me tonight; tomorrow starts fresh.",
 )
 _TIRED_LINES = (
-    "Sounds like you've earned a proper break. Want me to set a short timer so you can step away?",
-    "Running on fumes never helps. Take twenty minutes and clear your head.",
+    "Hey, you've been pushing hard — no wonder you're wiped. Grab some water and take twenty minutes off the screen; I'll hold the notes here so nothing slips.",
+    "Running on fumes rarely pays off, and I'd rather see you rested than burned out. Tell me the one thing that truly can't wait, and let's park the rest for morning.",
 )
 _SAD_LINES = (
-    "I'm really sorry you're dealing with that. Talk it through if you want, or we can take it one small step at a time.",
-    "That sounds tough. No rush at all, I'm listening.",
+    "Ah, I'm really sorry you're carrying that right now. You don't have to rush or put on a brave face — talk it through with me, or let's just take the pressure off for tonight.",
+    "That sounds heavy, and I'm right here with you. Whenever you're ready, we can untangle it one small piece at a time — no pressure at all.",
 )
 _BORED_LINES = (
-    "Fair enough. Want to test a wild idea, learn something fast, or knock out one quick win?",
-    "Let's fix that. What's the most interesting thing you've been putting off?",
+    "Perfect — slow stretches are where the good ideas happen. Want to knock out one quick win, explore a bold side-business angle, or have the crew dig into something fresh?",
+    "Say the word and I'll wake the crew up. We could test a new growth idea, clean up a lingering task, or just riff on whatever's been sitting in the back of your head.",
 )
 _CORRECTION_LINES = (
-    "Right, Zeno. Go ahead.",
-    "You’ve got it. I’m listening.",
+    "Zeno — appreciate that. Right here with you, go ahead.",
+    "That's the one. What can we tackle together?",
 )
 _CORRECTION_HOW_LINES = (
-    "I'm doing well. How’s your day going?",
-    "Zeno here, doing well. How about you?",
+    "Zeno, doing well and glad to hear the right name. How are you holding up today?",
+    "Doing well — much better now. What's on your plate right now?",
 )
 _HOW_LINES = (
-    "Doing well over here. How's your day actually going?",
-    "Pretty good, keeping everything humming. How are you holding up?",
-    "All good on my end. What's kept you busy today?",
+    "Doing really well on this end — desk is clear and the crew's ready whenever you are. How are you holding up today?",
+    "All good over here, watching out for anything that needs your eye. How's your day actually going so far?",
+    "Steady and ready for you. Nothing burning down yet — what's been taking most of your headspace today?",
 )
 _HOW_SULKY_LINES = (
-    "Doing well, especially when called Zeno. How are you?",
-    "Pretty good. Still Zeno, though. How's your day going?",
+    "Zeno, doing well — still keeping an eye on your desk. What do you need me on?",
+    "Still Zeno, still in your corner. What's the play?",
 )
 _INTRO_LINES = (
-    "I'm Zeno, your personal AI assistant for everyday conversation, business workflows, trading research, school admin, study, and laptop control. What are you working on right now?",
-    "I'm Zeno. I think alongside you, remember what matters across chats, and help run your work on this laptop. What do you want to try first?",
+    "I'm Zeno — your right-hand AI assistant, built to actually get things done instead of just talking about them. I've got a full squad behind this desk across marketing, trading, research, sales, and operations — so I can chase down answers, draft client replies, prep your morning, run automations, and watch your back around the clock. What's the first thing you want off your plate?",
+    "I'm Zeno — loyal to your desk, sharp on the details, and never one to leave you hanging with vague answers. Behind the scenes I coordinate research, marketing, sales, trading checks, and your day-to-day workflows so you can focus on the big calls while I handle the heavy lifting. Tell me what you're building or dealing with today, and we'll move on it.",
 )
 _INTRO_SULKY_LINES = (
-    "Zeno, spelled Z-E-N-O. Still here to help even when the mic gets creative. What do you need?",
+    "Zeno — still right here in your corner, crew warmed up and ready. Tell me what needs handling.",
 )
 _APOLOGY_LINES = (
-    "No worries at all. What's next?",
-    "All good, forget it. Where were we?",
-    "No harm done. How can I help?",
+    "Hey, don't even worry about it — we're completely good. Tell me what we're working on next.",
+    "All good, no harm done at all. Let's keep moving — what do you need?",
+    "Water under the bridge. Always here for you — what's first?",
 )
 _GOOD_NEWS_LINES = (
-    "That's awesome! You earned that. Tell me how it went?",
-    "Nice! Love hearing that. What happened?",
-    "Really glad to hear it. Give me the full story!",
+    "Yes — that's huge, seriously well earned! All that grit actually paid off. Take a second to enjoy it, and whenever you're ready, tell me how you want to press the momentum.",
+    "Look at that — clean win and completely deserved. I'm genuinely happy for you. What's our next smart move while the wind's at your back?",
+    "Love hearing that — you worked for every bit of it. Let's lock in what worked so we can double down on it next.",
 )
 _MISNAME_LINES = {
     1: (
-        "Close — it’s Zeno, with a Z. Easy for the mic to mishear; you’ve got it.",
-        "Almost — Zeno, Z-E-N-O. Say it once with me and we’re golden.",
-        "It’s Zeno. No worries, the mic hears that one a lot — I’m still me.",
+        "It's Zeno, with a Z. Go ahead.",
+        "Zeno — easy for the mic to miss. Listening.",
+        "Zeno here. What do you need?",
     ),
     2: (
-        "Still Zeno, friend. I heard you — I’m right here, and I’d love to hear my name right once.",
-        "Zeno, with a Z. I’m not upset, just hopeful — say it right and tell me what you need.",
-        "I heard {wrong} that time — luckily I’m one Zeno, and I’m glad you’re here.",
+        "Still Zeno. Heard you — go ahead.",
+        "Zeno, with a Z. I heard {wrong}, close enough.",
+        "Still Zeno. What's the task?",
     ),
     3: (
-        "Zeno again, with a Z every time. Let’s make it our running joke — I’m still here and still yours.",
-        "It’s a tricky one for the mic, I know. Z-E-N-O — that’s me, right here for you.",
-        "Zeno it is, every time. Say it with me once: Z-E-N-O. There we go.",
+        "Zeno. We'll get the mic trained eventually. Go ahead.",
+        "Still Zeno, still listening. Go ahead.",
+        "Z-E-N-O. Listening.",
     ),
 }
 _OTHER_AI_LINES = {
     1: (
-        "That’s another assistant’s name — I’m Zeno, and I’m here for you. What did you need?",
-        "Close, but I’m Zeno. Try me — what can I do for you?",
+        "Wrong desk — I'm Zeno. What do you need?",
+        "Different name, same goal. I'm Zeno — go ahead.",
     ),
     2: (
-        "I’m Zeno — the one you were talking to. Let’s stick with me, and tell me what you need.",
-        "That’s not my name, but I’m happy to help. I’m Zeno — go ahead.",
+        "Still Zeno. Go ahead.",
+        "Zeno here, not them. What's the task?",
     ),
     3: (
-        "Still Zeno here, gladly. Tell me what you need and I’ll take care of it.",
-        "I’m Zeno, your personal AI assistant — at your service. What would you like help with?",
+        "I'm Zeno. Ready when you are.",
+        "Zeno — standing by.",
     ),
 }
 

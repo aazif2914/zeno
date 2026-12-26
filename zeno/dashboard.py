@@ -15,9 +15,13 @@ from .conversation import private_input, run_turn, text_attachments
 from .keys_hub import test_keys
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
+CONNECTION_GUIDES = (UI_DIR / "connection_guides.js").read_text(encoding="utf-8") + "\n"
+OS_PAGE = (UI_DIR / "os.html").read_text(encoding="utf-8").replace(
+    "__ZENO_OS_STYLE__", (UI_DIR / "os.css").read_text(encoding="utf-8")
+).replace("__ZENO_OS_SCRIPT__", CONNECTION_GUIDES + (UI_DIR / "os.js").read_text(encoding="utf-8"))
 PAGE = (UI_DIR / "index.html").read_text(encoding="utf-8").replace(
     "__ZENO_STYLE__", (UI_DIR / "interface.css").read_text(encoding="utf-8")
-).replace("__ZENO_SCRIPT__", "\n".join((UI_DIR / name).read_text(encoding="utf-8")
+).replace("__ZENO_SCRIPT__", CONNECTION_GUIDES + "\n".join((UI_DIR / name).read_text(encoding="utf-8")
                                        for name in ("app.js", "studio.js", "system.js", "presence.js", "brain_graph.js")))
 
 # Exact allowlist: never expose config, state, or arbitrary filesystem paths.
@@ -45,11 +49,19 @@ def make_handler(brain):
     # present it. Other local processes cannot drive approvals/mic/etc.
     _token = secrets.token_hex(16)
     _page = PAGE.replace("__ZENO_TOKEN__", _token)
+    _os_page = OS_PAGE.replace("__ZENO_TOKEN__", _token)
+    from .phone_approval import CALLBACK_PATH, PhoneApprovals
+    phone_approvals = PhoneApprovals(brain)
     from .phone_companion import PhoneCompanion
     from .config import DATA_DIR
+    from .connect.download import ApkShare
+    apk_share = ApkShare(ASSET_ROOT / "android/app/build/outputs/apk/debug/app-debug.apk")
+    intro_seen = DATA_DIR / "connect-intro-seen"
     companion_phone = PhoneCompanion(DATA_DIR / "phone-pairings.json")
     from .connect import ConnectGateway
     connect_gateway = ConnectGateway(DATA_DIR / "connect-devices.json", admin_token=_token)
+    from .connect.live import LiveConnect
+    connect_gateway.companion = LiveConnect(brain, connect_gateway)
     from .connect.approvals import make_phone_command_router
     from .connect.chat import make_thread_chat
     try:
@@ -65,11 +77,16 @@ def make_handler(brain):
     def _connect_event(device, payload):
         if payload.get("kind") != "notification":
             return
+        if not connect_gateway.tls or device.get("id") != connect_gateway.companion.owner:
+            return
+        from .conversation import private_input
+        from .private_text import mask_secrets
         memory = getattr(brain, "memory", None)
         if memory is None:
             return
         text = f"[{payload.get('package')}] {payload.get('title')}: {payload.get('text')}".strip()
-        if len(text) > 25:
+        if (25 < len(text) < 1500 and not private_input(text) and mask_secrets(text) == text
+                and not re.search(r"(?i)\b(otp|verification|one.time|passcode|security code|password|login code|\d{4,8})\b", text)):
             memory.remember(text, source="android-notifications", topic="phone")
 
     connect_gateway.event_handler = _connect_event
@@ -86,9 +103,10 @@ def make_handler(brain):
     from .group_runtime import GroupRuntime
     group_runtime = GroupRuntime(group_store,
                                  second_brain=getattr(brain, "second_brain", None))
+    receptionist_state = {"running": False, "result": None}
 
     class Handler(BaseHTTPRequestHandler):
-        close_phone = staticmethod(lambda: (companion_phone.stop(), connect_gateway.stop()))
+        close_phone = staticmethod(lambda: (apk_share.stop(), companion_phone.stop(), connect_gateway.stop()))
 
         def log_message(self, fmt, *args):
             pass
@@ -133,6 +151,8 @@ def make_handler(brain):
         def _get(self):
             u = urlparse(self.path)
             if u.path == "/":
+                return self._send(_os_page, ctype="text/html; charset=utf-8")
+            if u.path == "/legacy":
                 return self._send(_page, ctype="text/html; charset=utf-8")
             if u.path in ASSETS:
                 filename, mime = ASSETS[u.path]
@@ -494,6 +514,53 @@ def make_handler(brain):
                 from .updater import check_for_update
 
                 return self._json(check_for_update())
+            if u.path == "/api/flows":
+                if not self._require_token("Reload the dashboard to view flows."):
+                    return None
+                from .flows import list_flows
+
+                return self._json(list_flows())
+            if u.path == "/api/phone-pa":
+                if not self._require_token("Reload the dashboard to view Phone PA."):
+                    return None
+                from .phone_pa import overview as phone_pa_overview
+
+                return self._json(phone_pa_overview())
+            if u.path == "/api/phone-pa/approval-activity":
+                if not self._require_token("Reload the dashboard to view phone approvals."):
+                    return None
+                return self._json({"calls": m.list_phone_approval_calls()})
+            if u.path == "/api/brand-profile":
+                if not self._require_token("Reload the dashboard to view your brand profile."):
+                    return None
+                from .brand_profile import load_brand_profile
+
+                return self._json({"ok": True, "profile": load_brand_profile()})
+            if u.path == "/api/agents/state":
+                if not self._require_token("Reload the dashboard to view your specialists."):
+                    return None
+                from .agents import agents_overview
+                from .custom_agents import list_custom_agents
+
+                return self._json({"ok": True, "agents": agents_overview() + list_custom_agents()})
+            if u.path == "/api/custom-agents":
+                if not self._require_token("Reload the dashboard to view custom agents."):
+                    return None
+                from .custom_agents import overview as custom_agents_overview
+
+                return self._json(custom_agents_overview())
+            if u.path == "/api/bots":
+                if not self._require_token("Reload the dashboard to view deployed bots."):
+                    return None
+                from .agent_bots import bots_summary
+
+                return self._json(bots_summary())
+            if u.path == "/api/team-room":
+                if not self._require_token("Reload the dashboard to open the War Room."):
+                    return None
+                from .team_room import get_overview
+
+                return self._json(get_overview())
             if u.path == "/api/utilities/news":
                 if not self._require_token("Reload the dashboard to fetch news."):
                     return None
@@ -572,6 +639,10 @@ def make_handler(brain):
                     return None
                 status = companion_phone.status()
                 status["connect"] = connect_gateway.status()
+                from .connect.discovery import lan_addresses
+                status["connect"]["addresses"] = lan_addresses()
+                status["connect"]["first_launch"] = not intro_seen.exists() and not status["connect"]["devices"]
+                status["connect"]["owner"] = connect_gateway.companion.owner
                 return self._json(status)
             if u.path == "/api/groups":
                 if not self._require_token("Reload the dashboard to view groups."):
@@ -729,7 +800,20 @@ def make_handler(brain):
 
         def do_POST(self):
             try:
+                target = urlparse(self.path)
                 length = int(self.headers.get("Content-Length") or 0)
+                if target.path == CALLBACK_PATH:
+                    if not 0 < length <= 16384:
+                        return self._json({"error": "Invalid callback size."}, 400)
+                    if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                        return self._json({"error": "Expected a Twilio form."}, 415)
+                    code, reply = phone_approvals.receive(
+                        target.query, self.rfile.read(length), self.headers.get("X-Twilio-Signature", ""))
+                    if code != 200:
+                        return self._json({"error": "Approval callback rejected."}, code)
+                    from .phone_pa import build_twiml_gather
+
+                    return self._send(build_twiml_gather(reply, "", end_call=True), ctype="text/xml; charset=utf-8")
                 if length < 0 or length > 1_048_576:
                     return self._json({"error": "Request body is too large."}, 413)
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -737,7 +821,7 @@ def make_handler(brain):
                     return self._json({"error": "Expected a JSON object."}, 400)
                 if self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Missing or invalid dashboard token. Reload the page."}, 401)
-                return self._post(urlparse(self.path).path, body)
+                return self._post(target.path, body)
             except (ValueError, TypeError):
                 return self._json({"error": "Invalid request. Check the supplied values."}, 400)
             except (BrokenPipeError, ConnectionError):
@@ -747,6 +831,17 @@ def make_handler(brain):
                     return self._json({"error": "The action could not complete. Review the activity log before retrying."}, 500)
                 except (BrokenPipeError, ConnectionError):
                     pass
+
+        def _phone_setup(self, message):
+            import re
+            if re.fullmatch(r"(?:zeno[, ]+)?(?:pair|connect) my (?:android )?phone[.!?]?", message.strip(), re.I):
+                return True
+            return (re.match(r"(?:zeno[, ]+)?(?:call|alert|notify) me (?:when|once)\b", message.strip(), re.I)
+                    and connect_gateway.companion.owner not in connect_gateway.status()["online"])
+
+        def _show_connect(self, message):
+            return self._json({"text": "" if private_input(message) else message, "open_connect": True,
+                               "reply": "Let's connect your phone first. Pair it or reconnect it, then check owner access. No alert or call has been scheduled."})
 
         def _post(self, path, body):
             m = brain.memory
@@ -1150,6 +1245,302 @@ def make_handler(brain):
                     return self._json({"ok": ok}, 200 if ok else 404)
                 except (TypeError, ValueError) as error:
                     return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/command":
+                raw = str(body.get("command") or "").strip()
+                if not raw:
+                    return self._json({"error": "Command is required."}, 400)
+                allowed_prefixes = (
+                    "autotrader",
+                    "tradebook",
+                    "books export",
+                    "premarket",
+                    "risk",
+                    "followup",
+                    "payment",
+                    "reorder",
+                    "quote check",
+                    "open risk",
+                    "parent notes",
+                    "syllabus",
+                    "substitute",
+                    "receptionist",
+                    "inspect site",
+                    "invoice",
+                    "launch squad",
+                    "night prep",
+                    "call",
+                    "coding status",
+                    "dev status",
+                    "days cover",
+                    "purchase order",
+                    "po draft",
+                    "triage",
+                    "template fill",
+                    "templates",
+                    "queue post",
+                    "content queue",
+                    "clean preview",
+                    "summarize",
+                    "unit econ",
+                    "discount impact",
+                    "ccc",
+                    "reorder qty",
+                    "mer",
+                    "abc",
+                    "scorecard",
+                    "repurpose",
+                    "seed playbooks",
+                    "today summary",
+                    "alerts check",
+                    "doctor",
+                )
+                low = raw.lower()
+                if not any(low == p or low.startswith(p + " ") for p in allowed_prefixes):
+                    return self._json({"error": "Command is not allowed from Team & Services toolkit."}, 403)
+                from .agents import AGENT_BY_ID, agent_for_command, check_escalation, is_agent_enabled
+
+                esc, esc_reason = check_escalation(raw)
+                if esc:
+                    return self._json({"ok": True, "escalated": True, "output": f"Escalated to you: {esc_reason}"})
+                owner = agent_for_command(raw)
+                if owner and not is_agent_enabled(owner):
+                    label = AGENT_BY_ID[owner].name if owner in AGENT_BY_ID else owner
+                    return self._json(
+                        {"error": f"Agent '{label}' is paused. Enable it in Team & Services."},
+                        409,
+                    )
+                try:
+                    result = brain.handle(raw)
+                    if hasattr(result, "message"):
+                        return self._json(
+                            {
+                                "ok": True,
+                                "output": str(result.message),
+                                "status": str(getattr(result, "status", "")),
+                                "approval_id": getattr(result, "approval_id", None),
+                            }
+                        )
+                    return self._json({"ok": True, "output": str(result)})
+                except (TypeError, ValueError, RuntimeError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/flows":
+                from .flows import add_starter_template, delete_flow, flow_requires_approval, get_flow, run_flow, save_flow
+
+                action = str(body.get("action") or "save").strip().lower()
+                try:
+                    if action == "delete":
+                        return self._json(delete_flow(str(body.get("id") or "")))
+                    if action == "add_template":
+                        return self._json(add_starter_template(str(body.get("template_id") or "")))
+                    if action == "run":
+                        fid = str(body.get("id") or "").strip()
+                        flow_input = str(body.get("input") or "").strip()
+                        flow = get_flow(fid)
+                        if flow is None:
+                            return self._json({"error": f"Flow '{fid}' not found."}, 404)
+                        if flow_requires_approval(flow):
+                            _, aid = brain.memory.request_action(
+                                "flow_run",
+                                f"run flow '{flow['name']}' (external HTTP/email steps)",
+                                json.dumps({"flow_id": flow["id"], "input": flow_input}),
+                            )
+                            return self._json({"ok": False, "status": "waiting_approval", "approval_id": aid,
+                                               "output": f"Approval #{aid} queued to run '{flow['name']}'."})
+                        res = run_flow(fid, user_input=flow_input, command_fn=brain.handle)
+                        return self._json({**res, "output": res["text"]})
+                    raw_flow = body.get("flow") if isinstance(body.get("flow"), dict) else body
+                    return self._json(save_flow(raw_flow), 201)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/phone-pa":
+                from .phone_pa import (
+                    delete_call as pa_delete_call,
+                    end_call_session as pa_end_call,
+                    handle_call_turn as pa_turn,
+                    overview as pa_overview,
+                    save_settings as pa_save_settings,
+                )
+
+                action = str(body.get("action") or "overview").strip().lower()
+                try:
+                    if action == "call_approval":
+                        if not self._studio_allowed():
+                            return self._json({"error": "Open the Inbox on this PC."}, 403)
+                        approval_id = body.get("approval_id")
+                        if type(approval_id) is not int or not 0 < approval_id < 2**63:
+                            return self._json({"error": "Choose a pending approval."}, 400)
+                        result = phone_approvals.start(approval_id)
+                        if not result["ok"]:
+                            return self._json({"error": result["detail"]}, 409)
+                        return self._json(result)
+                    if action == "save_settings":
+                        pa_save_settings(body)
+                        return self._json(pa_overview())
+                    if action == "simulate_turn":
+                        res = pa_turn(
+                            str(body.get("call_sid") or "sim-local"),
+                            str(body.get("text") or ""),
+                            caller=str(body.get("caller") or "Test caller"),
+                            channel="sim",
+                        )
+                        return self._json(res)
+                    if action == "end_call":
+                        res = pa_end_call(str(body.get("call_sid") or "sim-local"))
+                        return self._json(res)
+                    if action == "delete_call":
+                        return self._json(pa_delete_call(str(body.get("call_sid") or "")))
+                    if action == "call_owner":
+                        from .phone_pa import call_owner_for_approval
+
+                        res = call_owner_for_approval(
+                            body.get("approval_id") or "test",
+                            str(body.get("summary") or "Urgent permission request"),
+                            owner_phone=str(body.get("owner_phone") or ""),
+                        )
+                        return self._json(res)
+                    return self._json(pa_overview())
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/voice-pa/turn":
+                from .phone_pa import handle_call_turn as pa_turn, verify_bridge_token
+
+                if not verify_bridge_token(self.headers.get("Authorization", "")):
+                    return self._json({"error": "Unauthorized voice bridge token."}, 401)
+                res = pa_turn(
+                    str(body.get("call_sid") or body.get("callId") or "bridge-call"),
+                    str(body.get("text") or body.get("transcript") or ""),
+                    caller=str(body.get("caller") or body.get("from") or "Caller"),
+                    channel="voice_bridge",
+                )
+                return self._json(res)
+            if path == "/api/voice-pa/call-ended":
+                from .phone_pa import end_call_session as pa_end_call, verify_bridge_token
+
+                if not verify_bridge_token(self.headers.get("Authorization", "")):
+                    return self._json({"error": "Unauthorized voice bridge token."}, 401)
+                return self._json(pa_end_call(str(body.get("call_sid") or body.get("callId") or "")))
+            if path == "/api/brand-profile":
+                from .brand_profile import reset_brand_profile, save_brand_profile
+
+                try:
+                    if str(body.get("action") or "").lower() == "reset":
+                        return self._json({"ok": True, "profile": reset_brand_profile()})
+                    return self._json({"ok": True, "profile": save_brand_profile(body, source="ui")})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/agents/state":
+                from .agents import set_agent_enabled
+                from .custom_agents import toggle_custom_agent
+
+                try:
+                    aid = str(body.get("id") or "")
+                    en = bool(body.get("enabled"))
+                    res = toggle_custom_agent(aid, en) if aid.startswith("custom-") else set_agent_enabled(aid, en)
+                    return self._json({"ok": True, **res})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/custom-agents":
+                from .custom_agents import add_custom_agent, delete_custom_agent, overview as custom_agents_overview, restore_custom_agent, toggle_custom_agent
+
+                action = str(body.get("action") or "add").strip().lower()
+                try:
+                    if action == "add":
+                        ag = add_custom_agent(
+                            str(body.get("name") or ""),
+                            str(body.get("mission") or ""),
+                            department=str(body.get("department") or "research"),
+                            role=str(body.get("role") or ""),
+                            color=str(body.get("color") or "#5cc8ff"),
+                            cues=body.get("cues") if isinstance(body.get("cues"), list) else None,
+                            lane=str(body.get("lane") or "auto"),
+                            show_orb=bool(body.get("show_orb", True)),
+                        )
+                        return self._json({"ok": True, "agent": ag, **custom_agents_overview()}, 201)
+                    if action == "toggle":
+                        ag = toggle_custom_agent(str(body.get("id") or ""), bool(body.get("enabled")))
+                        return self._json({"ok": True, "agent": ag, **custom_agents_overview()})
+                    if action == "delete":
+                        rem = delete_custom_agent(str(body.get("id") or ""))
+                        return self._json({"ok": True, "removed": rem, **custom_agents_overview()})
+                    if action == "restore":
+                        ag = restore_custom_agent(body.get("agent") or {})
+                        return self._json({"ok": True, "agent": ag, **custom_agents_overview()})
+                    return self._json({"error": f"Unknown custom-agent action '{action}'."}, 400)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/bots":
+                from .agent_bots import bots_summary, delete_bot, deploy_bot, restore_bot, run_bot, toggle_bot
+
+                action = str(body.get("action") or "deploy").strip().lower()
+                try:
+                    if action == "deploy":
+                        bot = deploy_bot(
+                            str(body.get("agent_id") or ""),
+                            str(body.get("name") or ""),
+                            str(body.get("task_prompt") or body.get("task") or ""),
+                            role=str(body.get("role") or "worker_bot"),
+                            source=str(body.get("source") or "ui"),
+                        )
+                        return self._json({"ok": True, "bot": bot, "summary": bots_summary()}, 201)
+                    if action == "run":
+                        res = run_bot(
+                            str(body.get("id") or ""),
+                            extra_input=str(body.get("input") or ""),
+                            second_brain=brain.second_brain,
+                        )
+                        return self._json({**res, "summary": bots_summary()})
+                    if action == "toggle":
+                        enabled_val = body.get("enabled")
+                        bot = toggle_bot(str(body.get("id") or ""), None if enabled_val is None else bool(enabled_val))
+                        return self._json({"ok": True, "bot": bot, "summary": bots_summary()})
+                    if action == "delete":
+                        removed = delete_bot(str(body.get("id") or ""))
+                        return self._json({"ok": True, "removed": removed, "summary": bots_summary()})
+                    if action == "restore":
+                        bot = restore_bot(body.get("bot") or {})
+                        return self._json({"ok": True, "bot": bot, "summary": bots_summary()})
+                    return self._json({"error": f"Unknown bot action '{action}'."}, 400)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/team-room":
+                from .agent_bots import bots_summary, deploy_bot
+                from .team_room import clear_thread, get_overview, mark_suggested_deployed, run_team_discussion, set_active_thread
+
+                action = str(body.get("action") or "discuss").strip().lower()
+                try:
+                    if action in ("discuss", "reply"):
+                        req_agents = body.get("agent_ids")
+                        if not isinstance(req_agents, list):
+                            req_agents = None
+                        res = run_team_discussion(
+                            str(body.get("text") or body.get("message") or ""),
+                            thread_id=str(body.get("thread_id") or "") if action == "reply" else str(body.get("thread_id") or ""),
+                            agent_ids=req_agents,
+                        )
+                        return self._json(res, 200 if res.get("ok") else 503)
+                    if action == "select":
+                        return self._json(set_active_thread(str(body.get("thread_id") or "")))
+                    if action == "clear":
+                        return self._json(clear_thread(str(body.get("thread_id") or "")))
+                    if action == "deploy_suggested":
+                        tid = str(body.get("thread_id") or "")
+                        ov = get_overview()
+                        thread = ov.get("active") if (ov.get("active") and ov["active"].get("id") == tid) else None
+                        if thread is None:
+                            return self._json({"error": "Open the meeting thread first."}, 404)
+                        sugs = thread.get("suggested_bots") or []
+                        idx = body.get("index")
+                        targets = [int(idx)] if idx is not None else [i for i, s in enumerate(sugs) if not s.get("deployed")]
+                        deployed = []
+                        for i in targets:
+                            if 0 <= i < len(sugs) and not sugs[i].get("deployed"):
+                                s = sugs[i]
+                                deployed.append(deploy_bot(s["agent_id"], s["name"], s["task_prompt"], source="war_room"))
+                                mark_suggested_deployed(tid, i)
+                        return self._json({"ok": True, "deployed": deployed, "overview": get_overview(), "bots": bots_summary()})
+                    return self._json({"error": f"Unknown team-room action '{action}'."}, 400)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
             if path == "/api/backup/create":
                 from .backup import create_backup
 
@@ -1271,6 +1662,29 @@ def make_handler(brain):
                 except OSError:
                     return self._json({"error": "Zeno couldn’t remove the saved pairing."}, 503)
                 return self._json(companion_phone.status())
+            if path == "/api/connect/owner":
+                try:
+                    connect_gateway.companion.grant(str(body.get("id") or ""))
+                    return self._json({"ok": True})
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+            if path == "/api/connect/call":
+                sent = connect_gateway.companion.ring()
+                return self._json({"ok": True} if sent else {"error": "Connect the authorized phone first."}, 200 if sent else 409)
+            if path == "/api/connect/intro":
+                intro_seen.parent.mkdir(parents=True, exist_ok=True)
+                intro_seen.touch()
+                return self._json({"ok": True})
+            if path == "/api/connect/download":
+                try:
+                    return self._json(apk_share.start(body.get("address")))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                except OSError:
+                    return self._json({"error": "Cannot share on that adapter. Check Wi-Fi and try again."}, 400)
+            if path == "/api/connect/download-stop":
+                apk_share.stop()
+                return self._json({"ok": True})
             if path == "/api/connect/start":
                 try:
                     return self._json(connect_gateway.start(body.get("address"),
@@ -1281,10 +1695,13 @@ def make_handler(brain):
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
             if path == "/api/connect/stop":
+                connect_gateway.companion.grant("")
                 connect_gateway.stop()
                 return self._json(connect_gateway.status())
             if path == "/api/connect/forget":
                 try:
+                    if body.get("id") == connect_gateway.companion.owner:
+                        connect_gateway.companion.grant("")
                     connect_gateway.forget(str(body.get("id") or ""))
                 except OSError:
                     return self._json({"error": "Zeno couldn’t remove the saved device."}, 503)
@@ -1318,6 +1735,34 @@ def make_handler(brain):
                     _connect_protocol.build("chat_reply",
                                             {"text": str(body.get("text") or "")[:4000]}))
                 return self._json({"ok": ok}, 200 if ok else 409)
+            if path == "/api/connect/receptionist/start":
+                if receptionist_state["running"]:
+                    return self._json({"error": "A receptionist session is already running."}, 409)
+                from .receptionist import BrowserMeetJoiner, LoopbackListener, Receptionist, make_gateway_alerter
+                from .voice import speak as _speak
+                client_name = str(body.get("client_name") or "Client").strip()
+                meeting_url = str(body.get("meeting_url") or "").strip()
+
+                def _session():
+                    receptionist_state["running"] = True
+                    try:
+                        rec = Receptionist(
+                            alerter=make_gateway_alerter(connect_gateway, brain.memory),
+                            joiner=BrowserMeetJoiner() if meeting_url else None,
+                            listener=LoopbackListener(), speaker=_speak,
+                            memory=brain.memory)
+                        receptionist_state["result"] = rec.run(client_name, meeting_url)
+                    except Exception as error:  # noqa: BLE001
+                        receptionist_state["result"] = {"ok": False, "detail": str(error)[:300]}
+                    finally:
+                        receptionist_state["running"] = False
+
+                threading.Thread(target=_session, daemon=True, name="zeno-receptionist").start()
+                return self._json({"ok": True,
+                                   "detail": f"Receptionist is handling {client_name}."}, 202)
+            if path == "/api/connect/receptionist/status":
+                return self._json({"running": receptionist_state["running"],
+                                   "result": receptionist_state["result"]})
             if path in ("/api/groups/create", "/api/groups/members/add",
                         "/api/groups/members/remove", "/api/groups/post",
                         "/api/groups/chat", "/api/groups/thread"):
@@ -1440,6 +1885,8 @@ def make_handler(brain):
                 request_id = body.get("request_id", "")
                 if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f-]{0,64}", request_id):
                     return self._json({"error": "Invalid request ID."}, 400)
+                if not attachments and self._phone_setup(text):
+                    return self._show_connect(text)
                 turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments,
                                 early_voice=True, request_id=request_id)
                 if not turn.get("spoken_early"):
@@ -1496,6 +1943,8 @@ def make_handler(brain):
                 heard = result["text"]
                 turn = {"text": "" if private_input(heard) else heard, "reply": None}
                 if execute:
+                    if self._phone_setup(heard):
+                        return self._show_connect(heard)
                     turn = run_turn(brain, heard, "voice", thread_id=thread_id, early_voice=True)
                     if not turn.get("spoken_early"):
                         self._speak_turn(heard, turn["reply"], turn.get("delivery", "natural"))

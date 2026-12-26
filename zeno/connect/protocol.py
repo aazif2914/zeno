@@ -24,7 +24,7 @@ MAX_MESSAGE_BYTES = MAX_RESULT_BYTES
 MESSAGE_TYPES = {
     "hello", "auth", "auth_ok", "pair", "pair_ok", "chat", "chat_reply",
     "execute", "result", "ping", "pong", "status", "disconnect", "error",
-    "mesh_task", "mesh_result",
+    "mesh_task", "mesh_result", "event", "inbox", "decision", "call", "voice", "hangup", "notice", "ring",
 }
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

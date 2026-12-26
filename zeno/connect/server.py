@@ -89,6 +89,7 @@ class ConnectGateway:
         self.registry = DeviceRegistry(devices_file)
         self.pairing = PairingManager()
         self.chat_handler = chat_handler  # (device_record, text) -> reply str
+        self.companion = None
         self.event_handler = None  # (device_record, payload) -> None, wired by dashboard
         self.mesh_handler = None   # (device_record, payload) -> result dict, wired by dashboard
         self.admin_token = admin_token or secrets.token_urlsafe(16)
@@ -116,23 +117,30 @@ class ConnectGateway:
         with self.lock:
             return list(self.audit)
 
-    # -- TLS (best effort: openssl if present, else cleartext LAN) ----------
     def _ensure_tls(self):
-        """Return (ssl_context, fingerprint) or (None, '') when unavailable."""
-        import shutil
-        openssl = shutil.which("openssl")
-        if not openssl or self._cert_dir is None:
+        """Create a per-profile identity for pinned TLS without an external CLI."""
+        if self._cert_dir is None:
             return None, ""
         try:
             self._cert_dir.mkdir(parents=True, exist_ok=True)
             cert = self._cert_dir / "cert.pem"
             key = self._cert_dir / "key.pem"
             if not (cert.exists() and key.exists()):
-                subprocess.run(
-                    [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                     "-keyout", str(key), "-out", str(cert), "-days", "3650",
-                     "-subj", "/CN=ZenoConnect"],
-                    capture_output=True, timeout=60, check=True)
+                from datetime import datetime, timedelta, timezone
+                from cryptography import x509
+                from cryptography.hazmat.primitives import hashes, serialization
+                from cryptography.hazmat.primitives.asymmetric import rsa
+                private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "ZenoConnect")])
+                now = datetime.now(timezone.utc)
+                identity = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                            .public_key(private.public_key()).serial_number(x509.random_serial_number())
+                            .not_valid_before(now - timedelta(minutes=5))
+                            .not_valid_after(now + timedelta(days=3650)).sign(private, hashes.SHA256()))
+                key.write_bytes(private.private_bytes(serialization.Encoding.PEM,
+                                serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+                key.chmod(0o600)
+                cert.write_bytes(identity.public_bytes(serialization.Encoding.PEM))
             pem = cert.read_text(encoding="utf-8")
             der = ssl.PEM_cert_to_DER_cert(pem)
             fingerprint = hashlib.sha256(der).hexdigest()
@@ -160,6 +168,8 @@ class ConnectGateway:
                 import qrcode  # fail before binding anything if the dep is missing
             if self.server is None:
                 ctx, fingerprint = (self._ensure_tls() if use_tls else (None, ""))
+                if use_tls and ctx is None:
+                    raise ValueError("Cannot load the pairing certificate. Check profile permissions and the cryptography package.")
                 self.tls = ctx is not None
                 self.fingerprint = fingerprint
                 try:
@@ -239,6 +249,10 @@ class ConnectGateway:
     def set_tier(self, device_id: str, tier: str) -> bool:
         ok = self.registry.set_tier(device_id, tier)
         if ok:
+            with self.lock:
+                conn = self.conns.get(device_id)
+                if conn is not None:
+                    conn.device = {**conn.device, "tier": tier}
             self._audit("tier_changed", device_id, tier)
         return ok
 
@@ -408,10 +422,10 @@ class ConnectGateway:
             except (socket.timeout, TimeoutError):
                 if reader.buf:
                     return  # partial frame in flight: cannot resync, close
-                conn.send_frame(protocol.OP_PING)  # idle keepalive
+                conn.send_frame(protocol.OP_PING, b'')  # idle keepalive
                 continue
             if opcode == protocol.OP_PING:
-                conn.send(protocol.build("pong"))
+                conn.send_frame(protocol.OP_PONG, data)
                 continue
             if opcode == protocol.OP_PONG:
                 continue
@@ -453,6 +467,14 @@ class ConnectGateway:
             conn.send(protocol.build("error", {"error": "Message too large."}, rid))
             return False
 
+        if mtype in {"inbox", "decision", "call", "voice", "hangup"}:
+            if self.companion is None or not isinstance(conn.sock, ssl.SSLSocket):
+                conn.send(protocol.build("error", {"error": "Use a secure Connect QR."}, rid))
+            else:
+                self.companion.receive(conn, mtype, payload)
+            return True
+        if self.conns.get(conn.device["id"]) is not conn:
+            return False
         if mtype == "event":
             handler = getattr(self, "event_handler", None)
             if handler is not None:

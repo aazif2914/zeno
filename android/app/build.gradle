@@ -11,8 +11,9 @@ android {
         applicationId 'com.zeno.companion'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '1.0.0'
+        testInstrumentationRunner "com.zeno.companion.PairingSmoke"
+        versionCode 5
+        versionName '1.0.1'
     }
 
     buildTypes {

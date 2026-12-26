@@ -82,6 +82,82 @@ CREATE TABLE IF NOT EXISTS assignments (
     notes TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer TEXT NOT NULL,
+    amount REAL NOT NULL,
+    due_date TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'issued',
+    issued_at REAL NOT NULL,
+    paid_at REAL
+);
+CREATE TABLE IF NOT EXISTS marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    score REAL NOT NULL,
+    max_score REAL NOT NULL,
+    exam TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS syllabus (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    chapter TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at REAL NOT NULL,
+    done_at REAL,
+    UNIQUE(subject, chapter)
+);
+CREATE TABLE IF NOT EXISTS syllabus_exams (
+    subject TEXT PRIMARY KEY,
+    exam_date TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS timetable (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    teacher TEXT NOT NULL,
+    day TEXT NOT NULL DEFAULT 'daily',
+    period INTEGER NOT NULL,
+    klass TEXT NOT NULL DEFAULT '',
+    UNIQUE(teacher, day, period)
+);
+CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer TEXT NOT NULL,
+    amount REAL NOT NULL,
+    sent_date TEXT NOT NULL DEFAULT '',
+    valid_until TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    note TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    qty REAL NOT NULL DEFAULT 0,
+    low_at REAL NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    description TEXT NOT NULL,
+    amount REAL NOT NULL,
+    expense_date TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'general',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS broker_fills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT NOT NULL UNIQUE,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    qty REAL NOT NULL,
+    price REAL NOT NULL,
+    traded_at TEXT NOT NULL DEFAULT '',
+    trade_id TEXT NOT NULL DEFAULT '',
+    imported_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     domain TEXT NOT NULL DEFAULT 'business',
@@ -377,6 +453,365 @@ class WorkspaceSuite:
             "won_value": round(won_value, 2),
             "due_today": len(self.deal_due()),
         }
+
+    # ── Invoice ledger (payment chase) ──────────────────────────────────────
+
+    def invoice_add(self, customer: str, amount: float, due_date: str = "",
+                    note: str = "") -> int:
+        name = (customer or "").strip()[:160]
+        if not name:
+            raise ValueError("Customer name is required.")
+        amt = float(amount or 0)
+        if not isfinite(amt) or amt <= 0:
+            raise ValueError("Invoice amount must be a positive number.")
+        due = (due_date or "").strip()[:20]
+        if due:
+            try:
+                date.fromisoformat(due)
+            except ValueError:
+                raise ValueError("Due date must be YYYY-MM-DD.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO invoices(customer, amount, due_date, note, issued_at) "
+                "VALUES (?,?,?,?,?)",
+                (name, amt, due, (note or "").strip()[:300], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def invoice_list(self, status: str | None = None, limit: int = 60) -> list[dict]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM invoices WHERE status=? ORDER BY due_date ASC, id DESC LIMIT ?",
+                    (status.strip().lower(), lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM invoices ORDER BY due_date ASC, id DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def invoice_mark_paid(self, invoice_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE invoices SET status='paid', paid_at=? WHERE id=? AND status='issued'",
+                (time.time(), int(invoice_id)),
+            )
+            return cur.rowcount > 0
+
+    def invoice_summary(self) -> dict:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM invoices WHERE status='issued'"
+            ).fetchone()
+            paid = conn.execute(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM invoices WHERE status='paid'"
+            ).fetchone()
+        return {"outstanding_count": row["n"], "outstanding_total": round(float(row["total"]), 2),
+                "paid_count": paid["n"], "paid_total": round(float(paid["total"]), 2)}
+
+    # ── Marks (parent notes) ────────────────────────────────────────────────
+
+    def mark_add(self, student: str, subject: str, score: float, max_score: float,
+                 exam: str = "") -> int:
+        who = (student or "").strip()[:120]
+        subj = (subject or "").strip()[:80]
+        if not who or not subj:
+            raise ValueError("Student and subject are required.")
+        sc, mx = float(score), float(max_score)
+        if not isfinite(sc) or not isfinite(mx) or mx <= 0 or sc < 0 or sc > mx:
+            raise ValueError("Marks need 0 <= score <= max (max positive).")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO marks(student, subject, score, max_score, exam, created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (who, subj, sc, mx, (exam or "").strip()[:80], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def marks_list(self, student: str | None = None) -> list[dict]:
+        with self._connect() as conn:
+            if student:
+                rows = conn.execute("SELECT * FROM marks WHERE student=? ORDER BY created_at ASC",
+                                    (student.strip(),)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM marks ORDER BY created_at ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Syllabus coverage ───────────────────────────────────────────────────
+
+    def syllabus_add(self, subject: str, chapter: str, done: bool = False) -> dict:
+        subj = (subject or "").strip()[:80]
+        chap = (chapter or "").strip()[:160]
+        if not subj or not chap:
+            raise ValueError("Subject and chapter are both required.")
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO syllabus(subject, chapter, status, created_at, done_at) "
+                "VALUES (?,?,?,?,?) ON CONFLICT(subject, chapter) DO UPDATE SET "
+                "status=excluded.status, done_at=excluded.done_at",
+                (subj, chap, "done" if done else "pending", now, now if done else None),
+            )
+            row = conn.execute("SELECT * FROM syllabus WHERE subject=? AND chapter=?",
+                               (subj, chap)).fetchone()
+        return dict(row)
+
+    def syllabus_mark(self, subject: str, chapter: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE syllabus SET status='done', done_at=? WHERE subject=? AND chapter=? "
+                "AND status != 'done'", (time.time(), (subject or "").strip(), (chapter or "").strip()))
+            return cur.rowcount > 0
+
+    def syllabus_set_exam(self, subject: str, exam_date: str) -> None:
+        from datetime import date as _date
+
+        subj = (subject or "").strip()[:80]
+        if not subj:
+            raise ValueError("Subject is required.")
+        try:
+            _date.fromisoformat((exam_date or "").strip())
+        except ValueError:
+            raise ValueError("Exam date must be YYYY-MM-DD.")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO syllabus_exams(subject, exam_date) VALUES (?,?) "
+                "ON CONFLICT(subject) DO UPDATE SET exam_date=excluded.exam_date",
+                (subj, exam_date.strip()),
+            )
+
+    def syllabus_list(self, subject: str | None = None) -> list[dict]:
+        with self._connect() as conn:
+            if subject:
+                rows = conn.execute("SELECT * FROM syllabus WHERE subject=? ORDER BY id ASC",
+                                    (subject.strip(),)).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM syllabus ORDER BY subject ASC, id ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def syllabus_exams(self) -> dict:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM syllabus_exams").fetchall()
+        return {r["subject"]: r["exam_date"] for r in rows}
+
+    # ── Timetable (substitute planning) ─────────────────────────────────────
+
+    DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+    def timetable_add(self, teacher: str, day: str, period: int,
+                      klass: str = "") -> dict:
+        name = (teacher or "").strip()[:80]
+        if not name:
+            raise ValueError("Teacher name is required.")
+        d = (day or "daily").strip().lower()[:3]
+        if d == "dai":
+            d = "daily"
+        elif d not in self.DAYS:
+            raise ValueError("Day must be mon..sun or daily.")
+        try:
+            p = int(period)
+        except (TypeError, ValueError):
+            raise ValueError("Period must be a number (1-12).")
+        if not 1 <= p <= 12:
+            raise ValueError("Period must be 1-12.")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO timetable(teacher, day, period, klass) VALUES (?,?,?,?) "
+                "ON CONFLICT(teacher, day, period) DO UPDATE SET klass=excluded.klass",
+                (name, d, p, (klass or "").strip()[:40]),
+            )
+            row = conn.execute(
+                "SELECT * FROM timetable WHERE teacher=? AND day=? AND period=?",
+                (name, d, p)).fetchone()
+        return dict(row)
+
+    def timetable_list(self, day: str | None = None) -> list[dict]:
+        with self._connect() as conn:
+            if day:
+                rows = conn.execute(
+                    "SELECT * FROM timetable WHERE day IN (?, 'daily') "
+                    "ORDER BY period ASC, teacher ASC", (day.strip().lower()[:3],)).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM timetable ORDER BY day ASC, period ASC, teacher ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Quotes (validity nudges) ────────────────────────────────────────────
+
+    def quote_add(self, customer: str, amount: float, valid: str = "",
+                  note: str = "") -> int:
+        from datetime import timedelta
+
+        name = (customer or "").strip()[:160]
+        if not name:
+            raise ValueError("Customer name is required.")
+        amt = float(amount or 0)
+        if not isfinite(amt) or amt <= 0:
+            raise ValueError("Quote amount must be a positive number.")
+        today = date.today()
+        v = (valid or "15").strip()
+        if v.isdigit():
+            until = today + timedelta(days=int(v))
+        else:
+            try:
+                until = date.fromisoformat(v)
+            except ValueError:
+                raise ValueError("Validity must be a day count (e.g. 15) or YYYY-MM-DD.")
+            if until < today:
+                raise ValueError("That validity date is already in the past.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO quotes(customer, amount, sent_date, valid_until, note, created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (name, amt, today.isoformat(), until.isoformat(),
+                 (note or "").strip()[:300], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def quote_list(self, status: str | None = None, limit: int = 100) -> list[dict]:
+        lim = max(1, min(500, int(limit)))
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM quotes WHERE status=? ORDER BY valid_until ASC, id DESC LIMIT ?",
+                    (status.strip().lower(), lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM quotes ORDER BY valid_until ASC, id DESC LIMIT ?", (lim,)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def quote_set_status(self, quote_id: int, status: str) -> bool:
+        st = (status or "").strip().lower()
+        if st not in ("open", "accepted", "lost"):
+            raise ValueError("Quote status must be open, accepted or lost.")
+        with self._connect() as conn:
+            cur = conn.execute("UPDATE quotes SET status=? WHERE id=?", (st, int(quote_id)))
+            return cur.rowcount > 0
+
+    # ── Inventory (low-stock alerts) ────────────────────────────────────────
+
+    def inventory_set(self, name: str, qty: float, low_at: float = 0) -> dict:
+        item = (name or "").strip()[:120]
+        if not item:
+            raise ValueError("Item name is required.")
+        q = float(qty)
+        threshold = float(low_at or 0)
+        if not isfinite(q) or not isfinite(threshold) or q < 0 or threshold < 0:
+            raise ValueError("Quantity and low-stock level must be nonnegative numbers.")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO inventory(name, qty, low_at, updated_at) VALUES (?,?,?,?) "
+                "ON CONFLICT(name) DO UPDATE SET qty=excluded.qty, "
+                "low_at=excluded.low_at, updated_at=excluded.updated_at",
+                (item, q, threshold, time.time()),
+            )
+            row = conn.execute("SELECT * FROM inventory WHERE name=?", (item,)).fetchone()
+        return dict(row)
+
+    def inventory_adjust(self, name: str, delta: float) -> dict | None:
+        item = (name or "").strip()[:120]
+        d = float(delta)
+        if not isfinite(d):
+            raise ValueError("Adjustment must be a finite number.")
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM inventory WHERE name=?", (item,)).fetchone()
+            if not row:
+                return None
+            new_qty = max(0.0, float(row["qty"]) + d)
+            conn.execute("UPDATE inventory SET qty=?, updated_at=? WHERE id=?",
+                         (new_qty, time.time(), row["id"]))
+            updated = conn.execute("SELECT * FROM inventory WHERE id=?", (row["id"],)).fetchone()
+        return dict(updated)
+
+    def inventory_list(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM inventory ORDER BY name ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def inventory_low(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM inventory WHERE low_at > 0 AND qty <= low_at ORDER BY name ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Expenses (books export) ─────────────────────────────────────────────
+
+    def expense_add(self, description: str, amount: float, expense_date: str = "",
+                    category: str = "general") -> int:
+        desc = (description or "").strip()[:200]
+        if not desc:
+            raise ValueError("Expense description is required.")
+        amt = float(amount or 0)
+        if not isfinite(amt) or amt <= 0:
+            raise ValueError("Expense amount must be a positive number.")
+        when = (expense_date or "").strip()[:10] or date.today().isoformat()
+        try:
+            date.fromisoformat(when)
+        except ValueError:
+            raise ValueError("Expense date must be YYYY-MM-DD.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO expenses(description, amount, expense_date, category, created_at) "
+                "VALUES (?,?,?,?,?)",
+                (desc, amt, when, (category or "general").strip()[:40].lower(), time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def expense_list(self, start: str | None = None, end: str | None = None,
+                     limit: int = 500) -> list[dict]:
+        lim = max(1, min(5000, int(limit)))
+        clauses, params = [], []
+        if start:
+            clauses.append("expense_date >= ?")
+            params.append(str(start)[:10])
+        if end:
+            clauses.append("expense_date <= ?")
+            params.append(str(end)[:10])
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM expenses" + where + " ORDER BY expense_date ASC, id ASC LIMIT ?",
+                (*params, lim),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def journal_all(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM trade_journal ORDER BY created_at ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def invoice_all(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM invoices ORDER BY issued_at ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Broker fills (tradebook import) ─────────────────────────────────────
+
+    def broker_fill_add(self, fingerprint: str, symbol: str, side: str, qty: float,
+                        price: float, traded_at: str = "", trade_id: str = "") -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO broker_fills(fingerprint, symbol, side, qty, price, "
+                "traded_at, trade_id, imported_at) VALUES (?,?,?,?,?,?,?,?)",
+                (str(fingerprint), str(symbol).upper()[:20], str(side)[:8],
+                 float(qty), float(price), str(traded_at)[:30], str(trade_id)[:60], time.time()),
+            )
+            return cur.rowcount > 0
+
+    def broker_fill_list(self, limit: int = 5000) -> list[dict]:
+        lim = max(1, min(5000, int(limit)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM broker_fills ORDER BY traded_at ASC, id ASC LIMIT ?", (lim,)
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # ── Trading Journal ─────────────────────────────────────────────────────
 

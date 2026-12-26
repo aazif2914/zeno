@@ -38,6 +38,7 @@ DEPARTMENTS: tuple[Department, ...] = (
     Department("software", "04", "Software Dev", "Plan, build, test and deploy tools"),
     Department("research", "05", "Research & Intel", "Markets, trends and new opportunities"),
     Department("growth", "06", "Growth Engine", "Audience, clients and campaigns"),
+    Department("school", "07", "School Desk", "Circulars, syllabus, parent notes and substitutes"),
     Department("central", "Z", "Central Intelligence", "Memory, review, improvement and guardrails"),
 )
 
@@ -78,6 +79,9 @@ AGENTS: tuple[Agent, ...] = (
     Agent("guardian", "Guardian", "central",
           "Enforces approvals, permission rules and safety limits on every objective.",
           ("approvals",), approval="policy"),
+    Agent("school", "School", "school",
+          "Drafts circulars and parent notes, tracks syllabus coverage, finds substitutes and summarizes attendance.",
+          ("parent notes", "syllabus", "substitute", "attendance"), approval="approval_to_send"),
 )
 
 AGENT_BY_ID = {a.id: a for a in AGENTS}
@@ -100,7 +104,8 @@ COMMAND_AGENT_PREFIXES: tuple[tuple[str, str], ...] = (
     ("supplier", "sales"), ("leads", "sales"), ("lead add", "sales"),
     ("crm", "sales"), ("deal", "sales"),
     ("risk", "trader"), ("journal", "trader"),
-    ("circular", "operator"), ("lesson", "operator"), ("notice", "operator"), ("attendance", "operator"),
+    ("circular", "school"), ("lesson", "school"), ("notice", "school"), ("attendance", "school"),
+    ("parent notes", "school"), ("syllabus", "school"), ("substitute", "school"),
     ("card", "memory"), ("exam", "memory"), ("report", "operator"), ("backup", "guardian"),
     ("council", "critic"), ("patterns", "critic"), ("decision", "operator"),
     ("sim", "memory"), ("auto ingest", "memory"), ("print", "creator"), ("desk setup", "operator"),
@@ -120,12 +125,188 @@ COMMAND_AGENT_PREFIXES: tuple[tuple[str, str], ...] = (
     ("office", "creator"), ("spotify", "creator"),
     ("home", "operator"), ("calendar", "operator"), ("discord", "operator"),
     ("route", "researcher"),
+    ("invoice", "sales"), ("send email", "sales"), ("followup", "sales"), ("payment", "sales"),
+    ("call", "operator"), ("reorder", "operator"), ("books export", "operator"),
+    ("night prep", "operator"), ("good night", "operator"), ("goodnight", "operator"),
+    ("receptionist", "operator"),
+    ("premarket", "trader"), ("autotrader", "trader"), ("tradebook", "trader"), ("open risk", "trader"),
+    ("inspect site", "researcher"),
+    ("launch squad", "marketer"),
+    ("self upgrade", "builder"), ("upgrade yourself", "builder"),
+    ("agy task", "builder"), ("antigravity task", "builder"),
+    ("coding status", "architect"), ("dev status", "architect"),
+    ("days cover", "operator"), ("purchase order", "operator"), ("po draft", "operator"),
+    ("triage", "operator"),
+    ("template fill", "operator"), ("templates", "operator"),
+    ("queue post", "creator"), ("content queue", "creator"), ("queue list", "creator"),
+    ("flow", "operator"), ("flows", "operator"),
+    ("clean preview", "operator"), ("clean pc", "operator"),
+    ("summarize", "researcher"),
+    ("unit econ", "sales"), ("discount impact", "sales"), ("ccc", "operator"),
+    ("reorder qty", "operator"), ("mer", "marketer"), ("abc", "operator"),
+    ("scorecard", "operator"),
+    ("repurpose", "creator"), ("seed playbooks", "memory"),
+    ("today summary", "operator"), ("activity today", "operator"),
+    ("alerts check", "operator"),
 )
 
 
 def agent_for_command(command: str) -> str | None:
     low = (command or "").lower().strip()
     for prefix, agent_id in COMMAND_AGENT_PREFIXES:
-        if low.startswith(prefix):
+        if low == prefix or low.startswith(prefix + " ") or low.startswith(prefix + ":"):
             return agent_id
     return None
+
+
+def agent_lane(agent: Agent) -> str:
+    """Return simplified 3-lane trust label: auto | approval | escalate."""
+    if agent.approval in ("policy",):
+        return "escalate"
+    if agent.approval in ("approval_to_publish", "approval_to_send", "approval_to_build"):
+        return "approval"
+    return "auto"
+
+
+_STATE_FILE = "agents_state.json"
+_PROTECTED_AGENTS = frozenset({"guardian"})
+
+
+def _state_path(data_dir=None):
+    from pathlib import Path
+    from . import config as _cfg
+
+    if data_dir is not None:
+        return Path(data_dir) / _STATE_FILE
+    try:
+        from .profiles import profile_data_dir
+
+        return profile_data_dir() / _STATE_FILE
+    except Exception:
+        return _cfg.DATA_DIR / _STATE_FILE
+
+
+def load_agents_state(*, data_dir=None) -> dict:
+    """Load persisted per-profile paused agent IDs (missing/corrupt -> all on)."""
+    import json
+
+    path = _state_path(data_dir)
+    base = {"disabled": [], "updated_at": ""}
+    if not path.is_file():
+        return base
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return base
+    if not isinstance(raw, dict):
+        return base
+    disabled = raw.get("disabled")
+    if isinstance(disabled, list):
+        base["disabled"] = sorted({
+            str(aid).strip().lower()
+            for aid in disabled
+            if str(aid).strip().lower() in AGENT_BY_ID
+            and str(aid).strip().lower() not in _PROTECTED_AGENTS
+        })
+    base["updated_at"] = str(raw.get("updated_at") or "")
+    return base
+
+
+def set_agent_enabled(agent_id: str, enabled: bool, *, data_dir=None) -> dict:
+    """Persist ON/OFF state for one specialist agent atomically."""
+    import datetime
+    import json
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    aid = (agent_id or "").strip().lower()
+    if aid not in AGENT_BY_ID:
+        raise ValueError(f"Unknown agent '{aid}'.")
+    if not enabled and aid in _PROTECTED_AGENTS:
+        raise ValueError("Guardian cannot be paused because it enforces approvals.")
+    state = load_agents_state(data_dir=data_dir)
+    disabled = set(state["disabled"])
+    if enabled:
+        disabled.discard(aid)
+    else:
+        disabled.add(aid)
+    state["disabled"] = sorted(disabled)
+    state["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    path = _state_path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as tmp:
+        pending = Path(tmp.name)
+        try:
+            json.dump(state, tmp, indent=2)
+        except Exception:
+            tmp.close()
+            pending.unlink(missing_ok=True)
+            raise
+    try:
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+    return {"ok": True, "id": aid, "enabled": bool(enabled), "disabled": state["disabled"]}
+
+
+def is_agent_enabled(agent_id: str | None, *, data_dir=None) -> bool:
+    if not agent_id:
+        return True
+    aid = agent_id.strip().lower()
+    if aid in _PROTECTED_AGENTS:
+        return True
+    return aid not in load_agents_state(data_dir=data_dir)["disabled"]
+
+
+def agents_overview(*, data_dir=None) -> list[dict]:
+    """UI-ready list of all specialist agents with real ON/OFF and trust lane."""
+    disabled = set(load_agents_state(data_dir=data_dir)["disabled"])
+    items = []
+    for a in AGENTS:
+        dept = DEPARTMENT_BY_ID.get(a.department)
+        items.append({
+            "id": a.id,
+            "name": a.name,
+            "department": dept.name if dept else a.department,
+            "department_id": a.department,
+            "mission": a.mission,
+            "approval": a.approval,
+            "lane": agent_lane(a),
+            "enabled": a.id not in disabled,
+            "protected": a.id in _PROTECTED_AGENTS,
+        })
+    return items
+
+
+import re as _re
+
+_ESCALATION_RULES: tuple[tuple[str, _re.Pattern[str]], ...] = (
+    (
+        "medical_emergency",
+        _re.compile(r"\b(burst pipe|gas leak|fire|chest pain|can'?t breathe|emergency|call 911|call 112|ambulance)\b", _re.I),
+    ),
+    (
+        "legal_tax_send",
+        _re.compile(r"\b(send|email|call|reply|tell|promise)\b.{0,80}\b(legal advice|sue|lawsuit|tax advice|medical advice|diagnosis|prescription)\b", _re.I),
+    ),
+    (
+        "custom_pricing_commit",
+        _re.compile(r"\b(send|email|call|reply|promise|guarantee)\b.{0,80}\b(discount|custom price|special pricing|refund guarantee|guaranteed return)\b", _re.I),
+    ),
+)
+
+
+def check_escalation(text: str) -> tuple[bool, str]:
+    """Return ``(True, reason)`` for high-stakes requests that must go to a human."""
+    raw = (text or "").strip()
+    if not raw:
+        return False, ""
+    for tag, pat in _ESCALATION_RULES:
+        if pat.search(raw):
+            reasons = {
+                "medical_emergency": "Potential emergency detected — please contact emergency services or handle this directly right now.",
+                "legal_tax_send": "This involves legal, medical, or tax advice for another person. Escalated to you for human review — nothing was sent.",
+                "custom_pricing_commit": "This commits custom pricing, discounts, or guarantees externally. Escalated to you for human approval — nothing was sent.",
+            }
+            return True, reasons[tag]
+    return False, ""

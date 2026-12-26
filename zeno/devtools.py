@@ -97,8 +97,7 @@ def deploy_staging(path: str = ".", branch: str = "staging") -> dict:
         return {"ok": False, "detail": str(e)[:250]}
 
 
-def run_dev_task(prompt: str, cwd: str = ".") -> dict:
-    """Run `opencode run` headlessly. Approval-gated by caller."""
+def find_opencode_cli() -> str:
     exe = shutil.which("opencode")
     if not exe:
         from .opencode_setup import extracted_cli_path
@@ -111,18 +110,89 @@ def run_dev_task(prompt: str, cwd: str = ".") -> dict:
             exe = find_desktop_cli() or ""
         except Exception:
             exe = ""
+    return exe or ""
+
+
+def find_antigravity_cli() -> str:
+    return shutil.which("agy") or ""
+
+
+def coding_engines_status() -> dict:
+    """Report availability of local OpenCode and Antigravity CLIs."""
+    oc = find_opencode_cli()
+    ag = find_antigravity_cli()
+    lines = [
+        f"- OpenCode (`opencode`): {'ready (' + oc + ')' if oc else 'not found on PATH'}",
+        f"- Antigravity (`agy`): {'ready (' + ag + ')' if ag else 'not found on PATH (install CLI & run `agy login`)'}",
+    ]
+    return {
+        "ok": bool(oc or ag),
+        "opencode": bool(oc),
+        "opencode_path": oc,
+        "antigravity": bool(ag),
+        "antigravity_path": ag,
+        "text": "Coding agent engines:\n" + "\n".join(lines),
+    }
+
+
+def run_antigravity_task(prompt: str, cwd: str = ".") -> dict:
+    """Run Antigravity CLI (`agy -p`) headlessly. Approval-gated by caller."""
+    exe = find_antigravity_cli()
     if not exe:
-        return {"ok": False, "detail": "opencode CLI not found (first-setup installer "
+        return {
+            "ok": False,
+            "engine": "antigravity",
+            "detail": "agy CLI not found on PATH. Install Antigravity CLI and run `agy login` once.",
+        }
+    try:
+        r = subprocess.run(
+            [exe, "-p", prompt, "--output-format", "text"],
+            cwd=str(Path(cwd).expanduser()),
+            capture_output=True,
+            text=True,
+            timeout=900,
+            **hidden_subprocess_kwargs(),
+        )
+        return {
+            "ok": r.returncode == 0,
+            "engine": "antigravity",
+            "output": ((r.stdout or "") + (r.stderr or ""))[:3000],
+        }
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "engine": "antigravity", "detail": "agy run timed out (15 min)"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "engine": "antigravity", "detail": str(e)[:250]}
+
+
+def run_dev_task(prompt: str, cwd: str = ".", engine: str = "opencode") -> dict:
+    """Run `opencode run` or `agy -p` headlessly. Approval-gated by caller."""
+    target = (engine or "opencode").strip().lower()
+    if target in ("agy", "antigravity"):
+        return run_antigravity_task(prompt, cwd=cwd)
+    if target == "auto":
+        if find_opencode_cli():
+            target = "opencode"
+        elif find_antigravity_cli():
+            return run_antigravity_task(prompt, cwd=cwd)
+        else:
+            return {
+                "ok": False,
+                "engine": "auto",
+                "detail": "Neither `opencode` nor `agy` CLI was found on PATH.",
+            }
+    exe = find_opencode_cli()
+    if not exe:
+        return {"ok": False, "engine": "opencode", "detail": "opencode CLI not found (first-setup installer "
                                        "puts it in data/tools)"}
     try:
         r = subprocess.run([exe, "run", prompt], cwd=str(Path(cwd).expanduser()),
                            capture_output=True, text=True, timeout=900, **hidden_subprocess_kwargs())
-        return {"ok": r.returncode == 0,
+        return {"ok": r.returncode == 0, "engine": "opencode",
                 "output": ((r.stdout or "") + (r.stderr or ""))[:3000]}
     except subprocess.TimeoutExpired:
-        return {"ok": False, "detail": "opencode run timed out (15 min)"}
+        return {"ok": False, "engine": "opencode", "detail": "opencode run timed out (15 min)"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "detail": str(e)[:250]}
+        return {"ok": False, "engine": "opencode", "detail": str(e)[:250]}
 
 
 def reverse_triage(path: str) -> dict:

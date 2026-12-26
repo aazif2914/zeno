@@ -101,6 +101,79 @@ def trade_r_multiples(trades) -> dict:
             "multiples": multiples}
 
 
+def loss_streak(trades, *, lock_at: int = 3) -> dict:
+    """Consecutive losses at the end of the closed-trade history (most recent first)."""
+    closed = [t for t in trades or []
+              if isinstance(t, dict) and t.get("status") == "closed" and t.get("pnl") is not None]
+    closed.sort(key=lambda t: float(t.get("closed_at") or 0), reverse=True)
+    streak = 0
+    for trade in closed:
+        try:
+            pnl = float(trade["pnl"])
+        except (TypeError, ValueError):
+            break
+        if pnl < 0:
+            streak += 1
+        else:
+            break
+    locked = streak >= max(1, int(lock_at))
+    if locked:
+        text = (f"{streak} losses in a row — revenge-trade territory. "
+                "Auto-trader is locked; unlock only when you are sure.")
+    elif streak:
+        text = f"{streak} loss(es) in a row. Stay disciplined."
+    else:
+        text = "No loss streak."
+    return {"streak": streak, "locked": locked, "text": text}
+
+
+def open_risk(trades, capital: float, *, max_total_pct: float = 6.0,
+              max_trade_pct: float = 2.0) -> dict:
+    """Money at risk across open journal trades vs capital, with warnings."""
+    try:
+        cap = float(capital)
+    except (TypeError, ValueError):
+        raise ValueError("capital must be a number")
+    if cap <= 0:
+        raise ValueError("capital must be positive")
+    positions = []
+    for trade in trades or []:
+        if not isinstance(trade, dict) or trade.get("status") != "open":
+            continue
+        try:
+            entry = float(trade["entry"])
+            stop = float(trade["stop"])
+            qty = float(trade["qty"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        risk = abs(entry - stop) * qty
+        if risk <= 0:
+            continue
+        positions.append({"id": trade.get("id"), "symbol": trade.get("symbol"),
+                          "side": trade.get("side"), "risk": round(risk, 2),
+                          "risk_pct": round(risk / cap * 100.0, 2)})
+    total = round(sum(p["risk"] for p in positions), 2)
+    total_pct = round(total / cap * 100.0, 2) if cap else 0.0
+    warnings = []
+    if total_pct > max_total_pct:
+        warnings.append(f"Total open risk {total_pct:.1f}% exceeds the {max_total_pct:g}% cap.")
+    for pos in positions:
+        if pos["risk_pct"] > max_trade_pct:
+            warnings.append(f"{pos['symbol']} risks {pos['risk_pct']:.1f}% on one trade "
+                            f"(cap {max_trade_pct:g}%).")
+    if not positions:
+        text = "No open trades with entry/stop/qty yet — nothing at risk."
+    else:
+        lines = [f"Open risk: {total:,.2f} of {cap:,.0f} capital ({total_pct:.1f}%) "
+                 f"across {len(positions)} position(s)."]
+        lines += [f"• #{p['id']} {p['symbol']} {p['side']}: risk {p['risk']:,.2f} "
+                  f"({p['risk_pct']:.1f}%)" for p in positions]
+        lines += [f"⚠ {w}" for w in warnings]
+        text = "\n".join(lines)
+    return {"ok": True, "text": text, "total": total, "total_pct": total_pct,
+            "positions": positions, "warnings": warnings}
+
+
 def risk_report(trades) -> dict:
     stats = trade_r_multiples(trades)
     if not stats["count"]:

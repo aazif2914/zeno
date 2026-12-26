@@ -72,6 +72,27 @@ def strip_leading_wake_word(text: str) -> tuple[bool, str]:
     return True, " ".join(raw[m.end():].split())
 
 
+_PHANTOM_RE = re.compile(
+    r"^(?:\s*[\W_]+\s*|"
+    r"thank(?:s| you)(?: very much)? for watching[.!]*|"
+    r"please subscribe[.!]*|"
+    r"subtitles?\s+(?:by|created by)\s+.*|"
+    r"transcript(?:ion)?\s+by\s+.*|"
+    r"\[(?:blank_audio|music|applause|silence)\]|"
+    r"\((?:music|applause|silence)\)|"
+    r"you\.?\s*)$",
+    re.I,
+)
+
+
+def is_phantom_transcript(text: str) -> bool:
+    """True for common Whisper silence hallucinations or punctuation-only noise."""
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    return bool(_PHANTOM_RE.fullmatch(raw))
+
+
 def _clean_reco_output(out: str) -> str:
     """Drop PowerShell warning/banner lines from recognizer stdout."""
     lines = [ln.strip() for ln in (out or "").splitlines()
@@ -277,7 +298,8 @@ def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=
                 "error": f"microphone capture failed: {str(e)[:160]}"}
     if cancelled():
         return {"ok": False, "detail": "Microphone capture cancelled."}
-    if not state["heard"] or len(speech) < _STREAM_RATE * 2 * 0.35:
+    min_seconds = 0.22 if state["peak"] >= 0.015 else 0.35
+    if not state["heard"] or len(speech) < _STREAM_RATE * 2 * min_seconds:
         detail = ("Very little microphone signal. Check the selected input, input volume, or move closer."
                   if state["peak"] < .003 else "No clear speech detected. Try again after the listening indicator appears.")
         return {"ok": False, "text": "", "engine": _asr_engine(),
@@ -303,7 +325,7 @@ def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False, *, sample_only=
         if res is None:
             res = transcribe_file(str(path), allow_online=False)
         text = (res.get("text") or "").strip() if res.get("ok") else ""
-        if text:
+        if text and not is_phantom_transcript(text):
             return {"ok": True, "text": text, "engine": str(res.get("engine") or _asr_engine())}
         return {"ok": False, "text": "", "engine": str(res.get("engine") or _asr_engine()),
                 "detail": res.get("detail") or "No speech recognized by the local engine."}
@@ -647,7 +669,7 @@ _stream_state: dict = {"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
 
 _STREAM_RATE = 16000
 _STREAM_BLOCK = 1024            # ~64 ms per audio callback
-_SILENCE_CHUNKS = 10            # about 640 ms at 16 kHz
+_SILENCE_CHUNKS = 14            # about 900 ms at 16 kHz (stops cutting off mid-thought)
 _PREROLL_CHUNKS = 20            # keep ~1.3 s so a quieter opening survives onset detection
 
 
@@ -683,8 +705,14 @@ def streaming_status() -> dict:
     if phase == "idle":
         phase = "thinking" if is_thinking() else "listening" if _manual_mic.locked() else "idle"
     start, levels = _speech_state["meter"]
-    index = max(0, int((time.monotonic() - start) / .050))
-    speech_level = levels[index] if phase == "speaking" and index < len(levels) else 0.0
+    frame_ms = int(_speech_state.get("frame_ms") or 25)
+    elapsed_ms = max(0.0, (time.monotonic() - start) * 1000.0) if start > 0 else 0.0
+    index = max(0, int(elapsed_ms / frame_ms)) if levels else 0
+    speaking_now = phase == "speaking" and index < len(levels)
+    speech_level = levels[index] if speaking_now else 0.0
+    speech_env = list(levels[index : index + 240]) if speaking_now else []
+    speech_offset_ms = round(elapsed_ms - index * frame_ms, 2) if speaking_now else 0.0
+    speech_seq = int(_speech_state.get("seq") or 0)
     return {"active": bool(thread is not None and thread.is_alive()
                             and _stream_state.get("mode") in ("streaming", "companion", "converse", "sapi-loop")),
             "level": round(_manual_level if _manual_mic.locked() else
@@ -692,6 +720,11 @@ def streaming_status() -> dict:
             "phase": phase,
             "mic_enabled": mic_enabled(),
             "speech_level": speech_level,
+            "speech_env": speech_env,
+            "speech_frame_ms": frame_ms,
+            "speech_index": index if speaking_now else 0,
+            "speech_offset_ms": speech_offset_ms,
+            "speech_seq": speech_seq,
             "speech_error": _speech_state["error"],
             "wake_detector": "Vosk offline" if wake_detector_ready() else "Transcript wake detection",
             "last_wake_check": _stream_state.get("last_wake_check", ""),
@@ -721,7 +754,7 @@ def _should_speak(brain) -> bool:
 
 
 _reply_lock = threading.Lock()
-_speech_state = {"phase": "idle", "error": "", "meter": (0.0, ()), "first_audio_at": 0.0}
+_speech_state = {"phase": "idle", "error": "", "meter": (0.0, ()), "first_audio_at": 0.0, "seq": 0, "frame_ms": 25}
 
 
 def _begin_playback(path) -> None:
@@ -740,7 +773,9 @@ def _begin_playback(path) -> None:
         _speech_state["first_audio_at"] = time.monotonic()
     _speech_state["phase"] = "speaking"
     phase("speaking")
-    levels = playback_levels(path)
+    levels = playback_levels(path, frame_seconds=0.025)
+    _speech_state["seq"] = int(_speech_state.get("seq") or 0) + 1
+    _speech_state["frame_ms"] = 25
     _speech_state["meter"] = (time.monotonic(), levels)
 
 

@@ -195,8 +195,8 @@ def run_council(
         "Ground every claim in the member views or saved knowledge."
     )
     mod_system = (
-        "You are Zeno moderating a council review. Be practical, candid, and concise; "
-        "synthesize, do not invent new facts."
+        "You are Zeno moderating a council review for your owner. Be warm, candid, decisive, "
+        "and clear on trade-offs; synthesize strictly from member views without inventing facts."
     )
     try:
         content = _ask(fn, mod_prompt, mod_system)

@@ -246,11 +246,76 @@ class ApprovalFlowTests(unittest.TestCase):
             memory.close()
 
 
+class LivePhoneTests(unittest.TestCase):
+    def test_tls_review_and_call(self):
+        import ssl
+        from unittest.mock import patch, Mock
+        from zeno.memory import Memory
+        from zeno.connect.live import LiveConnect
+        with tempfile.TemporaryDirectory() as td, patch("zeno.workstation.due_reminders",
+                return_value=[{"id":"fixture","text":"Meet at noon"}]):
+            gateway = ConnectGateway(Path(td) / "devices.json")
+            memory = Memory(Path(td) / "demo.db")
+            done = threading.Event()
+            def run(i):
+                if memory.claim_approval(i):
+                    memory.finish_approval(i, "completed", "counted")
+                    done.set()
+            brain = Mock(memory=memory)
+            brain._execute_approved.side_effect = run
+            live = gateway.companion = LiveConnect(brain, gateway)
+            try:
+                pairing = gateway.start("127.0.0.1", port=0, allow_loopback=True)
+                ctx = ssl.create_default_context(cafile=str(Path(td)/"connect-tls"/"cert.pem"))
+                c = _WsClient("127.0.0.1", pairing["port"], ctx)
+                self.assertTrue(c.recv()["payload"]["tls"])
+                def send(kind, **fields):
+                    c.send(protocol.build(kind,fields))
+                    return c.recv()["payload"]
+                d = send("pair", code=pairing["url"].split("pair=")[1].split("&")[0])
+                self.assertFalse(send("inbox")["enabled"])
+                live.grant(d["device_id"])
+                _, aid = memory.request_action("test_counter", "Count one")
+                box = send("inbox")
+                self.assertEqual(box["reminders"][0]["text"], "Meet at noon")
+                item = box["requests"][0]
+                fields = dict(id=str(aid), ticket=item["ticket"], approve=True)
+                memory.update_approval_payload(aid, '{"changed":1}')
+                self.assertIn("changed",send("decision",**fields)["text"])
+                fields["ticket"] = c.recv()["payload"]["requests"][0]["ticket"]
+                send("decision",**fields)
+                self.assertTrue(done.wait(4))
+                c.recv()
+                c.recv()
+                self.assertIn("expired",send("decision",**fields)["text"])
+                brain._execute_approved.assert_called_once_with(aid)
+                self.assertEqual(memory.get_approval(aid)["status"], "completed")
+                _, deny = memory.request_action("test_counter", "Deny me")
+                item = send("inbox")["requests"][0]
+                send("decision",id=item["id"],ticket=item["ticket"],approve=False)
+                c.recv()
+                self.assertEqual(memory.get_approval(deny)["status"], "denied")
+                self.assertTrue(live.ring())
+                self.assertEqual(c.recv()["type"],"ring")
+                self.assertIn("reminders",send("call")["text"])
+                with patch("zeno.providers.ollama.call_ollama",return_value={"content":"Hello!"}) as local:
+                    self.assertEqual(send("voice",text="Hi")["text"],"Hello!")
+                    local.assert_called_once()
+                live.grant("")
+                self.assertFalse(send("inbox")["enabled"])
+                c.sock.close()
+            finally:
+                gateway.stop()
+                memory.close()
+
+
 class _WsClient:
     """Minimal masked-frame WebSocket client for loopback tests."""
 
-    def __init__(self, address, port):
+    def __init__(self, address, port, tls=None):
         self.sock = socket.create_connection((address, port), timeout=5)
+        if tls:
+            self.sock = tls.wrap_socket(self.sock, server_hostname="ZenoConnect")
         self.reader = protocol.SocketBuffer(self.sock)
         key = base64.b64encode(b"\x01" * 16).decode()
         request = (

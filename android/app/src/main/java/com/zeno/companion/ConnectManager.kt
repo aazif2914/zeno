@@ -17,6 +17,7 @@ object ConnectManager {
     interface Listener {
         fun onState(state: String, paired: Boolean)
         fun onChat(mine: Boolean, text: String)
+        fun onLive(kind: String, payload: JSONObject) {}
     }
 
     private val listeners = CopyOnWriteArrayList<Listener>()
@@ -59,6 +60,42 @@ object ConnectManager {
         }
     }
 
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!connected) return
+            live("inbox")
+            main.postDelayed(this, 8000)
+        }
+    }
+    fun live(kind: String, payload: JSONObject = JSONObject()) {
+        if (connected) sendEnvelope(kind, payload)
+    }
+    private var seen = setOf<String>()
+    var inbox = JSONObject()
+        private set
+    var ringing = false
+    private fun liveUpdate(ctx: Context, kind: String, data: JSONObject) {
+        val generation = clientGeneration
+        main.post {
+            if (!connected || generation != clientGeneration) return@post
+            var alert = kind == "ring" || kind == "notice"
+            if (kind == "inbox") {
+                inbox = data
+                val ids = mutableSetOf<String>()
+                for (group in listOf("requests","reminders")) {
+                    val rows = data.optJSONArray(group) ?: continue
+                    for (i in 0 until rows.length()) ids.add(group + rows.getJSONObject(i).optString("id"))
+                }
+                alert = (ids - seen).isNotEmpty()
+                seen = ids
+                if (!data.optBoolean("enabled")) ringing = false
+            }
+            if (kind == "ring") ringing = true
+            if (alert) ConnectAlerts.post(ctx, kind)
+            listeners.forEach { it.onLive(kind, data) }
+        }
+    }
+
     fun prefs(): SecureStore? = store
     fun addListener(l: Listener) = listeners.add(l)
     fun removeListener(l: Listener) = listeners.remove(l)
@@ -74,8 +111,7 @@ object ConnectManager {
     fun connectTo(context: Context, link: PairingLink) {
         init(context)
         val s = store ?: return
-        s.endpoint = link.wsUrl
-        s.fingerprint = link.fingerprint
+        main.removeCallbacks(reconnectRunnable)
         pendingPair = link
         shouldConnect = true
         reconnectAttempt = 0
@@ -86,7 +122,7 @@ object ConnectManager {
     fun connectSaved(context: Context): Boolean {
         init(context)
         val s = store ?: return false
-        if (s.endpoint.isEmpty() || s.token.isEmpty()) return false
+        if (!s.endpoint.startsWith("wss://") || s.fingerprint.length != 64 || s.token.isEmpty()) return false
         pendingPair = null
         shouldConnect = true
         openClient(context, s.endpoint, s.fingerprint)
@@ -95,8 +131,13 @@ object ConnectManager {
     }
 
     private fun openClient(context: Context, url: String, fingerprint: String) {
-        client?.disconnect()
+        main.removeCallbacks(reconnectRunnable)
         val generation = ++clientGeneration
+        connected = false
+        seen = emptySet()
+        inbox = JSONObject()
+        ringing = false
+        client?.disconnect()
         client = ConnectClient(fingerprint, object : ConnectClient.Listener {
             override fun onHello() {
                 if (generation != clientGeneration) return
@@ -133,11 +174,14 @@ object ConnectManager {
                 connected = true
                 reconnectAttempt = 0
                 store?.let { s ->
+                    pendingPair?.let { s.endpoint = it.wsUrl; s.fingerprint = it.fingerprint }
                     if (payload.has("token")) s.token = payload.optString("token")
                     s.deviceId = payload.optString("device_id", s.deviceId)
                     s.tier = payload.optString("tier", s.tier)
                 }
                 pendingPair = null
+                main.removeCallbacks(poll)
+                main.post(poll)
                 notifyState(
                     "Paired · ${payload.optString("tier", "")} · ${payload.optString("name", "")}",
                     true)
@@ -147,6 +191,7 @@ object ConnectManager {
                         context, Intent(context, ConnectService::class.java))
                 }
             }
+            "inbox", "notice", "voice", "ring" -> liveUpdate(context.applicationContext, type, payload)
             "chat_reply" -> notifyChat(false, payload.optString("text"))
             "error" -> {
                 val text = payload.optString("error", "Zeno error")
@@ -158,12 +203,15 @@ object ConnectManager {
                 notifyState(text, false)
             }
             "execute" -> {
+                if (!connected) return
+                val epoch = clientGeneration
                 val action = payload.optString("action")
                 val params = payload.optJSONObject("params") ?: JSONObject()
                 val ctx = context.applicationContext
                 executor.execute {
+                    if (!connected || epoch != clientGeneration) return@execute
                     val result = CommandHandler.execute(ctx, action, params)
-                    sendEnvelope("result", result, msg.optString("request_id"))
+                    if (epoch == clientGeneration) sendEnvelope("result", result, msg.optString("request_id"))
                 }
             }
         }
@@ -171,6 +219,9 @@ object ConnectManager {
 
     private fun handleDrop(context: Context) {
         connected = false
+        ringing = false
+        inbox = JSONObject()
+        main.removeCallbacks(poll)
         if (!shouldConnect) return
         notifyState("Disconnected — reconnecting…", store?.token?.isNotEmpty() == true)
         val delay = minOf(30_000L, 1000L shl minOf(reconnectAttempt, 5))
@@ -202,13 +253,23 @@ object ConnectManager {
         connected = false
         pendingPair = null
         main.removeCallbacks(reconnectRunnable)
+        ++clientGeneration
+        main.removeCallbacks(poll)
+        ringing = false
+        inbox = JSONObject()
         if (forget) store?.clear()
+        appCtx?.let { it.stopService(Intent(it, ConnectService::class.java)) }
+        serviceStarted = false
         client?.disconnect()
         client = null
         notifyState("Disconnected.", false)
     }
 
     fun shutdown() {
+        ++clientGeneration
+        connected = false
+        serviceStarted = false
+        main.removeCallbacks(poll)
         shouldConnect = false
         main.removeCallbacks(reconnectRunnable)
         client?.disconnect()

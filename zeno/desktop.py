@@ -1,12 +1,14 @@
 """Desktop shell: launch the dashboard in one native ZENO window.
 
-The HTTP server still runs behind the scenes on an ephemeral localhost port
-(never a fixed, user-facing URL), but the operator only sees a single app
+The HTTP server runs behind the scenes on localhost. It normally uses an
+ephemeral port, but a Phone PA callback proxy can use a fixed port.
+The operator only sees a single app
 window — no separate Chrome tab. When pywebview or its WebView2 runtime is
 unavailable, this falls back to serving the same dashboard in the browser.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 import sys
@@ -163,7 +165,7 @@ def run_desktop(brain, *, width: int = DEFAULT_SIZE[0], height: int = DEFAULT_SI
     """Serve the dashboard inside one native window; block until it closes."""
     if start_scheduler:
         _start_scheduler_thread(brain)
-    server = serve_async(brain, port=0)  # ephemeral port: nothing for the user to type
+    server = serve_async(brain, port=int(os.environ.get("ZENO_PHONE_APPROVAL_PORT") or 0))
     url = f"http://127.0.0.1:{server.server_port}/"
 
     webview = _webview

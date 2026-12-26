@@ -1,6 +1,11 @@
 package com.zeno.companion
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.app.AlertDialog
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import org.json.JSONObject
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
@@ -32,9 +37,21 @@ class MainActivity : Activity() {
     private var discovery: NsdDiscovery? = null
     private var foundEndpoint = ""
     private var pairing = false
+    private lateinit var reviews: LinearLayout
+    private lateinit var call: Button
+    private lateinit var decline: Button
+    private var talking = false
+    private var speaking: TextToSpeech? = null
+    private var ttsReady = false
+    private var capture: SpeechRecognizer? = null
+    private var decision: JSONObject? = null
+    private var active = false
+    private var epoch = 0
+    private var lastInbox = ""
 
     private val listener = object : ConnectManager.Listener {
         override fun onState(stateText: String, paired: Boolean) {
+            if (!ConnectManager.connected) endCall()
             state.text = stateText
             pairedUi(paired)
             if (paired || stateText.contains("expired") ||
@@ -42,6 +59,27 @@ class MainActivity : Activity() {
                 pairing = false
                 pairBtn.isEnabled = true
                 scanBtn.isEnabled = true
+            }
+        }
+
+        override fun onLive(kind: String, payload: JSONObject) {
+            when (kind) {
+                "voice" -> if (talking) {
+                    val reply = payload.optString("text")
+                    appendChat(false, reply)
+                    if (ttsReady && speaking?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, epoch.toString()) == TextToSpeech.SUCCESS) {
+                        state.text = "On call · Zeno speaking"
+                    } else state.text = "Install an offline speech voice or tap Voice for the next turn."
+                }
+                "notice" -> {
+                    state.text = payload.optString("text")
+                    appendChat(false, state.text.toString())
+                }
+                "ring" -> {
+                    state.text = "Incoming call from Zeno"
+                    if (!talking) { call.text = "Answer Zeno"; decline.visibility = View.VISIBLE }
+                }
+                "inbox" -> renderInbox(payload)
             }
         }
 
@@ -69,10 +107,9 @@ class MainActivity : Activity() {
         scroll.addView(page)
         setContentView(scroll)
 
-        page.addView(text("Zeno Companion", 32))
+        page.addView(text("Zeno Connect", 32))
         page.addView(text(
-            "Use the same trusted Wi-Fi as your PC. Keep sensitive messages " +
-                "out of this local connection.", 13))
+            "Pair on Wi-Fi or your private VPN. Use Voice & Keys → Devices on your PC. Calls use local speech and Qwen.", 13))
         state = text("Scan a Connect QR from Zeno on the PC.", 15)
         page.addView(state)
 
@@ -85,6 +122,44 @@ class MainActivity : Activity() {
         page.addView(link)
         pairBtn = button("Pair with PC", page)
 
+        call = button("Call Zeno", page)
+        decline = button("Decline call", page)
+        decline.visibility = View.GONE
+        decline.setOnClickListener { endCall() }
+        call.setOnClickListener {
+            if (talking) endCall()
+            else if (!ConnectManager.connected) state.text = "Reconnect first."
+            else if (!ConnectManager.inbox.optBoolean("enabled")) state.text = "Select Allow reviews & calls on the PC first."
+            else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 8)
+                state.text = "Allow the microphone and tap again."
+            } else {
+                ConnectManager.ringing = false
+                decline.visibility = View.GONE
+                talking = true
+                epoch++
+                call.text = "End call"
+                state.text = "Starting private call…"
+                ConnectManager.live("call")
+            }
+        }
+        reviews = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(reviews)
+        speaking = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS && !isDestroyed) {
+                val engine = speaking ?: return@TextToSpeech
+                val voice = engine.voices?.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == "en" &&
+                    !it.features.contains("notInstalled") }
+                ttsReady = voice != null && engine.setVoice(voice) == TextToSpeech.SUCCESS
+                engine.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) { runOnUiThread {
+                        if (active && talking && epoch.toString() == id) startVoice()
+                    } }
+                    override fun onError(id: String?) { runOnUiThread { state.text = "Speech playback failed. Check offline voices." } }
+                })
+            }
+        }
         log = text("", 16).apply { setTextIsSelectable(true) }
         page.addView(log)
         message = EditText(this).apply {
@@ -123,9 +198,9 @@ class MainActivity : Activity() {
         findBtn.setOnClickListener {
             discovery?.stop()
             discovery = NsdDiscovery(this) { host, port ->
-                foundEndpoint = "ws://$host:$port/connect"
+                foundEndpoint = "wss://$host:$port/connect"
                 runOnUiThread {
-                    state.text = "Found Zeno PC at $host — scan its QR, or paste just the pairing code and tap Pair."
+                    state.text = "Found Zeno PC at $host — scan its secure QR or paste its full link."
                 }
             }
             state.text = "Searching Wi-Fi for Zeno PCs…"
@@ -133,7 +208,7 @@ class MainActivity : Activity() {
         }
         micBtn.setOnClickListener { startVoice() }
 
-        val restored = ConnectManager.prefs()?.token?.isNotEmpty() == true &&
+        val restored = ConnectManager.connected || ConnectManager.prefs()?.token?.isNotEmpty() == true &&
             ConnectManager.connectSaved(applicationContext)
         pairedUi(restored)
         if (!restored) state.text = "Scan a Connect QR from Zeno on the PC."
@@ -142,6 +217,9 @@ class MainActivity : Activity() {
     private fun pairedUi(active: Boolean) {
         val chatVis = if (active) View.VISIBLE else View.GONE
         val setupVis = if (active) View.GONE else View.VISIBLE
+        call.visibility = chatVis
+        reviews.visibility = chatVis
+        if (!active) { reviews.removeAllViews(); lastInbox = "" }
         message.visibility = chatVis
         log.visibility = chatVis
         micBtn.visibility = chatVis
@@ -156,13 +234,9 @@ class MainActivity : Activity() {
 
     private fun pairFromLink() {
         val raw = link.text.toString().trim()
-        var parsed = parsePairingLink(raw)
-        if (parsed == null && foundEndpoint.isNotEmpty() &&
-            Regex("^[A-Za-z0-9_-]{20,80}$").matches(raw)) {
-            parsed = PairingLink(foundEndpoint, raw, "")
-        }
-        if (parsed == null) {
-            state.text = "Use a fresh Zeno Connect QR from your PC."
+        val parsed = parsePairingLink(raw)
+        if (parsed == null || !parsed.wsUrl.startsWith("wss://") || parsed.fingerprint.length != 64) {
+            state.text = "Scan a fresh secure Connect QR or paste its full wss link."
             return
         }
         pairing = true
@@ -176,6 +250,14 @@ class MainActivity : Activity() {
         val question = message.text.toString().trim()
         if (question.isEmpty() || question.length > 1500) {
             state.text = "Enter 1–1500 characters."
+            return
+        }
+        if (talking) {
+            capture?.destroy()
+            capture = null
+            appendChat(true,question)
+            ConnectManager.live("voice",JSONObject().put("text",question))
+            message.text.clear()
             return
         }
         appendChat(true, question)
@@ -201,7 +283,87 @@ class MainActivity : Activity() {
         page.addView(this)
     }
 
+    private fun renderInbox(data: JSONObject) {
+        if (lastInbox == data.toString()) return
+        lastInbox = data.toString()
+        reviews.removeAllViews()
+        if (!data.optBoolean("enabled")) {
+            if (talking) endCall()
+            reviews.addView(text("To enable alerts, select Allow reviews & calls on your PC.",14))
+            return
+        }
+        reviews.addView(text("Private inbox · connected", 17))
+        for (key in listOf("reminders","requests")) {
+            val items = data.optJSONArray(key) ?: continue
+            for (i in 0 until items.length()) {
+                val row = items.getJSONObject(i)
+                val title = if (key == "requests") "Review #" + row.getString("id") + " · " + row.getString("kind") else "Reminder"
+                val body = row.getString("text")
+                reviews.addView(text(title, 15).apply { setTextColor(Color.rgb(72,244,178)) })
+                reviews.addView(text(body,15))
+                if (key != "requests") continue
+                if (row.optString("ticket").isEmpty()) {
+                    reviews.addView(text("Review on your PC.",14))
+                    continue
+                }
+                button("Review request",reviews).setOnClickListener {
+                    AlertDialog.Builder(this).setTitle(title).setMessage(body)
+                        .setPositiveButton("Approve") { _,_ -> verify(row,true) }
+                        .setNegativeButton("Deny") { _,_ -> verify(row,false) }
+                        .setNeutralButton("Later",null).show()
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verify(row: JSONObject, approve: Boolean) {
+        val gate = getSystemService(KeyguardManager::class.java)
+            ?.createConfirmDeviceCredentialIntent("Zeno Connect", "Confirm this decision on your phone")
+        if (gate == null) { state.text = "Set up a screen lock to make decisions."; return }
+        decision = JSONObject().put("id",row.getString("id")).put("ticket",row.getString("ticket")).put("approve",approve)
+        startActivityForResult(gate,91)
+    }
+    @Deprecated("Android activity result")
+    override fun onActivityResult(requestCode:Int, resultCode:Int, data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == 91) {
+            val pending = decision
+            decision = null
+            if (resultCode == RESULT_OK && pending != null && ConnectManager.connected) ConnectManager.live("decision",pending)
+            else state.text = "No decision sent."
+        }
+    }
+
+    private fun endCall() {
+        epoch++
+        if (talking) ConnectManager.live("hangup")
+        talking = false
+        ConnectManager.ringing = false
+        capture?.destroy()
+        capture = null
+        speaking?.stop()
+        call.text = "Call Zeno"
+        decline.visibility = View.GONE
+        state.text = "Call ended."
+    }
+
+    override fun onResume() {
+        super.onResume()
+        active = true
+        if (ConnectManager.connected) {
+            renderInbox(ConnectManager.inbox)
+            if (ConnectManager.ringing) listener.onLive("ring",JSONObject())
+        }
+    }
+    override fun onPause() {
+        active = false
+        if (talking || capture != null) endCall()
+        super.onPause()
+    }
+
     private fun startVoice() {
+        if (capture != null || speaking?.isSpeaking == true || !active) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 8)
@@ -212,7 +374,13 @@ class MainActivity : Activity() {
             state.text = "Voice recognition is not available on this phone."
             return
         }
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        if (talking && (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
+            state.text = "Offline calls need Android 12+ and an installed on-device speech recognizer. You can type instead."
+            return
+        }
+        val recognizer = if (talking && Build.VERSION.SDK_INT >= 31)
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
+        capture = recognizer
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() = Unit
@@ -225,15 +393,24 @@ class MainActivity : Activity() {
             override fun onResults(results: Bundle?) {
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
+                if (capture !== recognizer) return
+                capture = null
                 recognizer.destroy()
-                if (text.isNotBlank()) {
+                if (talking && text.isNotBlank()) {
+                    if (text.lowercase() in listOf("hang up","end call","goodbye zeno")) { endCall(); return }
+                    appendChat(true,text)
+                    state.text = "On call · thinking locally…"
+                    ConnectManager.live("voice",JSONObject().put("text",text))
+                } else if (text.isNotBlank()) {
                     message.setText(text)
                     sendChat()
                 }
             }
 
             override fun onError(error: Int) {
-                state.text = "Voice input failed ($error)."
+                if (capture !== recognizer) return
+                capture = null
+                state.text = "No speech received ($error). Tap Voice to retry."
                 recognizer.destroy()
             }
         })
@@ -245,12 +422,14 @@ class MainActivity : Activity() {
             state.text = "Listening…"
             recognizer.startListening(intent)
         } catch (e: Exception) {
+            capture = null
             state.text = "Voice input unavailable on this phone."
             recognizer.destroy()
         }
     }
 
     override fun onDestroy() {
+        speaking?.shutdown()
         discovery?.stop()
         ConnectManager.removeListener(listener)
         super.onDestroy()

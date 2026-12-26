@@ -16,12 +16,12 @@ from zeno.orchestrator import agent_status, build_plan, run_objective
 
 class RegistryTests(unittest.TestCase):
     def test_twelve_agents_six_departments_plus_central(self):
-        self.assertEqual(len(AGENTS), 12)
-        self.assertEqual(len({a.id for a in AGENTS}), 12)
+        self.assertEqual(len(AGENTS), 13)
+        self.assertEqual(len({a.id for a in AGENTS}), 13)
         ops = [d for d in DEPARTMENTS if d.id != "central"]
         self.assertEqual([d.name for d in ops],
                          ["Trading Desk", "Content Studio", "Business Ops",
-                          "Software Dev", "Research & Intel", "Growth Engine"])
+                          "Software Dev", "Research & Intel", "Growth Engine", "School Desk"])
         for agent in AGENTS:
             self.assertIn(agent.department, DEPARTMENT_BY_ID)
         self.assertEqual({a.name for a in agents_by_department("central")},
@@ -164,7 +164,7 @@ class DashboardAgentsTests(unittest.TestCase):
         names = [d["name"] for d in payload["departments"]]
         self.assertIn("Trading Desk", names)
         self.assertIn("Central Intelligence", names)
-        self.assertEqual(len(AGENT_BY_ID), 12)
+        self.assertEqual(len(AGENT_BY_ID), 13)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ _pypdf_datas, _pypdf_binaries, _pypdf_hidden = _safe_collect("pypdf")
 _espeak_datas, _espeak_binaries, _espeak_hidden = _safe_collect("espeakng_loader")
 
 datas = [
+    ("android/app/build/outputs/apk/debug/app-debug.apk", "android/app/build/outputs/apk/debug"),
     ("zeno/ui", "zeno/ui"),
     ("zeno/connect/portal.html", "zeno/connect"),
     ("assets/fonts", "assets/fonts"),

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import socket
-import subprocess
 import sys
 from pathlib import Path
 
@@ -22,12 +21,18 @@ def _pid_running(pid: int) -> bool:
     if pid <= 0:
         return False
     if sys.platform == "win32":
+        # A process handle is signalled when it exits. A zero-length wait
+        # checks liveness without launching tasklist or parsing localized output.
+        import _winapi
+
         try:
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"],
-                                 capture_output=True, text=True, timeout=10).stdout
-        except (OSError, subprocess.SubprocessError):
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+            try:
+                return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+            finally:
+                _winapi.CloseHandle(handle)
+        except (OSError, OverflowError):
             return False
-        return f" {pid} " in out or f"\r\n{pid} " in out or f"\n{pid} " in out
     try:
         os.kill(pid, 0)
         return True

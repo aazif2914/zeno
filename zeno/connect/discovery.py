@@ -7,7 +7,21 @@ still works via QR/manual address.
 """
 from __future__ import annotations
 
-from ..phone_companion import lan_addresses  # noqa: F401  (single source of truth)
+from ..phone_companion import lan_addresses as _lan
+
+
+def lan_addresses():
+    """Also allow a private overlay interface (e.g. Tailscale)."""
+    import socket
+    import ipaddress
+    addresses = _lan()
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ipaddress.ip_address(ip) in ipaddress.ip_network("100.64.0.0/10") and ip not in addresses:
+                addresses.append(ip)
+    except OSError:
+        pass
+    return addresses
 
 
 class _MdnsHandle:
@@ -26,7 +40,7 @@ class _MdnsHandle:
 def announce(host: str, port: int, instance: str = "Zeno"):
     """Advertise `_zeno._tcp` via zeroconf if present. Returns handle or None."""
     try:
-        from zeroconf import Info, Zeroconf
+        from zeroconf import ServiceInfo as Info, Zeroconf
     except Exception:
         return None
     try:

@@ -16,6 +16,11 @@ def classify_content(text: str, filename: str = "") -> str:
         return "product_url"
     if re.search(r"^\s*[^,\n]+,\s*(?:p|a|l|present|absent|late)\s*(?:$|\n|;)", raw, re.I | re.M):
         return "attendance_csv"
+    header_line = raw.splitlines()[0].lower() if raw else ""
+    if ("trade_type" in header_line or "transaction_type" in header_line) and \
+            ("quantity" in header_line or "traded_quantity" in header_line) and \
+            ("symbol" in header_line or "tradingsymbol" in header_line or "instrument" in header_line):
+        return "broker_tradebook"
     if ("symbol" in low and "entry" in low and "pnl" in low) or fname.endswith("trades.csv"):
         return "trade_csv"
     if parse_cards_from_text(raw):
@@ -50,6 +55,16 @@ def auto_ingest(
         if summary["absent_names"]:
             msg += f" Absent: {', '.join(summary['absent_names'])}."
         return {"ok": True, "kind": kind, "data": summary, "detail": msg}
+
+    if kind == "broker_tradebook":
+        if suite is None:
+            return {"ok": False, "kind": kind,
+                    "detail": "Broker tradebook needs the workspace suite to store fills."}
+        from .tradebook import import_tradebook
+
+        res = import_tradebook(suite, raw)
+        return {"ok": bool(res.get("ok")), "kind": kind,
+                "detail": res.get("text") or str(res.get("detail"))}
 
     if kind == "trade_csv":
         rows = list(csv.DictReader(io.StringIO(raw)))

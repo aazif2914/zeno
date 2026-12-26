@@ -9,8 +9,65 @@ import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
+import time
 
 from . import config
+
+
+class OneEuro:
+    """Adaptive 1-Euro low-pass filter: steady at rest, low-lag when moving."""
+
+    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.4, d_cutoff: float = 1.0):
+        self.min_cutoff = min_cutoff
+        self.beta = beta
+        self.d_cutoff = d_cutoff
+        self._x: float | None = None
+        self._dx: float = 0.0
+        self._last_at: float | None = None
+
+    @staticmethod
+    def _alpha(cutoff: float, dt: float) -> float:
+        tau = 1.0 / (2.0 * math.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def filter(self, x: float, at: float | None = None) -> float:
+        now = time.monotonic() if at is None else at
+        if self._last_at is None or self._x is None:
+            self._last_at = now
+            self._x = x
+            self._dx = 0.0
+            return x
+        dt = min(max(now - self._last_at, 1.0 / 240.0), 0.2)
+        self._last_at = now
+        speed = (x - self._x) / dt
+        ad = self._alpha(self.d_cutoff, dt)
+        self._dx = ad * speed + (1.0 - ad) * self._dx
+        cutoff = self.min_cutoff + self.beta * abs(self._dx)
+        ax = self._alpha(cutoff, dt)
+        self._x = ax * x + (1.0 - ax) * self._x
+        return self._x
+
+    def reset(self) -> None:
+        self._x = None
+        self._dx = 0.0
+        self._last_at = None
+
+
+class OneEuroPoint:
+    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.4, d_cutoff: float = 1.0):
+        self._fx = OneEuro(min_cutoff, beta, d_cutoff)
+        self._fy = OneEuro(min_cutoff, beta, d_cutoff)
+
+    def filter(self, x: float, y: float, at: float | None = None) -> tuple[float, float]:
+        now = time.monotonic() if at is None else at
+        return self._fx.filter(x, now), self._fy.filter(y, now)
+
+    def reset(self) -> None:
+        self._fx.reset()
+        self._fy.reset()
+
+
+_preview_smoother = OneEuroPoint(min_cutoff=1.2, beta=0.4)
 
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
              "hand_landmarker/float16/1/hand_landmarker.task")
@@ -167,4 +224,9 @@ def detect_preview(frame: str) -> dict:
             rgb = np.asarray(image.convert("RGB"))
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
         raise ValueError("Zeno could not read that JPEG camera frame.") from error
-    return detect(rgb)
+    result = detect(rgb)
+    if result.get("hand"):
+        sx, sy = _preview_smoother.filter(float(result["x"]), float(result["y"]))
+        return {"hand": True, "x": min(1.0, max(0.0, sx)), "y": min(1.0, max(0.0, sy))}
+    _preview_smoother.reset()
+    return result

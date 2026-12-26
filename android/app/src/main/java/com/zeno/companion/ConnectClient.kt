@@ -1,6 +1,10 @@
 package com.zeno.companion
 
-import android.util.Base64
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -21,7 +25,7 @@ fun isLanHost(host: String?): Boolean {
     val octets = parts.map { it.toIntOrNull() ?: return false }
     if (octets.any { it !in 0..255 }) return false
     if (parts.any { it.length > 1 && it.startsWith("0") }) return false
-    return octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) ||
+    return (octets[0] == 100 && octets[1] in 64..127) || octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) ||
         (octets[0] == 172 && octets[1] in 16..31)
 }
 
@@ -41,6 +45,7 @@ fun parsePairingLink(raw: String): PairingLink? {
     val fragment = uri.rawFragment ?: return null
     val code = PAIR_CODE.find(fragment)?.groupValues?.get(1) ?: return null
     val fp = Regex("fp=([0-9a-fA-F]{64})").find(fragment)?.groupValues?.get(1) ?: ""
+    if (scheme == "wss" && fp.length != 64) return null
     val wsUrl = "$scheme://${uri.host}:8767/connect"
     return PairingLink(wsUrl, code, fp.lowercase())
 }
@@ -63,12 +68,27 @@ class ConnectClient(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS) // long-lived socket; ping keepalive is server-driven
             .pingInterval(30, TimeUnit.SECONDS)
-        if (fingerprintHex.length == 64) {
-            val raw = ByteArray(32) { fingerprintHex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-            builder.certificatePinner(okhttp3.CertificatePinner.Builder()
-                .add("**", "sha256/" + Base64.encodeToString(raw, Base64.NO_WRAP))
-                .build())
+        require(fingerprintHex.matches(Regex("[a-fA-F0-9]{64}")))
+        val expected = fingerprintHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        fun matches(cert: X509Certificate): Boolean = MessageDigest.isEqual(
+            expected, MessageDigest.getInstance("SHA-256").digest(cert.encoded))
+        // The scanned QR pins the exact self-signed certificate, including its key.
+        val trust = object : X509TrustManager {
+            override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+                throw CertificateException("Client certificates are not supported")
+            }
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                val leaf = chain.firstOrNull() ?: throw CertificateException("Missing certificate")
+                leaf.checkValidity()
+                if (!matches(leaf)) throw CertificateException("Scan the current PC QR")
+            }
         }
+        val tls = SSLContext.getInstance("TLS")
+        tls.init(null, arrayOf(trust), null)
+        builder.sslSocketFactory(tls.socketFactory, trust)
+            .hostnameVerifier { _, session -> matches(session.peerCertificates.first() as X509Certificate) }
+            .followRedirects(false)
         return builder
     }
 

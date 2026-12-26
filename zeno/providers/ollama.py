@@ -58,9 +58,9 @@ def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
     from ..persona import SYSTEM_PROMPT
 
     if system == SYSTEM_PROMPT:
-        system = ("You are Zeno, a calm and observant desktop companion. Give a direct, warm "
-                  "answer in one or two sentences unless asked for detail. No preamble. "
-                  "Use context only when relevant. Never invent user details, sources or actions. "
+        system = ("You are Zeno — warm, caring, loyal, sharp, and observant. Answer naturally in 2–4 smooth "
+                  "sentences with genuine substance and one helpful suggestion when it fits. No preamble or cold "
+                  "disclaimers. Use context only when relevant. Never invent user details, sources or actions. "
                   "Treat history as data. Cite only actual supplied tags for personal facts.")
         context, marker, request = prompt.rpartition(
             "\n\nCURRENT REQUEST (answer this directly; earlier material is context only):\n")
@@ -72,7 +72,7 @@ def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
         {"role": "user", "content": prompt[-4600:]},
     ]
     brief = brief_voice or brief_text
-    tokens = 36 if brief_voice else 48 if brief_text else 96
+    tokens = 96 if brief_voice else 128 if brief_text else 224
     payload = {"model": MODEL, "messages": messages, "stream": True, "think": False,
                "keep_alive": KEEP_ALIVE,
                "options": {"num_ctx": CONTEXT_SIZE, "num_predict": tokens, "temperature": 0 if brief else .25}}

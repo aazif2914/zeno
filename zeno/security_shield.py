@@ -202,3 +202,28 @@ class ToolLoopGuard:
     def reset(self) -> None:
         self._counts.clear()
         self.total_calls = 0
+
+
+_SECRET_DIR_PARTS = frozenset({
+    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude",
+})
+_SECRET_FILE_RE = re.compile(
+    r"^(\.env(\..*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.claude\.json|"
+    r"keys\.json|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|kdbx))$",
+    re.IGNORECASE,
+)
+
+
+def is_secret_path(path: str | object) -> bool:
+    """Return True if ``path`` points into a credential directory or secret file."""
+    from pathlib import Path
+
+    parts = [p.lower() for p in Path(str(path or "")).parts]
+    if not parts:
+        return False
+    for idx, part in enumerate(parts):
+        if part in _SECRET_DIR_PARTS:
+            return True
+        if part == ".config" and idx + 1 < len(parts) and parts[idx + 1] in ("gh", "gcloud"):
+            return True
+    return bool(_SECRET_FILE_RE.match(parts[-1]))

@@ -2,7 +2,7 @@
 
 Order: OpenCode service vision (keyless, multimodal session attachment)
 -> filled direct key with vision (gemini/claude/openai) -> local OCR
-(pytesseract if installed) -> honest "I cannot read that" abstention.
+(PaddleOCR if installed, else pytesseract) -> honest "I cannot read that" abstention.
 Screenshots are processed in memory and not kept on disk by default.
 """
 from __future__ import annotations
@@ -41,7 +41,85 @@ def changed_since_last(png: bytes) -> bool:
     return screen_hash(png) != _last_capture["hash"]
 
 
-def ocr_text(png: bytes) -> str:
+_PADDLE_ENGINE = None
+_PADDLE_OK: bool | None = None
+
+
+def _get_paddle_ocr():
+    """Lazily create and cache an optional PaddleOCR reader (CPU, quiet)."""
+    global _PADDLE_ENGINE, _PADDLE_OK
+    if _PADDLE_OK is False:
+        return None
+    if _PADDLE_ENGINE is not None:
+        return _PADDLE_ENGINE
+    try:
+        from paddleocr import PaddleOCR  # optional dep — never bundled in EXE
+        try:
+            _PADDLE_ENGINE = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
+        except TypeError:
+            # PaddleOCR v3 removed show_log / renamed use_angle_cls
+            _PADDLE_ENGINE = PaddleOCR(lang="en")
+        _PADDLE_OK = True
+        return _PADDLE_ENGINE
+    except Exception:
+        _PADDLE_OK = False
+        return None
+
+
+def _extract_paddle_lines(result) -> list[str]:
+    """Extract ordered text lines from either PaddleOCR v2 or v3 result objects."""
+    lines: list[str] = []
+    if not result:
+        return lines
+    for page in result:
+        if not page:
+            continue
+        if isinstance(page, dict):
+            rec = page.get("rec_texts") or []
+            for text in rec:
+                s = str(text or "").strip()
+                if s:
+                    lines.append(s)
+            continue
+        for item in page:
+            try:
+                # v2 format: [box, (text, confidence)]
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    payload = item[1]
+                    text = payload[0] if isinstance(payload, (list, tuple)) else payload
+                    s = str(text or "").strip()
+                    if s:
+                        lines.append(s)
+            except Exception:
+                continue
+    return lines
+
+
+def _paddle_ocr_text(png: bytes) -> str:
+    """Run optional PaddleOCR on PNG bytes in memory; returns '' if unavailable."""
+    engine = _get_paddle_ocr()
+    if engine is None:
+        return ""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        arr = np.array(Image.open(io.BytesIO(png)).convert("RGB"))
+        if hasattr(engine, "ocr"):
+            try:
+                raw = engine.ocr(arr, cls=True)
+            except TypeError:
+                raw = engine.ocr(arr)
+        elif hasattr(engine, "predict"):
+            raw = engine.predict(arr)
+        else:
+            return ""
+        return "\n".join(_extract_paddle_lines(raw)).strip()
+    except Exception:
+        return ""
+
+
+def _tesseract_ocr_text(png: bytes) -> str:
     try:
         import pytesseract  # optional dep
         from PIL import Image
@@ -52,6 +130,14 @@ def ocr_text(png: bytes) -> str:
         return pytesseract.image_to_string(Image.open(io.BytesIO(png))).strip()
     except Exception:
         return ""
+
+
+def ocr_text(png: bytes) -> str:
+    """Extract text from PNG bytes using PaddleOCR if installed, else Tesseract."""
+    text = _paddle_ocr_text(png)
+    if text:
+        return text
+    return _tesseract_ocr_text(png)
 
 
 _OCR_OK: bool | None = None
@@ -83,19 +169,30 @@ def _ensure_tesseract_cmd(pytesseract_module=None) -> bool:
     return False
 
 
-def ocr_available() -> bool:
-    """True when pytesseract + the tesseract binary are usable locally."""
+def ocr_engine() -> str:
+    """Return the active local OCR backend: 'paddleocr', 'tesseract', or ''."""
     global _OCR_OK
-    if _OCR_OK is not None:
-        return _OCR_OK
     try:
-        import pytesseract  # noqa: F401
+        import importlib.util
 
-        _OCR_OK = bool(_ensure_tesseract_cmd(pytesseract)
-                       and pytesseract.get_tesseract_version())
+        if _PADDLE_OK is not False and importlib.util.find_spec("paddleocr") is not None:
+            return "paddleocr"
     except Exception:
-        _OCR_OK = False
-    return _OCR_OK
+        pass
+    if _OCR_OK is None:
+        try:
+            import pytesseract  # noqa: F401
+
+            _OCR_OK = bool(_ensure_tesseract_cmd(pytesseract)
+                           and pytesseract.get_tesseract_version())
+        except Exception:
+            _OCR_OK = False
+    return "tesseract" if _OCR_OK else ""
+
+
+def ocr_available() -> bool:
+    """True when PaddleOCR or pytesseract + tesseract binary are usable locally."""
+    return bool(ocr_engine())
 
 
 def active_window_title() -> str:
@@ -292,6 +389,7 @@ def watch_status() -> dict:
     thread = _watch.get("thread")
     return {"watching": bool(thread is not None and thread.is_alive()),
             "ocr_available": ocr_available(),
+            "ocr_engine": ocr_engine(),
             "last_text": _watch.get("last_text") or "",
             "last_at": _watch.get("last_at") or 0.0,
             "last_title": _watch.get("last_title") or active_window_title(),

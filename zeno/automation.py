@@ -17,6 +17,7 @@ from .config import DATA_DIR, load_settings
 RULES_FILE = DATA_DIR / "rules.json"
 MORNING_STAMP = DATA_DIR / "morning_last.txt"
 CONSOLIDATE_STAMP = DATA_DIR / "consolidated_last.txt"
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 def parse_schedule(text: str) -> dict | None:
     """Parse an interval or a local daily time without changing the command."""
@@ -30,13 +31,15 @@ def parse_schedule(text: str) -> dict | None:
                     "label": f"every {count} {unit}: {command}"}
         return None
 
-    daily = re.fullmatch(r"(?:every\s+(?:morning|day)|daily)\s+(.+)", text, re.I)
+    days = "|".join(WEEKDAYS)
+    daily = re.fullmatch(rf"(?:every\s+(morning|evening|day|weekday|{days})|daily)\s+(.+)", text, re.I)
     if not daily:
         return None
-    command = daily[1]
+    cadence = (daily[1] or "day").lower()
+    command = daily[2]
     when = re.fullmatch(
         r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(.+)", command, re.I)
-    hour, minute = 8, 0
+    hour, minute = (20 if cadence == "evening" else 8), 0
     if when:
         hours, minutes, suffix, command = when.groups()
         hour, minute = int(hours), int(minutes or 0)
@@ -46,11 +49,13 @@ def parse_schedule(text: str) -> dict | None:
             hour = hour % 12 + (12 if suffix.lower() == "pm" else 0)
         if hour > 23 or minute > 59:
             return None
-    elif command.lower().startswith("at "):
+    elif command.lower().startswith("at ") or cadence in WEEKDAYS:
         return None
     local_time = f"{hour:02d}:{minute:02d}"
+    days_mask = (1 << WEEKDAYS.index(cadence)) if cadence in WEEKDAYS else (31 if cadence == "weekday" else 127)
+    label = f"every {cadence}" if days_mask != 127 else "daily"
     return {"every_seconds": 86400, "local_time": local_time, "command": command,
-            "label": f"daily at {local_time} local time: {command}"}
+            "days_mask": days_mask, "label": f"{label} at {local_time} local time: {command}"}
 
 
 def add_schedule(memory, text: str) -> dict:
@@ -61,7 +66,8 @@ def add_schedule(memory, text: str) -> dict:
 
     if private_input(parsed["command"]):
         return {"ok": False, "detail": "Credential commands cannot be scheduled."}
-    job_id = memory.add_job(parsed["command"], parsed["every_seconds"], parsed["local_time"])
+    job_id = memory.add_job(parsed["command"], parsed["every_seconds"], parsed["local_time"],
+                            days_mask=parsed.get("days_mask", 127))
     return {"ok": True, "job_id": job_id, **parsed}
 
 

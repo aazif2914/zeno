@@ -53,6 +53,10 @@ class ConnectService : Service() {
         return START_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     override fun onDestroy() {
         ConnectManager.removeListener(listener)
         ConnectManager.shutdown()

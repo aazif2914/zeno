@@ -1,0 +1,778 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#040608">
+  <meta name="zeno-token" content="__ZENO_TOKEN__">
+  <title>Zeno OS 1.0.1</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/ibm-plex-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <style>__ZENO_OS_STYLE__</style>
+</head>
+<body class="stream-collapsed" data-room="command" data-state="idle">
+  <div class="os-shell">
+    <!-- Refined Left Dock -->
+    <aside class="os-dock" aria-label="Workspace navigation">
+      <div class="os-brand">
+        <span class="os-brand-dot" aria-hidden="true"></span>
+        <div class="os-brand-copy">
+          <span class="os-brand-name">ZENO</span>
+          <span class="os-brand-sub">COMMAND DECK</span>
+        </div>
+        <span class="os-brand-tag">1.0.1</span>
+      </div>
+
+      <div class="os-boss-card" id="os-boss-card">
+        <span class="os-boss-crown" aria-hidden="true">◆</span>
+        <div class="os-boss-meta">
+          <strong id="os-boss-label">Boss</strong>
+          <small>Final authority</small>
+        </div>
+      </div>
+
+      <select class="compact-nav" id="compact-nav" aria-label="Switch room"></select>
+      <nav class="os-nav" aria-label="Primary rooms">
+        <button type="button" class="os-nav-btn is-active" aria-current="page" data-room="command">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" opacity=".42"/></svg>
+          <span>Command</span>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="warroom">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5" opacity=".7"/></svg>
+          <span>War Room</span>
+          <em class="os-badge is-emerald" id="nav-war-badge" hidden>LIVE</em>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="team">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5M14.5 19c.4-2.2 1.8-3.6 3.8-3.6 1.2 0 2.2.5 2.9 1.4"/></svg>
+          <span>Team &amp; Bots</span>
+          <em class="os-badge is-emerald" id="nav-bots-badge" hidden>0</em>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="inbox">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><rect x="3" y="5" width="18" height="14" rx="3"/></svg>
+          <span>Inbox</span>
+          <em class="os-badge" id="nav-inbox-badge" hidden>0</em>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="apps">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>
+          <span>Apps</span>
+          <em class="os-badge is-emerald" id="nav-apps-badge" hidden>0</em>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="flows">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2.5" y="4.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="14.5" width="6" height="5" rx="1.5"/><path d="M8.5 7h3.5a2 2 0 0 1 2 2v6a2 2 0 0 0 1.5 2"/></svg>
+          <span>Workflows</span>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="phone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
+          <span>Zeno Connect</span>
+        </button>
+        <button type="button" class="os-nav-btn" data-room="connect">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v3m0 12v3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M3 12h3m12 0h3"/><circle cx="12" cy="12" r="4"/></svg>
+          <span>Voice &amp; Keys</span>
+        </button>
+      </nav>
+
+      <div class="os-dock-foot">
+        <button type="button" class="os-nav-btn os-nav-sm" data-room="memory">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+          <span>Memory</span>
+        </button>
+        <button type="button" class="os-nav-btn os-nav-sm" data-room="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
+          <span>Settings</span>
+        </button>
+        <div class="os-status-chip" id="os-status-chip">
+          <span class="os-live-dot" id="os-live-dot"></span>
+          <span id="os-voice-chip">Voice · loading</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main OS viewport -->
+    <main class="os-main">
+      <!-- ROOM 1: MULTI-SPHERE COMMAND CONSTELLATION -->
+      <section class="os-room" id="room-command">
+        <div class="cmd-grid">
+          <div class="cmd-stage">
+            <div class="cmd-top">
+              <div class="cmd-greeting">
+                <div class="home-kicker"><span></span> Command deck</div>
+                <h1 id="cmd-hello">Ready</h1>
+                <p id="cmd-sub" class="muted">Local workspace online</p>
+              </div>
+              <div class="cmd-hud">
+                <button type="button" class="hud-pill" data-jump-room="team" title="View saved worker bots">
+                  <span class="hud-dot is-emerald"></span>
+                  <strong id="hud-bots-count">0</strong> bots
+                </button>
+                <button type="button" class="hud-pill" data-quick="briefing">Briefing</button>
+                <button type="button" class="hud-pill hud-pill-stop" id="cmd-stop-speech" title="Stop speaking immediately (Esc)">Stop</button>
+                <button type="button" class="hud-pill is-on" id="cmd-toggle-voice" aria-pressed="false" disabled>Voice…</button>
+                <button type="button" class="hud-pill" id="cmd-toggle-stream" aria-pressed="false" aria-controls="cmd-feed" title="Show conversation"><svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M3 4h18v13H9l-6 4zM7 9h10m-10 4h6"/></svg>Conversation</button>
+              </div>
+            </div>
+
+            <div class="orb-wrap" id="orb-stage">
+              <div class="orb-horizon" id="orb-horizon" aria-hidden="true"></div>
+              <canvas id="os-orb" aria-label="Interactive audio-reactive multi-sphere agent constellation"></canvas>
+              <div id="orb-targets" aria-label="Specialist focus" role="group"></div>
+              <div class="orb-focus-actions">
+                <button class="focus-action" id="home-add-agent" type="button">+ Add agent</button>
+                <button class="focus-action" id="home-add-bot" type="button">+ Create bot</button>
+              </div>
+              <div class="orb-switcher">
+                <button type="button" class="orb-arrow" id="orb-prev" aria-label="Previous agent">‹</button>
+                <div class="orb-center-meta">
+                  <label class="orb-choose"><span class="orb-active-name" id="orb-active-name" aria-live="polite">ZENO</span><select id="orb-picker" aria-label="Select agent for bot creation"></select></label>
+                  <span class="orb-role" id="orb-role">Chief of Staff</span>
+                  <span class="orb-bot-tag" id="orb-bot-tag" hidden>0 BOTS</span>
+                  <div class="orb-eq" id="orb-eq" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <span class="orb-state" id="orb-state">READY</span>
+                </div>
+                <button type="button" class="orb-arrow" id="orb-next" aria-label="Next agent">›</button>
+              </div>
+            </div>
+
+            <div class="cmd-bottom">
+              <button class="reply-peek" id="reply-peek" type="button" hidden aria-label="Read latest reply in conversation"></button>
+              <form class="cmd-bar" id="cmd-form">
+                <button type="button" class="cmd-mic" id="cmd-mic" aria-label="Speak to Zeno" title="Speak (auto-stops playback)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6"/></svg>
+                </button>
+                <div class="cmd-level-wrap" id="cmd-level-wrap" hidden aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span>
+                </div>
+                <input id="cmd-input" type="text" autocomplete="off" maxlength="2000" placeholder="Ask Zeno anything…" aria-label="Command or message for Zeno">
+                <button type="submit" class="cmd-send" id="cmd-send" aria-label="Send">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+                </button>
+              </form>
+              <div class="cmd-apps-strip" id="cmd-apps-strip"></div>
+              <p class="cmd-error" id="cmd-error" role="alert" hidden></p>
+            </div>
+          </div>
+
+          <aside class="cmd-feed" id="cmd-feed" inert aria-label="Live conversation and agent delegation">
+            <div class="cmd-feed-head">
+              <span>Conversation</span>
+              <div class="cmd-feed-head-acts">
+                <button type="button" class="os-chip-btn" id="cmd-open-agent">+ Agent</button>
+                <button type="button" class="os-chip-btn" id="cmd-open-deploy">+ Bot</button>
+                <button type="button" class="os-chip-btn" id="cmd-clear" title="Start a new conversation">New</button>
+                <button class="os-chip-btn" id="cmd-close-stream" aria-label="Close conversation" type="button">×</button>
+              </div>
+            </div>
+            <button type="button" class="cmd-feed-alerts" id="cmd-alerts" data-jump-room="inbox" hidden></button>
+
+            <div class="cmd-messages-wrap">
+              <div class="cmd-messages" id="cmd-messages" role="log" aria-live="polite">
+                <div class="os-empty">Type or speak to Zeno. Your conversation will appear here.</div>
+              </div>
+              <div class="cmd-messages-fade" aria-hidden="true"></div>
+            </div>
+            <div class="cmd-voice-bar" id="cmd-voice-bar">
+              <span class="os-live-dot" id="cmd-voice-dot"></span>
+              <span id="cmd-voice-target">Esc stops speech</span>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ROOM 2: LIVE TEAM WAR ROOM (BOSS + SPECIALISTS DEBATING) -->
+      <section class="os-room os-room-full" id="room-warroom" hidden>
+        <div class="wr-shell">
+          <aside class="wr-sidebar">
+            <div class="wr-side-head">
+              <div>
+                <h2>War Room</h2>
+                <small class="muted">You chair · team debates</small>
+              </div>
+              <button type="button" class="os-btn-primary os-btn-sm" id="wr-new-btn">+ Topic</button>
+            </div>
+            <div class="wr-thread-list" id="wr-thread-list"></div>
+            <div class="wr-side-foot">
+              <button type="button" class="os-link-btn" id="wr-clear-btn">Clear history</button>
+            </div>
+          </aside>
+
+          <div class="wr-main">
+            <header class="wr-head">
+              <div>
+                <div class="wr-title-row">
+                  <span class="wr-crown-badge">◆ BOSS ROOM</span>
+                  <h1 id="wr-title">Leadership Huddle</h1>
+                </div>
+                <p class="muted">Specialists speak in parallel, debate each other's points in Round 2, and ZenO proposes bots for your yes.</p>
+              </div>
+              <div class="wr-head-acts">
+                <button type="button" class="os-btn" id="wr-refresh-btn">Refresh</button>
+              </div>
+            </header>
+
+            <div class="wr-roster" id="wr-roster" aria-label="Choose specialists in the room"></div>
+
+            <div class="wr-stream" id="wr-stream" role="log" aria-live="polite">
+              <div class="wr-empty">
+                <div class="wr-empty-orb" aria-hidden="true">◆</div>
+                <h2>Call your team together, Boss</h2>
+                <p class="muted">Pitch a launch, pricing call, marketing move, or risk check. Your specialists will challenge each other live and hand you a clear plan + deployable bots.</p>
+                <div class="wr-starters">
+                  <button type="button" class="os-pill-btn" data-wr-starter="Should we run paid Instagram ads on a ₹1,499 product this week or test organic reels first?">Ads vs organic test</button>
+                  <button type="button" class="os-pill-btn" data-wr-starter="A client wants a 20% discount and guaranteed Friday delivery. How should we play this?">Client discount pushback</button>
+                  <button type="button" class="os-pill-btn" data-wr-starter="Pick our top 3 revenue priorities for the next 7 days and assign bots for each.">7-day revenue sprint</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="wr-suggested" id="wr-suggested" hidden>
+              <div class="wr-sug-head">
+                <strong>Proposed Worker Bots</strong>
+                <button type="button" class="os-btn-primary os-btn-sm" id="wr-deploy-all">Save All Suggested Bots</button>
+              </div>
+              <div class="wr-sug-grid" id="wr-sug-grid"></div>
+            </div>
+
+            <form class="wr-composer" id="wr-form">
+              <div class="wr-boss-chip">◆ BOSS</div>
+              <input id="wr-input" type="text" maxlength="1500" autocomplete="off" placeholder="Give your team a decision, idea, or objection to debate…" aria-label="Message your team as the Boss">
+              <button type="submit" class="os-btn-primary" id="wr-send-btn">Brief Team</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROOM 3: TEAM, BOTS, 4-TIER ORG-CHART & PHONE PA -->
+      <section class="os-room" id="room-team" hidden>
+        <header class="room-head">
+          <div>
+            <h1>Team &amp; Bots</h1>
+            <p class="muted">Select a specialist to see its default bot or add your own. Bots use your configured model only when you run them.</p>
+          </div>
+          <div class="os-actions">
+            <button type="button" class="os-btn" id="team-add-agent-btn">+ Add Agent</button>
+            <button type="button" class="os-btn-primary" id="team-deploy-btn">+ Create Worker Bot</button>
+            <div class="os-tabs" role="tablist">
+              <button type="button" class="os-tab is-active" data-team-tab="org">Org Chart</button>
+              <button type="button" class="os-tab" data-team-tab="agents">Specialists &amp; Bots</button>
+              <button type="button" class="os-tab" data-team-tab="pa">Phone PA</button>
+              <button type="button" class="os-tab" data-team-tab="brand">Brand</button>
+            </div>
+          </div>
+        </header>
+
+        <div class="os-stats-row os-stats-4">
+          <div class="os-stat"><span>Specialists ON</span><strong id="team-stat-on">0/13</strong></div>
+          <div class="os-stat"><span>Worker bots</span><strong id="team-stat-bots">0</strong></div>
+          <div class="os-stat"><span>Running Now</span><strong id="team-stat-run" class="stat-ok">0</strong></div>
+          <div class="os-stat"><span>Completed Runs</span><strong id="team-stat-done">0</strong></div>
+        </div>
+
+        <div class="team-pane" data-team-pane="org">
+          <div class="org-canvas" id="org-chart-root"></div>
+        </div>
+
+        <div class="team-pane" data-team-pane="agents" hidden>
+          <div id="team-agents-grid" class="spec-grid"><p class="muted">Loading specialists…</p></div>
+        </div>
+
+        <div class="team-pane" data-team-pane="pa" hidden>
+          <div class="os-grid-2">
+            <div class="os-card">
+              <div class="card-head"><h2>Answering &amp; Permission Calls</h2><span class="os-chip" id="pa-chip">Simulation ready</span></div>
+              <p class="muted" id="pa-note" style="margin-bottom:14px">Test multi-turn calls locally right now.</p>
+              <form id="os-pa-form" class="os-form">
+                <label>Mode<select id="os-pa-mode"><option value="off">Off</option><option value="after_hours">After hours</option><option value="always">Always on</option></select></label>
+                <div class="os-row-2">
+                  <label>Owner name<input id="os-pa-owner" maxlength="60" placeholder="Your name"></label>
+                  <label>Working hours<input id="os-pa-hours" maxlength="40" placeholder="09:00-18:00"></label>
+                </div>
+                <label>Owner phone for notifications<input id="os-pa-phone" maxlength="20" placeholder="+15551234567"></label>
+                <div class="os-actions">
+                  <button type="submit" class="os-btn-primary">Save PA</button>
+                  <button type="button" class="os-btn" id="os-pa-test-call">Test notification call</button>
+                </div>
+              </form>
+            </div>
+            <div class="os-card">
+              <div class="card-head"><h2>Live Call Simulator</h2></div>
+              <p class="muted" id="os-pa-disclosure" style="margin-bottom:12px"></p>
+              <form id="os-pa-sim" class="os-form">
+                <input id="os-pa-caller" maxlength="80" placeholder="Caller name (e.g. Sarah)">
+                <input id="os-pa-text" maxlength="400" placeholder="What the caller says…" required>
+                <div class="os-actions">
+                  <button type="submit" class="os-btn-primary">Send caller turn</button>
+                  <button type="button" class="os-btn" id="os-pa-end">End &amp; save call</button>
+                </div>
+              </form>
+              <pre id="os-pa-out" class="os-pre" hidden></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="team-pane" data-team-pane="brand" hidden>
+          <div class="os-card" style="max-width:680px">
+            <div class="card-head"><h2>Brand &amp; Style Profile</h2></div>
+            <form id="os-brand-form" class="os-form">
+              <div class="os-row-2">
+                <label>Org / business name<input id="os-bp-org" maxlength="240"></label>
+                <label>Currency<select id="os-bp-curr"><option>USD</option><option>INR</option><option>EUR</option><option>GBP</option></select></label>
+              </div>
+              <div class="os-row-2">
+                <label>Tone<select id="os-bp-tone"><option value="warm">Warm &amp; loyal</option><option value="dry_wit">Dry wit</option><option value="direct">Direct</option><option value="formal">Formal</option></select></label>
+                <label>Reply length<select id="os-bp-len"><option value="balanced">Balanced</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
+              </div>
+              <label>Core focus<input id="os-bp-offer" maxlength="240"></label>
+              <label>Email signature<input id="os-bp-sig" maxlength="240"></label>
+              <div class="os-actions">
+                <button type="submit" class="os-btn-primary">Save profile</button>
+                <span class="muted" id="os-bp-status" role="status"></span>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROOM 4: INBOX -->
+      <section class="os-room" id="room-inbox" hidden>
+        <header class="room-head">
+          <div><h1>Inbox</h1><p class="muted">Approvals waiting for your yes, due reminders, and Phone PA call logs.</p></div>
+          <button type="button" class="os-btn" id="inbox-refresh">Refresh</button>
+        </header>
+        <div class="os-grid-2">
+          <div class="os-card">
+            <div class="card-head"><h2>Approvals</h2><span class="os-count" id="inbox-appr-count">0</span></div>
+            <div id="inbox-approvals" class="os-list"><p class="muted">Loading…</p></div>
+          </div>
+          <div class="os-card">
+            <div class="card-head"><h2>Reminders</h2><span class="os-count" id="inbox-rem-count">0</span></div>
+            <div id="inbox-reminders" class="os-list"><p class="muted">Loading…</p></div>
+          </div>
+        </div>
+        <div class="os-card" style="margin-top:16px">
+          <div class="card-head"><h2>Phone PA Approvals</h2></div>
+          <div id="inbox-phone-approvals" class="os-list" role="status" aria-live="polite"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="os-card" style="margin-top:16px">
+          <div class="card-head"><h2>Phone PA Calls</h2><span class="os-count" id="inbox-call-count">0</span></div>
+          <div id="inbox-calls" class="os-list"><p class="muted">No calls logged yet.</p></div>
+        </div>
+      </section>
+
+      <!-- ROOM 5: CONNECTED APPS & INTEGRATIONS -->
+      <section class="os-room" id="room-apps" hidden>
+        <header class="room-head">
+          <div>
+            <h1>Connected Apps</h1>
+            <p class="muted">Set up a service, then test its connection from this device.</p>
+          </div>
+          <div class="os-actions">
+            <button type="button" class="os-btn" id="apps-refresh">Refresh status</button>
+            <button type="button" class="os-btn" id="apps-add-webhook">+ Webhook workflow</button>
+          </div>
+        </header>
+        <div class="os-toolbar app-filters">
+          <label class="app-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="apps-search" type="search" aria-label="Search apps" placeholder="Search apps or categories">
+          </label>
+          <div class="os-actions" role="group" aria-label="Connection status">
+            <button type="button" class="os-pill-btn is-active" data-apps-filter="all" aria-pressed="true">All <span id="apps-total"></span></button>
+            <button type="button" class="os-pill-btn" data-apps-filter="connected" aria-pressed="false">Connected <span id="apps-stat-live"></span></button>
+            <button type="button" class="os-pill-btn" data-apps-filter="attention" aria-pressed="false">To check <span id="apps-stat-health"></span></button>
+            <button type="button" class="os-pill-btn" data-apps-filter="available" aria-pressed="false">Needs setup <span id="apps-stat-avail"></span></button>
+          </div>
+        </div>
+        <div id="apps-feedback" class="os-card muted" role="status">Loading connections…</div>
+        <section class="apps-section" id="apps-connected-sec" hidden>
+          <h2 class="apps-sec-title">Connected</h2>
+          <div id="apps-connected-grid" class="apps-grid"></div>
+        </section>
+
+        <section class="apps-section" id="apps-catalog-sec" hidden>
+          <h2 class="apps-sec-title" id="apps-catalog-title">App Catalog</h2>
+          <div id="apps-catalog-grid" class="apps-grid"></div>
+        </section>
+      </section>
+
+      <!-- ROOM 6: N8N-STYLE VISUAL FLOWS CANVAS -->
+      <section class="os-room os-room-full" id="room-flows" hidden>
+        <header class="room-head flow-head">
+          <div><h1>Workflows</h1><p class="muted">Select a step to edit it or use + to insert a command.</p></div>
+          <div class="os-actions">
+            <button type="button" class="os-btn" id="n8n-history" aria-expanded="false">Run history</button>
+            <button type="button" class="os-btn" id="n8n-schedule-btn">Schedule task</button>
+            <button type="button" class="os-btn" id="n8n-tpl-toggle" aria-expanded="false">Templates</button>
+            <button type="button" class="os-btn-primary" id="n8n-new-btn">+ New</button>
+          </div>
+        </header>
+        <div class="n8n-topbar">
+          <div class="n8n-left">
+            <select id="n8n-flow-picker" class="n8n-select" aria-label="Select workflow"></select>
+            <input id="n8n-flow-name" class="n8n-title-input" maxlength="80" placeholder="Name this workflow" aria-label="Workflow name">
+            <span class="save-state" id="n8n-save-state" role="status"></span>
+          </div>
+          <div class="n8n-actions">
+            <input id="n8n-run-input" class="n8n-input-sm" placeholder="Optional input" aria-label="Workflow input">
+            <button type="button" class="os-btn" id="n8n-save-btn" title="Save workflow (Ctrl+S)">Save</button>
+            <button type="button" class="os-btn-primary" id="n8n-run-btn">Run</button>
+            <button type="button" class="os-btn icon-only" id="n8n-del-btn" aria-label="Delete workflow" title="Delete workflow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+          </div>
+        </div>
+        <div id="n8n-history-list" class="run-list" hidden></div>
+        <div class="n8n-tpl-bar" id="n8n-tpl-bar" hidden></div>
+
+        <div class="n8n-workspace">
+          <div class="flow-board">
+            <div class="flow-overview">
+              <span id="n8n-step-count"></span>
+              <span class="os-chip" id="n8n-trust-chip"></span>
+              <div class="os-actions">
+                <button class="os-btn os-btn-sm" id="flow-prev" aria-label="Previous step">←</button>
+                <button class="os-btn os-btn-sm" id="flow-next" aria-label="Next step">→</button>
+              </div>
+            </div>
+          <div class="n8n-canvas-wrap" id="n8n-canvas-wrap" tabindex="0" aria-label="Workflow canvas">
+            <div class="n8n-canvas-inner" id="n8n-canvas-inner">
+              <svg class="n8n-wires" id="n8n-wires" aria-hidden="true"></svg>
+              <div class="n8n-nodes" id="n8n-nodes"></div>
+            </div>
+          </div>
+            <div class="n8n-canvas-bar">
+              <span class="muted">Add step</span>
+              <div class="os-actions">
+                <button type="button" class="os-pill-btn" data-add-node="command">+ Command</button>
+                <button type="button" class="os-pill-btn" data-add-node="if_contains">+ Condition</button>
+                <button type="button" class="os-pill-btn" data-add-node="http_request">+ Webhook</button>
+                <button type="button" class="os-pill-btn" data-add-node="email">+ Email</button>
+                <button type="button" class="os-pill-btn" data-add-node="note">+ Note</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="n8n-inspector" id="n8n-inspector" aria-label="Node inspector">
+            <div class="n8n-insp-head">
+              <span id="n8n-insp-title">Node Inspector</span>
+              <span class="os-count" id="n8n-insp-badge">Trigger</span>
+            </div>
+            <div id="n8n-insp-body" class="n8n-insp-body os-form"></div>
+          </aside>
+        </div>
+
+        <div class="n8n-console" id="n8n-console" hidden>
+          <div class="n8n-console-head">
+            <span id="n8n-console-title" role="status">Execution log</span>
+            <button type="button" class="os-link-btn" id="n8n-console-close">Close</button>
+          </div>
+          <div id="n8n-console-out" class="n8n-console-out"></div>
+        </div>
+      </section>
+
+      <!-- ROOM 7: VOICE, INFERENCE ROUTING, KEYS & DEVICES -->
+      <section class="os-room" id="room-phone" hidden>
+        <header class="room-head">
+          <div><h1>Zeno Connect</h1><p class="muted">Android companion &middot; Calls, alerts and approvals over your network</p></div>
+          <button class="os-btn" id="zc-refresh">Refresh</button>
+        </header>
+        <section class="os-card" id="zc">
+          <div class="os-actions"><label for="zc-ip">Laptop Wi-Fi address</label>
+            <select id="zc-ip"></select><span class="muted" id="zc-state" role="status"></span></div>
+          <p class="muted">Use the same trusted Wi-Fi on both devices. Keep Zeno running. Already installed? Skip to step 2.</p>
+          <div class="zc-steps">
+            <article>
+              <h2>01 &nbsp; Install on Android</h2>
+              <p>Scan with your phone camera. Open the downloaded APK to install this test build.</p>
+              <button class="os-btn" id="zc-download">Show download QR</button>
+              <div hidden id="zc-file">
+                <img width="244" height="244" alt="Download Zeno Connect for Android">
+                <a id="zc-link" download>Download APK</a>
+                <p class="muted">Local HTTP link &middot; 5 minutes. Verify SHA-256 before installing.</p>
+                <code id="zc-hash"></code>
+                <button class="os-btn" id="zc-end">Stop sharing</button>
+              </div>
+              <p class="muted" role="status" id="zc-note"></p>
+            </article>
+            <article>
+              <h2>02 &nbsp; Pair securely</h2>
+              <p>Open Zeno Connect and scan here using the in-app scanner. Keep this one-time code private.</p>
+              <button class="os-btn-primary" id="zc-pair">Show pairing QR</button>
+            <div id="zc-code" hidden>
+              <img width="220" height="220" alt="Scan this one-time code with Zeno Connect">
+              <label class="os-form">Scan in the Android app or copy this private link before it expires<input readonly></label>
+            </div>
+            </article>
+          </div>
+          <p class="muted" id="zc-result" role="status"></p>
+          <div class="card-head"><h2>Paired phones</h2><div class="os-actions">
+            <button class="os-btn" id="zc-resume">Reconnect</button>
+            <button class="os-btn" id="zc-stop">Stop Connect</button>
+          </div></div>
+          <div id="zc-list"></div>
+          <details><summary>Connection and permission help</summary>
+            <p>Check the selected Wi-Fi address and avoid guest networks that isolate devices. If prompted, allow Zeno on private networks only.</p>
+            <p>In Android Settings, open Apps &rarr; Zeno Connect. Allow camera for scanning, microphone for calls and notifications for alerts. Grant owner access only to your own phone to test a call or receive approval requests.</p>
+          </details>
+        </section>
+      </section>
+      <dialog id="zc-intro" aria-labelledby="zc-title">
+        <small>ZENO CONNECT &nbsp; / &nbsp; ANDROID</small>
+        <h2 id="zc-title">Take Zeno with you</h2>
+        <p>Get alerts, answer voice calls and approve requests on your phone. Install the optional Android app over Wi-Fi, then pair it with a separate code.</p>
+        <p class="muted">You can always set it up later from Zeno Connect in the sidebar.</p>
+        <div class="os-actions"><button class="os-btn-primary" id="zc-go">Connect my phone</button>
+          <button class="os-btn" id="zc-later">Maybe later</button></div>
+      </dialog>
+      <section class="os-room" id="room-connect" hidden>
+        <header class="room-head">
+          <div><h1>Voice &amp; Keys</h1><p class="muted">Studio HD &amp; offline voices, inference routing, AI keys, and devices.</p></div>
+          <div class="os-tabs" role="tablist">
+            <button type="button" class="os-tab is-active" data-conn-tab="voice">Voice</button>
+            <button type="button" class="os-tab" data-conn-tab="keys">AI Keys</button>
+            <button type="button" class="os-tab" data-conn-tab="devices">Devices</button>
+          </div>
+        </header>
+
+        <div class="conn-pane" data-conn-pane="voice">
+          <div class="os-card" style="max-width:780px">
+            <div class="card-head">
+              <h2>Studio Voices &amp; Offline Engine</h2>
+              <span class="os-chip" id="os-voice-engine-chip">Checking…</span>
+            </div>
+            <p class="muted" style="margin-bottom:10px"><strong>Studio HD (Online)</strong> gives the richest, most natural human voice with Kokoro offline automatically as backup.</p>
+            <div id="os-studio-grid" class="os-grid-cards" style="margin-bottom:18px"></div>
+            <p class="muted" style="margin-bottom:10px"><strong>Offline Local (Kokoro INT8)</strong> — zero internet needed:</p>
+            <div id="os-kokoro-grid" class="os-grid-cards"></div>
+            <div class="os-voice-speed">
+              <label for="os-speed-range">Speech speed: <strong id="os-speed-val">1.04×</strong></label>
+              <input type="range" id="os-speed-range" min="0.85" max="1.35" step="0.01" value="1.04">
+            </div>
+            <div class="os-actions" style="margin-top:14px">
+              <button type="button" class="os-btn-primary" id="os-voice-preview">Preview voice</button>
+              <span class="muted" id="os-voice-status" role="status"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="conn-pane" data-conn-pane="keys" hidden>
+          <div class="os-card" style="margin-bottom:16px">
+            <div class="card-head"><h2>Chat Inference Mode</h2><span class="os-chip" id="os-inf-chip">Checking…</span></div>
+            <div class="os-grid-2" id="os-inf-cards">
+              <button type="button" class="inf-card is-selected" data-inf-mode="api">
+                <strong>Prefer API models</strong>
+                <span>Use configured providers for everyday chat when online access is enabled.</span>
+              </button>
+              <button type="button" class="inf-card" data-inf-mode="hybrid">
+                <strong>Prefer local Ollama</strong>
+                <span>Try Ollama first for everyday chat. Other tasks may use configured providers.</span>
+              </button>
+            </div>
+          </div>
+          <div class="os-card">
+            <div class="card-head"><h2>AI Model Keys</h2><button type="button" class="os-btn" id="os-keys-test">Check saved keys online</button></div>
+            <p class="muted key-help">Saving a key stores it locally. Online checks contact providers and may use quota.</p>
+            <div id="os-keys-list" class="os-list"><p class="muted">Loading keys…</p></div>
+            <pre id="os-keys-out" class="os-pre" hidden></pre>
+          </div>
+        </div>
+
+        <div class="conn-pane" data-conn-pane="devices" hidden>
+          <button class="os-btn" data-jump-room="phone">Open Zeno Connect</button>
+          <div class="os-card">
+            <div class="card-head"><h2>Devices &amp; Smart Home</h2><button type="button" class="os-btn" id="os-dev-refresh">Refresh</button></div>
+            <div id="os-dev-grid" class="os-grid-cards"><p class="muted">Loading devices…</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROOM 8: MEMORY -->
+      <section class="os-room" id="room-memory" hidden>
+        <header class="room-head">
+          <div><h1>Memory</h1><p class="muted">Search saved facts and conversations. Pin important details or correct them here.</p></div>
+        </header>
+        <form id="os-mem-form" class="os-toolbar">
+          <input id="os-mem-q" type="search" aria-label="Search memory" maxlength="200" placeholder="Search facts or conversations…">
+          <button type="submit" class="os-btn-primary">Search</button>
+        </form>
+        <div class="os-card">
+          <div class="card-head"><h2>Saved facts</h2><span class="os-count" id="fact-count"></span></div>
+          <div id="os-mem-facts" class="os-list"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="os-card" id="memory-conversations" hidden>
+          <div class="card-head"><h2>Matching conversations</h2><span class="os-count" id="turn-count"></span></div>
+          <div id="memory-turns" class="os-list"></div>
+        </div>
+      </section>
+
+      <!-- ROOM 9: SETTINGS -->
+      <section class="os-room" id="room-settings" hidden>
+        <header class="room-head">
+          <div><h1>Settings</h1><p class="muted">Choose how Zeno addresses you and what it should keep in mind.</p></div>
+        </header>
+        <div class="settings-grid">
+        <div class="os-card">
+          <div class="card-head"><h2>Owner Identity</h2></div>
+          <form id="os-owner-form" class="os-form">
+            <div class="os-row-2">
+              <label>Preferred name<input id="os-owner-name" maxlength="60" placeholder="e.g. Aazif"></label>
+              <label>Role<input id="os-owner-role" maxlength="400" placeholder="e.g. Founder"></label>
+            </div>
+            <label>Preferred tone<input id="os-owner-tone" maxlength="400" placeholder="Caring, loyal, sharp, natural"></label>
+            <label>Current goals<textarea id="os-owner-goals" maxlength="400" rows="3" placeholder="What are you working toward?"></textarea></label>
+            <div class="os-actions">
+              <button type="submit" class="os-btn-primary">Save identity</button>
+              <span class="muted" id="os-owner-status" role="status"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="os-card">
+          <div class="card-head"><h2>This computer</h2><button class="os-btn os-btn-sm" id="system-refresh" type="button">Refresh</button></div>
+          <p id="system-summary" class="muted" role="status"></p>
+          <form id="quick-calc" class="os-form">
+            <label>Calculator<select id="calc-kind">
+              <option value="profit">Product profit</option>
+              <option value="ads">Ad budget</option>
+              <option value="position">Position size · estimate only</option>
+            </select></label>
+            <div id="calc-fields" class="os-row-2"></div>
+            <div class="os-actions"><button class="os-btn" type="submit">Calculate</button><output id="calc-result" role="status"></output></div>
+          </form>
+        </div>
+        </div>
+        <div class="os-card settings-tools">
+          <div class="card-head"><h2>Command library</h2></div>
+          <p class="muted">Choose an example to edit in Command. You decide when to send it.</p>
+          <label class="os-form">Find a tool<input type="search" id="tool-query" placeholder="Search commands and requirements"></label>
+          <div id="tool-examples"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Slide-in Connect App Drawer -->
+  <div class="os-drawer-backdrop" id="app-drawer-backdrop" hidden>
+    <aside class="os-drawer" role="dialog" aria-modal="true" aria-labelledby="app-drawer-title">
+      <div class="os-drawer-head">
+        <div>
+          <h2 id="app-drawer-title">Connect App</h2>
+          <span class="os-chip" id="app-drawer-status">Needs setup</span>
+        </div>
+        <button type="button" class="os-icon-close" id="app-drawer-close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" id="app-drawer-desc"></p>
+      <div id="app-guide"></div>
+      <form id="app-drawer-form" class="os-form" autocomplete="off">
+        <div id="app-drawer-fields" class="os-form"></div>
+        <div class="os-actions" style="margin-top:6px">
+          <button type="submit" class="os-btn-primary" id="app-drawer-save">Save settings</button>
+          <button type="button" class="os-btn" id="app-drawer-test">Test connection</button>
+          <button type="button" class="os-btn os-btn-danger" id="app-drawer-clear" hidden>Clear saved settings</button>
+        </div>
+      </form>
+      <button type="button" id="app-bot-start" class="os-btn" hidden>Start Discord bot</button>
+      <p id="app-drawer-out" role="status" hidden></p>
+    </aside>
+  </div>
+
+  <!-- Add Custom Specialist Agent Modal -->
+  <div class="os-drawer-backdrop" id="agent-modal-backdrop" hidden>
+    <div class="os-modal os-modal-wide" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title">
+      <div class="os-drawer-head">
+        <div>
+          <h2 id="agent-modal-title">Add Specialist Agent</h2>
+          <p class="muted" style="font-size:12.5px">Pick a ready-made specialist pack or build your own. It joins your 3D constellation, War Room, and can deploy bots.</p>
+        </div>
+        <button type="button" class="os-icon-close" id="agent-modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="agent-tpl-grid" id="agent-tpl-grid"></div>
+      <form id="agent-modal-form" class="os-form">
+        <div class="os-row-2">
+          <label>Agent name<input id="ag-name-input" maxlength="40" placeholder="e.g. Legal Reviewer" required></label>
+          <label>Short role<input id="ag-role-input" maxlength="36" placeholder="e.g. Contracts &amp; Risk"></label>
+        </div>
+        <div class="os-row-2">
+          <label>Department<select id="ag-dept-select">
+            <option value="growth">Growth Engine</option>
+            <option value="content">Content Studio</option>
+            <option value="trading">Trading Desk</option>
+            <option value="research">Research &amp; Intel</option>
+            <option value="ops">Business Ops</option>
+            <option value="software">Software Dev</option>
+            <option value="school">School Desk</option>
+            <option value="central">Central Intelligence</option>
+          </select></label>
+          <label>Trust lane<select id="ag-lane-select">
+            <option value="auto">Auto (read &amp; draft)</option>
+            <option value="approval">Approval required</option>
+            <option value="escalate">Escalate to Boss</option>
+          </select></label>
+        </div>
+        <label>Mission / specialty<textarea id="ag-mission-input" rows="2" maxlength="500" placeholder="What should this specialist focus on and watch for?" required></textarea></label>
+        <label>Trigger keywords (comma-separated, optional)<input id="ag-cues-input" maxlength="160" placeholder="e.g. contract, nda, clause, terms"></label>
+        <div class="agent-color-row">
+          <span class="muted" style="font-size:12px">Sphere color</span>
+          <div class="agent-swatches" id="ag-swatches"></div>
+          <label class="os-check" style="margin-left:auto"><input type="checkbox" id="ag-show-orb" checked>Show sphere on Command</label>
+        </div>
+        <div class="os-actions" style="justify-content:flex-end;margin-top:4px">
+          <button type="button" class="os-btn" id="agent-cancel-btn">Cancel</button>
+          <button type="submit" class="os-btn-primary">Add to Team</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Deploy Worker Bot Modal -->
+  <div class="os-drawer-backdrop" id="bot-modal-backdrop" hidden>
+    <div class="os-modal" role="dialog" aria-modal="true" aria-labelledby="bot-modal-title">
+      <div class="os-drawer-head">
+        <div>
+          <h2 id="bot-modal-title">Create Worker Bot</h2>
+          <p class="muted" style="font-size:12.5px">Save a task under a specialist. Select Run to generate an output for review.</p>
+        </div>
+        <button type="button" class="os-icon-close" id="bot-modal-close" aria-label="Close">×</button>
+      </div>
+      <form id="bot-modal-form" class="os-form">
+        <label>Parent specialist<select id="bot-parent-select"></select></label>
+        <div id="bot-preset-chips" class="sched-heads"></div>
+        <label>Bot name<input id="bot-name-input" maxlength="64" placeholder="e.g. Reel Hook Scout" required></label>
+        <label>Task<textarea id="bot-task-input" rows="3" maxlength="1000" placeholder="Describe the analysis or draft you want…" required></textarea></label>
+        <div class="os-actions" style="justify-content:flex-end;margin-top:6px">
+          <button type="button" class="os-btn" id="bot-cancel-btn">Cancel</button>
+          <button type="submit" class="os-btn-primary">Save Bot</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Schedule a task / Schedule Modal -->
+  <div class="os-drawer-backdrop" id="sched-modal-backdrop" hidden>
+    <div class="os-modal" role="dialog" aria-modal="true" aria-labelledby="sched-modal-title">
+      <div class="os-drawer-head">
+        <h2 id="sched-modal-title">Schedule a task</h2>
+        <button type="button" class="os-icon-close" id="sched-modal-close" aria-label="Close">×</button>
+      </div>
+      <form id="sched-modal-form" class="os-form">
+        <p class="muted" id="sched-help">Schedule one command in local time. You can change the task below.</p>
+        <label>Name<input id="sched-name" maxlength="60" placeholder="e.g. Morning Ops Check" required></label>
+        <label>Task<input id="sched-task" maxlength="200" placeholder="e.g. briefing, followup, payment" required></label>
+        <div class="os-row-2">
+          <label>Repeat<select id="sched-repeat"><option value="every morning at 8am">Every day · 8:00 AM</option><option value="every morning at 9am">Every day · 9:00 AM</option><option value="every evening at 8pm">Every day · 8:00 PM</option><option value="every monday at 9am">Weekly · Mon 9:00 AM</option></select></label>
+          <label>Trigger<select id="sched-trigger"><option value="schedule">Schedule</option><option value="manual">Manual only</option></select></label>
+        </div>
+        <div class="os-actions" style="justify-content:flex-end;margin-top:6px">
+          <button type="button" class="os-btn" id="sched-cancel">Cancel</button>
+          <button type="submit" class="os-btn-primary">Save task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="os-toast" id="os-toast" role="status" aria-live="polite" hidden>
+    <span id="os-toast-text"></span>
+    <button type="button" class="os-toast-undo" id="os-toast-undo" hidden>Undo</button>
+  </div>
+  <script>__ZENO_OS_SCRIPT__</script>
+</body>
+</html>

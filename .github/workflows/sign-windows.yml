@@ -20,6 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build bundled Android preview
+        working-directory: android
+        run: .\gradlew.bat --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

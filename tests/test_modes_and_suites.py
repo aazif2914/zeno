@@ -250,7 +250,7 @@ class ToolsAndDashboardApiTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_port}"
-        html = urllib.request.urlopen(base + "/").read().decode("utf-8")
+        html = urllib.request.urlopen(base + "/legacy").read().decode("utf-8")
         self.assertIn('id="view-modes"', html)
         marker = 'name="zeno-token" content="'
         token = html.split(marker, 1)[1].split('"', 1)[0]

@@ -20,31 +20,34 @@
   <button id="new-chat" class="new-chat" title="New conversation"><span data-icon="plus"></span><span class="nav-text">New conversation</span></button>
   <p class="nav-label">Workspace</p>
   <nav aria-label="Workspace">
-    <a href="#home" data-view="home"><span data-icon="home"></span><span class="nav-text">Companion</span></a>
+    <a href="#home" data-view="home"><span data-icon="home"></span><span class="nav-text">Home</span></a>
     <a href="#approvals" data-view="approvals"><span data-icon="inbox"></span><span class="nav-text">Approvals</span><span class="nav-count" id="approval-count">–</span></a>
-    <a href="#memory" data-view="memory"><span data-icon="layers"></span><span class="nav-text">Memory</span></a>
-    <a href="#modes" data-view="modes"><span data-icon="cpu"></span><span class="nav-text">Modes &amp; Brain</span></a>
-    <a href="#automation" data-view="automation"><span data-icon="clock"></span><span class="nav-text">Automations</span></a>
+    <a href="#modes" data-view="modes"><span data-icon="cpu"></span><span class="nav-text">Workspace</span></a>
     <a href="#workflows" data-view="army"><span data-icon="flow"></span><span class="nav-text">Workflows</span></a>
-    <a href="#studio?tab=flowstate" data-view="studio"><span data-icon="layers"></span><span class="nav-text">FlowState &amp; Workspace</span></a>
-    <a href="#system" data-view="system"><span data-icon="screen"></span><span class="nav-text">System</span></a>
-    <a href="#tools" data-view="tools"><span data-icon="cpu"></span><span class="nav-text">Tools</span></a>
-    <a href="#devices" data-view="devices"><span data-icon="plug"></span><span class="nav-text">Devices</span></a>
+    <a href="#connections" data-view="connections"><span data-icon="plug"></span><span class="nav-text">Connect</span></a>
+    <a href="#memory" data-view="memory"><span data-icon="layers"></span><span class="nav-text">Memory</span></a>
+    <a href="#settings" data-view="settings"><span data-icon="sliders"></span><span class="nav-text">Settings</span></a>
   </nav>
+  <details class="connection-models" style="margin:6px 10px">
+    <summary class="nav-label" style="cursor:pointer;margin:0">Advanced</summary>
+    <nav aria-label="Advanced tools" style="margin-top:6px">
+      <a href="#automation" data-view="automation"><span data-icon="clock"></span><span class="nav-text">Automations</span></a>
+      <a href="#workflows" data-view="army"><span data-icon="flow"></span><span class="nav-text">Workflows</span></a>
+      <a href="#studio?tab=flowstate" data-view="studio"><span data-icon="layers"></span><span class="nav-text">FlowState &amp; Workspace</span></a>
+      <a href="#system" data-view="system"><span data-icon="screen"></span><span class="nav-text">System</span></a>
+      <a href="#tools" data-view="tools"><span data-icon="cpu"></span><span class="nav-text">Tools</span></a>
+      <a href="#devices" data-view="devices"><span data-icon="plug"></span><span class="nav-text">Devices</span></a>
+      <a href="#models" data-view="models"><span data-icon="cpu"></span><span class="nav-text">Models</span></a>
+      <a href="#voice" data-view="voice"><span data-icon="wave"></span><span class="nav-text">Voice studio</span></a>
+      <a href="#privacy" data-view="privacy"><span data-icon="shield"></span><span class="nav-text">Privacy &amp; activity</span></a>
+    </nav>
+  </details>
   <section class="thread-nav" aria-labelledby="thread-nav-heading">
     <div class="thread-nav-head"><h2 id="thread-nav-heading" class="nav-label">Conversations</h2></div>
     <label class="thread-search"><span data-icon="search"></span><input id="thread-query" type="search" maxlength="200" placeholder="Find a conversation" aria-label="Find a conversation"></label>
     <div id="thread-list" class="thread-list"><p class="muted">Loading…</p></div>
     <p id="thread-error" class="inline-error" role="alert" hidden></p>
   </section>
-  <p class="nav-label settings-label">Preferences</p>
-  <nav aria-label="Preferences">
-    <a href="#models" data-view="models"><span data-icon="cpu"></span><span class="nav-text">Models</span></a>
-    <a href="#settings" data-view="settings"><span data-icon="sliders"></span><span class="nav-text">Settings</span></a>
-    <a href="#connections" data-view="connections"><span data-icon="plug"></span><span class="nav-text">Connections</span></a>
-    <a href="#voice" data-view="voice"><span data-icon="wave"></span><span class="nav-text">Voice studio</span></a>
-    <a href="#privacy" data-view="privacy"><span data-icon="shield"></span><span class="nav-text">Privacy &amp; activity</span></a>
-  </nav>
   <div class="wing-gauges" aria-label="System gauges" hidden>
     <div class="gauge-row"><span>Memory</span><span class="usage-track"><span id="gauge-mem-bar"></span></span><strong id="gauge-mem-val">–</strong></div>
     <div class="gauge-row"><span>Disk free</span><span class="usage-track"><span id="gauge-disk-bar"></span></span><strong id="gauge-disk-val">–</strong></div>
@@ -59,10 +62,7 @@
 <div class="app">
   <header class="topbar">
     <a class="wordmark" href="#home" aria-label="Zeno home"><svg class="z-mark" viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="M9 4h28l-5 7H4zm18 10h7L15 33l-3-5zM6 26 23 9l5 2L10 30zM8 29h28l-5 7H3z"/></svg><span>ZENO</span></a>
-    <a href="#home" class="back-core"><span data-icon="home"></span><span id="view-title">Companion</span></a>
-    <nav class="main-links" aria-label="Shortcuts">
-      <a href="#home" data-view="home">Companion</a><a href="#memory" data-view="memory">Memory</a><a href="#modes" data-view="modes">Modes</a><a href="#models" data-view="models">Models</a><a href="#devices" data-view="devices">Devices</a><a href="#settings" data-view="settings">Settings</a>
-    </nav>
+    <a href="#home" class="back-core"><span data-icon="home"></span><span id="view-title">Home</span></a>
     <div class="topbar-right">
       <span class="state-badge" id="state-badge"><span class="status-dot"></span><span id="state-badge-text">CONNECTING</span></span>
       <button class="icon-button" id="right-toggle" aria-expanded="false" aria-controls="context-rail" aria-label="System overview" title="System overview"><span data-icon="screen"></span></button>
@@ -71,6 +71,29 @@
       <button id="menu-toggle" class="icon-button" aria-label="Open workspace menu" aria-expanded="false" aria-controls="sidebar" title="Workspace menu"><span data-icon="menu"></span></button>
     </div>
   </header>
+  <aside class="os-rail" aria-label="Primary navigation">
+    <nav class="os-rail-nav" aria-label="Core workspace">
+      <a href="#home" data-os-view="home"><span data-icon="home"></span><span>Home</span></a>
+      <a href="#approvals" data-os-view="approvals"><span data-icon="inbox"></span><span>Approvals</span><span class="os-rail-badge" id="os-approval-badge" hidden>0</span></a>
+      <a href="#modes" data-os-view="modes"><span data-icon="cpu"></span><span>Workspace</span></a>
+      <a href="#workflows" data-os-view="army"><span data-icon="flow"></span><span>Workflows</span></a>
+      <a href="#connections" data-os-view="connections,devices,voice,models"><span data-icon="plug"></span><span>Connect</span></a>
+      <a href="#memory" data-os-view="memory"><span data-icon="layers"></span><span>Memory</span></a>
+    </nav>
+    <div class="os-rail-foot">
+      <details class="os-rail-more">
+        <summary>More</summary>
+        <div class="os-rail-more-links">
+          <a href="#automation" data-os-view="automation">Automations</a>
+          <a href="#tools" data-os-view="tools">Tools</a>
+          <a href="#studio?tab=flowstate" data-os-view="studio">FlowState</a>
+          <a href="#system" data-os-view="system">System</a>
+          <a href="#privacy" data-os-view="privacy">Privacy</a>
+        </div>
+      </details>
+      <a href="#settings" data-os-view="settings" class="os-rail-settings"><span data-icon="sliders"></span><span>Settings</span></a>
+    </div>
+  </aside>
   <div class="workspace">
     <main id="main" tabindex="-1">
       <section class="view" id="view-home" aria-labelledby="home-heading">
@@ -79,16 +102,49 @@
           <div class="core-field" aria-hidden="true"><canvas id="presence-core"></canvas></div>
           <aside class="stage-wing stage-left">
             <div class="local-time"><time id="home-clock"></time><time id="today"></time></div>
+            <section class="home-panel home-calendar-panel" aria-label="Calendar">
+              <div class="home-panel-head">
+                <span class="instrument" id="home-cal-title">Calendar</span>
+                <div class="home-cal-nav" role="group" aria-label="Change month">
+                  <button type="button" class="home-mini-btn" id="home-cal-prev" aria-label="Previous month">‹</button>
+                  <button type="button" class="home-mini-btn" id="home-cal-today" aria-label="Jump to today">•</button>
+                  <button type="button" class="home-mini-btn" id="home-cal-next" aria-label="Next month">›</button>
+                </div>
+              </div>
+              <div id="home-calendar" class="home-calendar-grid"></div>
+            </section>
+            <section class="home-panel home-agenda-panel" aria-label="Due reminders">
+              <div class="home-panel-head">
+                <span class="instrument">Reminders</span>
+                <div class="home-cal-nav">
+                  <span id="home-agenda-count" class="home-pill">0</span>
+                  <button type="button" class="home-mini-btn" id="home-agenda-add" aria-label="Add a reminder" title="Add reminder">+</button>
+                </div>
+              </div>
+              <ul id="home-agenda" class="home-agenda-list"><li class="muted">No due reminders.</li></ul>
+            </section>
             <a class="model-readout" href="#models"><span class="instrument"><span data-icon="cpu"></span><span id="route-caption">Models</span></span><strong id="route-now">Checking…</strong><span id="route-hint">View activity ↗</span></a>
           </aside>
-          <nav class="stage-wing stage-right" aria-label="Quick access">
-            <span class="instrument">Quick access</span>
-            <a href="#approvals"><span data-icon="inbox"></span>Approvals <span id="stage-count"></span></a>
-            <a href="#workflows"><span data-icon="flow"></span>Workflows</a>
-            <a href="#studio?tab=flowstate"><span data-icon="layers"></span>FlowState</a>
-            <a href="#tools"><span data-icon="layers"></span>Tools</a>
-            <a href="#connections"><span data-icon="plug"></span>Connections</a>
-          </nav>
+          <aside class="stage-wing stage-right" aria-label="Workspace overview">
+            <nav class="home-panel home-queue-panel" aria-label="Quick access">
+              <div class="home-panel-head"><span class="instrument">Command</span><span id="stage-count"></span></div>
+              <a href="#approvals"><span data-icon="inbox"></span>Approvals</a>
+              <a href="#modes"><span data-icon="cpu"></span>Workspace</a>
+              <a href="#workflows"><span data-icon="flow"></span>Workflows</a>
+              <a href="#connections"><span data-icon="plug"></span>Connect</a>
+              <a href="#memory"><span data-icon="layers"></span>Memory</a>
+            </nav>
+            <section class="home-panel home-feed-panel" id="home-live-feed" aria-label="Latest activity">
+              <div class="home-panel-head"><span class="instrument"><span class="home-live-dot" id="home-feed-dot" aria-hidden="true"></span>Live output</span><span id="home-feed-badge" class="home-pill">IDLE</span></div>
+              <p id="home-feed-input" class="home-feed-input" hidden></p>
+              <p id="home-feed-reply" class="home-feed-reply muted">No recent output yet. Run a briefing or start talking.</p>
+              <div class="home-feed-actions" id="home-feed-quick">
+                <button type="button" class="home-chip-btn" data-home-cmd="briefing">Briefing</button>
+                <button type="button" class="home-chip-btn" data-home-cmd="night prep">Night prep</button>
+              </div>
+              <button type="button" class="text-button home-feed-open" id="home-feed-open">Open conversation →</button>
+            </section>
+          </aside>
           <div class="home-console">
           <div class="presence-caption">
 
@@ -111,7 +167,8 @@
           <button type="button" id="speech-toggle" class="wake-button" aria-label="Toggle spoken replies" aria-pressed="true"><span data-icon="wave"></span><span id="speech-label">Voice on</span></button>
           <button type="button" class="wake-button" id="mic-power" aria-pressed="false"><span data-icon="mic"></span><span id="mic-power-label">Mic on</span></button>
           <button type="button" id="mic-button" class="wake-button" aria-label="Toggle Hey Zeno wake word" aria-pressed="false"><span data-icon="mic"></span><span id="wake-label">Wake word off</span></button>
-          <a class="voice-studio-link" href="#voice"><span data-icon="sliders"></span>Voice studio</a>
+          <a id="home-approvals-pill" class="wake-button os-approval-pill" href="#approvals" hidden>Needs your yes</a>
+          <a class="voice-studio-link" href="#voice"><span data-icon="sliders"></span>Voice</a>
         </div>
         <dialog class="drawer right-drawer" id="quick-panel" aria-labelledby="quick-heading">
           <header class="drawer-heading"><h2 id="quick-heading">Actions</h2><button type="button" class="icon-button" data-close="quick-panel" aria-label="Close actions"><span data-icon="close"></span></button></header>
@@ -172,7 +229,7 @@
           <div class="voice-compose">
             <input id="file-input" type="file" accept=".txt,.md,.csv,.log,.json" multiple hidden>
             <button type="button" id="attach-file" class="icon-button" aria-label="Attach a text file" title="Attach TXT, MD, CSV, LOG, or JSON"><span data-icon="clip"></span></button>
-            <label for="q" class="sr-only">Message for Zeno</label><textarea id="q" name="command" rows="1" placeholder="What’s on your mind?" autocomplete="off"></textarea>
+            <label for="q" class="sr-only">Message for Zeno</label><textarea id="q" name="command" rows="1" placeholder="Ask Zeno or give a command…" autocomplete="off"></textarea>
             <button type="submit" id="send" class="send-button" aria-label="Send message"><span data-icon="arrow-up"></span></button>
           </div>
           <button type="button" class="secondary" data-cancel-turn hidden>Cancel request</button>
@@ -223,11 +280,127 @@
       <section class="view modes-view" id="view-modes" aria-labelledby="modes-heading" hidden>
         <header class="modes-header">
           <div class="page-heading">
-            <h1 id="modes-heading">Modes &amp; Second Brain</h1>
-            <p>Pick a workspace mode to focus Zeno's answers, knowledge base, and tools. You can also say <code>zeno business mode</code> anytime.</p>
+            <h1 id="modes-heading">Workspace</h1>
+            <p>One calm hub for your specialist team, 24/7 Phone PA, business tools, and Second Brain — only one section open at a time.</p>
           </div>
           <span class="mode-active-chip" id="mode-active-chip" aria-live="polite">General</span>
         </header>
+
+        <nav class="os-subtabs" role="tablist" aria-label="Workspace sections">
+          <button type="button" role="tab" class="os-subtab is-active" data-ws-tab="team" aria-selected="true">Team &amp; Brand</button>
+          <button type="button" role="tab" class="os-subtab" data-ws-tab="phone" aria-selected="false">Phone PA</button>
+          <button type="button" role="tab" class="os-subtab" data-ws-tab="tools" aria-selected="false">Business &amp; Tools</button>
+          <a class="os-subtab os-subtab-link" href="#workflows">Workflows ↗</a>
+        </nav>
+
+        <div class="ws-pane" data-ws-pane="team">
+        <section class="modes-grid" aria-label="Specialists and Brand Profile" style="margin-bottom:14px">
+          <div class="studio-panel suite-card">
+            <div class="panel-head"><h3>Specialist Team</h3><span class="muted">Live ON/OFF &amp; trust lane</span></div>
+            <p class="muted">Pausing a specialist blocks its actions across chat and toolkit buttons immediately. Guardian always stays on to protect approvals.</p>
+            <div id="agents-toggle-list" class="suite-list"><p class="muted">Loading specialists…</p></div>
+          </div>
+          <div class="studio-panel suite-card">
+            <div class="panel-head"><h3>Brand &amp; Style Profile</h3><span class="muted">Isolated per profile</span></div>
+            <form id="brand-profile-form" class="studio-form clean-form">
+              <div class="form-row-2">
+                <label>Org / school name<input id="bp-org" maxlength="240" placeholder="e.g. Acme Studio"></label>
+                <label>Default currency<select id="bp-currency"><option value="USD">USD</option><option value="INR">INR</option><option value="EUR">EUR</option><option value="GBP">GBP</option></select></label>
+              </div>
+              <div class="form-row-2">
+                <label>Who you serve<input id="bp-audience" maxlength="240" placeholder="e.g. Local founders"></label>
+                <label>Working hours<input id="bp-hours" maxlength="60" placeholder="09:00-18:00"></label>
+              </div>
+              <label>Core offer / focus<input id="bp-offer" maxlength="240" placeholder="e.g. Websites &amp; automation"></label>
+              <div class="form-row-2">
+                <label>Tone<select id="bp-tone"><option value="dry_wit">Dry wit</option><option value="direct">Direct</option><option value="warm">Warm</option><option value="formal">Formal</option></select></label>
+                <label>Reply length<select id="bp-length"><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
+              </div>
+              <label>Email signature<input id="bp-signature" maxlength="240" placeholder="Best, Alex — Acme Studio"></label>
+              <label>Escalation rule<input id="bp-escalation" maxlength="240"></label>
+              <label style="flex-direction:row;align-items:center;gap:8px"><input id="bp-adaptive" type="checkbox" style="width:auto"> Learn explicit style cues from chat (e.g. "keep replies shorter")</label>
+              <div class="panel-tools">
+                <button type="submit" class="primary compact-btn">Save profile</button>
+                <button type="button" class="secondary compact-btn" id="bp-export-btn">Export JSON</button>
+                <button type="button" class="secondary compact-btn" id="bp-reset-btn">Reset</button>
+              </div>
+              <p id="bp-status" class="muted" role="status"></p>
+            </form>
+          </div>
+        </section>
+        </div>
+
+        <div class="ws-pane" data-ws-pane="phone" hidden>
+        <section class="studio-panel suite-card" aria-label="Phone PA 24/7 Answering" style="margin-bottom:14px">
+          <div class="panel-head"><h3>Phone PA (24/7 Answering)</h3><span id="pa-ready-pill" class="home-pill">Simulation ready</span></div>
+          <p class="muted" id="pa-mode-note">Test live two-way caller conversations locally right now. Add Twilio/Vapi/Retell + HTTPS webhook for real 24/7 PSTN calls.</p>
+          <form id="pa-settings-form" class="studio-form clean-form" style="margin-bottom:10px">
+            <div class="form-row-2">
+              <label>Answering mode<select id="pa-mode"><option value="off">Off</option><option value="after_hours">After hours</option><option value="always">Always on</option></select></label>
+              <label>Owner name<input id="pa-owner" maxlength="60" placeholder="e.g. Aazif"></label>
+            </div>
+            <div class="form-row-2">
+              <label>Working hours<input id="pa-hours" maxlength="40" placeholder="09:00-18:00"></label>
+              <label>Owner phone for notifications<input id="pa-owner-phone" maxlength="20" placeholder="+15551234567"></label>
+            </div>
+            <div class="panel-tools">
+              <button type="submit" class="primary compact-btn">Save PA settings</button>
+              <button type="button" class="secondary compact-btn" id="pa-test-owner-call">Test notification call</button>
+            </div>
+          </form>
+          <p class="muted" id="pa-disclosure-preview" style="margin-bottom:10px"></p>
+          <form id="pa-sim-form" class="studio-form clean-form" style="margin-bottom:10px">
+            <div class="form-row-2">
+              <input id="pa-sim-caller" maxlength="80" placeholder="Caller name (e.g. Sarah from Acme)">
+              <input id="pa-sim-text" maxlength="400" placeholder="What the caller says…" required>
+            </div>
+            <div class="panel-tools">
+              <button type="submit" class="secondary compact-btn">Simulate caller turn</button>
+              <button type="button" class="secondary compact-btn" id="pa-sim-end">End &amp; save call</button>
+            </div>
+          </form>
+          <pre id="pa-sim-output" class="calc-output" role="status" hidden></pre>
+          <div id="pa-call-log" class="suite-list" style="margin-top:10px"><p class="muted">No calls logged yet.</p></div>
+        </section>
+        </div>
+
+        <div class="ws-pane" data-ws-pane="tools" hidden>
+        <details class="collapsible-form" style="margin-bottom:14px">
+          <summary>Quick Flows (manage visually in Workflows ↗)</summary>
+          <section class="studio-panel suite-card" aria-label="ZenO Flows" style="margin-top:8px">
+          <div class="panel-head"><h3>ZenO Flows</h3><span class="muted">Local automation + webhooks</span></div>
+          <p class="muted">Chain ZenO commands, conditional checks, emails, and webhooks (n8n, Make, Zapier, Shopify, Slack, or any REST API). External steps always wait in Approvals.</p>
+          <div class="panel-tools">
+            <button type="button" class="secondary compact-btn" data-add-flow-tpl="morning-ops-check">+ Morning Ops Check</button>
+            <button type="button" class="secondary compact-btn" data-add-flow-tpl="overdue-followup-alert">+ Overdue Alert</button>
+            <button type="button" class="secondary compact-btn" data-add-flow-tpl="site-seo-audit">+ Site SEO Audit</button>
+            <button type="button" class="secondary compact-btn" data-add-flow-tpl="weekly-founder-loop">+ Weekly Growth Loop</button>
+          </div>
+          <div id="zeno-flows-list" class="suite-list"><p class="muted">Loading flows…</p></div>
+          <details class="collapsible-form">
+            <summary>+ Import / create flow JSON</summary>
+            <form id="zeno-flow-import-form" class="studio-form clean-form">
+              <textarea id="zeno-flow-json" rows="5" required spellcheck="false" placeholder='{"id":"lead-webhook","name":"Lead Webhook","steps":[{"type":"command","command":"followup"},{"type":"http_request","method":"POST","url":"https://example.com/webhook","body":{"text":"{{last_output}}"}}]}'></textarea>
+              <button type="submit" class="primary compact-btn">Save flow</button>
+            </form>
+          </details>
+          <pre id="zeno-flows-output" class="calc-output" role="status" hidden></pre>
+        </section>
+        </details>
+
+        <section class="studio-panel suite-card" aria-label="Growth and Commerce Engine" style="margin-bottom:14px">
+          <div class="panel-head"><h3>Commerce &amp; Growth Engine</h3><span class="muted">Math + IG/X/Shorts/LinkedIn/Email</span></div>
+          <p class="muted">Seed playbooks into Second Brain, check unit economics, discount impact, CCC, ABC stock, MER, or repurpose one idea across 5 platforms + email.</p>
+          <div class="panel-tools">
+            <button type="button" class="secondary compact-btn" data-suite-cmd="today summary" data-suite-target="growth-engine-result">What I did today</button>
+            <button type="button" class="secondary compact-btn" data-suite-cmd="alerts check" data-suite-target="growth-engine-result">Check alerts</button>
+            <button type="button" class="secondary compact-btn" data-suite-cmd="doctor" data-suite-target="growth-engine-result">System health</button>
+            <button type="button" class="secondary compact-btn" data-suite-cmd="seed playbooks" data-suite-target="growth-engine-result">Seed playbooks</button>
+            <button type="button" class="secondary compact-btn" data-suite-cmd="content queue" data-suite-target="growth-engine-result">Content queue</button>
+            <button type="button" class="secondary compact-btn" data-suite-cmd="clean preview" data-suite-target="growth-engine-result">PC cache preview</button>
+          </div>
+          <pre id="growth-engine-result" class="calc-output" role="status">Run a quick tool above or ask ZenO in chat (e.g. "unit econ 100 28 8", "repurpose queue AI study app").</pre>
+        </section>
 
         <div class="mode-cards" id="mode-buttons" role="group" aria-label="Workspace role mode"></div>
 
@@ -328,6 +501,31 @@
               <div class="panel-tools"><button id="store-snapshot-btn" type="button" class="secondary">Check store</button><a href="#connections?service=woocommerce">WooCommerce setup</a></div>
               <div id="store-snapshot-result" class="calc-output" role="status">Run a check to load the store snapshot.</div>
             </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Founder Toolkit</h3><span class="muted">Built-in workflows</span></div>
+              <p class="muted">Run follow-up digests, payment chase checks, reorder alerts, CSV book exports, and receptionist status.</p>
+              <div class="panel-tools">
+                <button type="button" class="secondary compact-btn" data-suite-cmd="followup" data-suite-target="business-toolkit-result">Follow-up digest</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="payment" data-suite-target="business-toolkit-result">Payment chase</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="reorder" data-suite-target="business-toolkit-result">Reorder list</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="books export" data-suite-target="business-toolkit-result">Export books CSV</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="receptionist status" data-suite-target="business-toolkit-result">Receptionist status</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="night prep" data-suite-target="business-toolkit-result">Night prep pack</button>
+              </div>
+              <form id="business-quick-cmd-form" class="studio-form clean-form">
+                <div class="form-row-2">
+                  <select id="business-quick-cmd-type" aria-label="Quick workflow">
+                    <option value="invoice">Draft invoice (Client | Amount | Reason)</option>
+                    <option value="launch squad">Launch squad (Business idea)</option>
+                    <option value="inspect site">Inspect website stack (URL)</option>
+                    <option value="call">Draft call script (Phone | Goal)</option>
+                  </select>
+                  <button type="submit" class="secondary compact-btn">Run</button>
+                </div>
+                <input id="business-quick-cmd-input" required maxlength="300" placeholder="e.g. Acme Corp | $2,500 | Web build">
+              </form>
+              <pre id="business-toolkit-result" class="calc-output" role="status">Choose a tool above to run it locally.</pre>
+            </div>
           </div>
 
           <div class="suite-pane" id="suite-pane-trader" hidden>
@@ -373,6 +571,19 @@
                 </details>
               </div>
             </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Trader Desk Pro</h3><span class="muted">Approval-gated execution</span></div>
+              <p class="muted">Pre-market brief, open-risk checks, tradebook summary, and auto-trader monitoring (arming always requires approval).</p>
+              <div class="panel-tools">
+                <button type="button" class="secondary compact-btn" data-suite-cmd="premarket" data-suite-target="trader-toolkit-result">Pre-market brief</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="open risk" data-suite-target="trader-toolkit-result">Open risk</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="tradebook summary" data-suite-target="trader-toolkit-result">Tradebook summary</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="autotrader status" data-suite-target="trader-toolkit-result">Auto-trader status</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="autotrader rules" data-suite-target="trader-toolkit-result">Auto-trader rules</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="autotrader tick" data-suite-target="trader-toolkit-result">Run dry tick</button>
+              </div>
+              <pre id="trader-toolkit-result" class="calc-output" role="status">Choose a tool above to run it locally.</pre>
+            </div>
           </div>
 
           <div class="suite-pane" id="suite-pane-school" hidden>
@@ -401,6 +612,16 @@
                 <button type="submit" class="primary">Summarize attendance</button>
                 <p id="attendance-result" role="status"></p>
               </form>
+            </div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>School Planner Tools</h3><span class="muted">Quick actions</span></div>
+              <p class="muted">Check parent notes, syllabus coverage, and substitute availability.</p>
+              <div class="panel-tools">
+                <button type="button" class="secondary compact-btn" data-suite-cmd="parent notes" data-suite-target="school-toolkit-result">Parent notes</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="syllabus" data-suite-target="school-toolkit-result">Syllabus coverage</button>
+                <button type="button" class="secondary compact-btn" data-suite-cmd="substitute" data-suite-target="school-toolkit-result">Find substitute</button>
+              </div>
+              <pre id="school-toolkit-result" class="calc-output" role="status">Choose a tool above to run it locally.</pre>
             </div>
           </div>
 
@@ -646,7 +867,16 @@
                 </div>
               </form>
               <p id="lab-define-out" class="muted" aria-live="polite"></p>
-              <div class="panel-head"><h4>Headlines</h4><button type="button" class="secondary compact-btn" id="lab-news-btn">Load news</button></div>
+              <div class="panel-head"><h4>Live Briefing &amp; Headlines</h4><div class="panel-tools"><button type="button" class="secondary compact-btn" id="lab-briefing-btn">Daily briefing</button><button type="button" class="secondary compact-btn" id="lab-news-btn">Load news</button></div></div>
+              <pre id="lab-briefing-out" class="calc-output" role="status" hidden></pre>
+              <div class="panel-tools" id="lab-news-topics" role="group" aria-label="News topic">
+                <button type="button" class="secondary compact-btn" data-news-topic="world">World</button>
+                <button type="button" class="secondary compact-btn" data-news-topic="India">India</button>
+                <button type="button" class="secondary compact-btn" data-news-topic="Middle East">Middle East</button>
+                <button type="button" class="secondary compact-btn" data-news-topic="markets">Markets</button>
+                <button type="button" class="secondary compact-btn" data-news-topic="technology">Tech</button>
+                <button type="button" class="secondary compact-btn" data-news-topic="AI">AI</button>
+              </div>
               <div id="lab-news-list" class="suite-list"></div>
             </div>
           </div>
@@ -696,6 +926,7 @@
             </div>
           </div>
         </section>
+        </div>
       </section>
       <section class="view" id="view-automation" aria-labelledby="automation-heading" hidden>
         <div class="page-heading"><h1 id="automation-heading">Automations</h1><p>Keep Zeno ready and see the accounts you’ve asked it to watch.</p></div>
@@ -704,12 +935,98 @@
         <p class="muted">Watchers and scheduled commands run while Zeno’s service is running.</p>
       </section>
       <section class="view" id="view-army" aria-labelledby="army-heading" hidden>
-        <div class="page-heading"><h1 id="army-heading">Workflows</h1><p>Run a goal as a sequence of Zeno commands, or preview the steps first.</p><button class="secondary" data-compose="plan ">Preview a workflow</button> <button class="secondary" data-compose="objective ">Run a workflow</button></div>
-        <div class="autonomy-panel"><div><h2>Approval policy</h2><p>Consequential actions ask for approval by default. Enable automatic execution individually for actions you trust.</p></div><div id="autonomy-controls" class="autonomy-controls"></div><p id="autonomy-error" class="inline-error" role="alert" hidden></p></div>
-        <div class="section-heading"><h2>Workflow roles</h2><button id="refresh-army" class="text-button"><span data-icon="refresh"></span>Refresh</button></div>
-        <div id="army-departments" class="dept-grid" aria-live="polite"></div>
-        <div class="section-heading"><h2>Recent runs</h2></div>
-        <div id="army-objectives" class="item-list"></div>
+        <div class="wf-hero">
+          <div class="page-heading">
+            <h1 id="army-heading">Workflows</h1>
+            <p>Visual trigger → step → action pipelines powered by local ZenO Flows. External webhooks and emails always ask for approval first.</p>
+          </div>
+          <div class="wf-hero-actions">
+            <button type="button" class="primary compact-btn" id="wf-new-btn">+ New flow</button>
+            <button type="button" class="secondary compact-btn" data-compose="plan ">Preview a plan</button>
+            <button type="button" class="secondary compact-btn" data-compose="objective ">Run a goal</button>
+            <button type="button" id="refresh-army" class="text-button"><span data-icon="refresh"></span>Refresh</button>
+          </div>
+        </div>
+
+        <div class="wf-stats" role="status" aria-live="polite">
+          <div class="wf-stat"><span class="instrument">Saved flows</span><strong id="wf-stat-flows">–</strong></div>
+          <div class="wf-stat"><span class="instrument">Templates</span><strong id="wf-stat-tpls">–</strong></div>
+          <div class="wf-stat"><span class="instrument">Flow runs</span><strong id="wf-stat-runs">–</strong></div>
+          <div class="wf-stat"><span class="instrument">Goal runs</span><strong id="wf-stat-obj">–</strong></div>
+        </div>
+
+        <div class="wf-tabs" role="tablist" aria-label="Workflow sections">
+          <button type="button" role="tab" class="wf-tab is-active" data-wf-tab="flows" aria-selected="true">Flows &amp; Builder</button>
+          <button type="button" role="tab" class="wf-tab" data-wf-tab="team" aria-selected="false">Specialist Roles</button>
+          <button type="button" role="tab" class="wf-tab" data-wf-tab="runs" aria-selected="false">Run History</button>
+          <button type="button" role="tab" class="wf-tab" data-wf-tab="policy" aria-selected="false">Approval Policy</button>
+        </div>
+
+        <div class="wf-pane" data-wf-pane="flows">
+          <section class="wf-section" aria-labelledby="wf-saved-heading">
+            <div class="section-heading">
+              <h2 id="wf-saved-heading">Your flows</h2>
+              <span class="muted">Click Run to execute locally or preview approval</span>
+            </div>
+            <div id="wf-flows-list" class="wf-flow-grid" aria-live="polite"><p class="muted">Loading flows…</p></div>
+            <pre id="wf-run-output" class="calc-output wf-output" role="status" hidden></pre>
+          </section>
+
+          <section class="wf-section wf-builder-card" id="wf-builder-section" aria-labelledby="wf-builder-heading">
+            <div class="panel-head">
+              <h2 id="wf-builder-heading">Visual Flow Builder</h2>
+              <button type="button" class="text-button" id="wf-builder-reset">Clear builder</button>
+            </div>
+            <form id="wf-builder-form" class="wf-builder-form">
+              <div class="wf-meta-row">
+                <label>Flow name<input id="wf-name" maxlength="60" placeholder="e.g. Morning Lead Check" required></label>
+                <label>Slug ID<input id="wf-id" maxlength="40" placeholder="morning-lead-check" pattern="[a-z0-9][a-z0-9_-]{0,39}" title="Lowercase letters, numbers, hyphens, or underscores"></label>
+                <label>Trigger<select id="wf-trigger"><option value="manual">Manual</option><option value="schedule">Schedule</option><option value="webhook">Webhook</option></select></label>
+              </div>
+              <div class="wf-preview-strip" id="wf-builder-preview" aria-label="Live pipeline preview"></div>
+              <div id="wf-steps-editor" class="wf-steps-editor"></div>
+              <div class="panel-tools">
+                <button type="button" class="secondary compact-btn" id="wf-add-step">+ Add step</button>
+                <button type="submit" class="primary compact-btn">Save flow</button>
+                <span id="wf-builder-status" class="muted" role="status"></span>
+              </div>
+            </form>
+            <details class="collapsible-form" style="margin-top:12px">
+              <summary>Advanced JSON import / edit</summary>
+              <form id="wf-json-form" class="studio-form clean-form">
+                <textarea id="wf-json-input" rows="5" spellcheck="false" placeholder='{"id":"lead-webhook","name":"Lead Webhook","trigger":"manual","steps":[{"type":"command","command":"followup"},{"type":"http_request","method":"POST","url":"https://example.com/webhook","body":{"text":"{{last_output}}"}}]}'></textarea>
+                <div class="panel-tools">
+                  <button type="button" class="secondary compact-btn" id="wf-json-from-builder">Load from builder</button>
+                  <button type="submit" class="primary compact-btn">Save JSON</button>
+                </div>
+              </form>
+            </details>
+          </section>
+
+          <section class="wf-section" aria-labelledby="wf-tpl-heading">
+            <div class="section-heading">
+              <h2 id="wf-tpl-heading">Starter templates</h2>
+              <span class="muted">One-click blueprints — customize after adding</span>
+            </div>
+            <div id="wf-templates-list" class="wf-tpl-grid"></div>
+          </section>
+        </div>
+
+        <div class="wf-pane" data-wf-pane="team" hidden>
+          <div class="section-heading"><h2>Workflow roles</h2><span class="muted">Specialists grouped by department</span></div>
+          <div id="army-departments" class="dept-grid" aria-live="polite"></div>
+        </div>
+
+        <div class="wf-pane" data-wf-pane="runs" hidden>
+          <div class="section-heading"><h2>Recent flow runs</h2></div>
+          <div id="wf-runs-list" class="item-list"></div>
+          <div class="section-heading"><h2>Recent goal runs</h2></div>
+          <div id="army-objectives" class="item-list"></div>
+        </div>
+
+        <div class="wf-pane" data-wf-pane="policy" hidden>
+          <div class="autonomy-panel"><div><h2>Approval policy</h2><p>Consequential actions ask for approval by default. Enable automatic execution individually for actions you trust.</p></div><div id="autonomy-controls" class="autonomy-controls"></div><p id="autonomy-error" class="inline-error" role="alert" hidden></p></div>
+        </div>
       </section>
       <section class="view ops" id="view-system" aria-labelledby="ops-title" hidden>
         <header class="ops-header">
@@ -773,7 +1090,7 @@
         <div class="studio-panels">
           <section data-studio-panel="flowstate" class="flowstate" aria-labelledby="flowstate-title">
             <header class="flow-hero">
-              <div><h2 id="flowstate-title">Pick up where you left off</h2><p>Reopen the folders, apps, and tabs you saved for a project.</p></div>
+              <div><h2 id="flowstate-title">Saved workspaces</h2><p>Reopen the folders, apps, and tabs you saved for a project.</p></div>
               <button class="primary" id="flow-new" type="button">New project setup</button>
             </header>
             <div class="flow-grid">
@@ -967,6 +1284,12 @@
         <div id="tool-list" class="item-list"></div>
       </section>
       <section class="view" id="view-models" aria-labelledby="models-title" hidden>
+        <nav class="os-subtabs connect-hub-tabs" aria-label="Connect hub">
+          <a class="os-subtab" href="#connections">Integrations</a>
+          <a class="os-subtab" href="#devices">Devices</a>
+          <a class="os-subtab" href="#voice">Voice</a>
+          <a class="os-subtab is-active" href="#models" aria-current="page">Models</a>
+        </nav>
         <div class="page-heading"><h1 id="models-title">Models</h1>
           <p>Follow each request from the first attempt to the final reply. Local commands can run without a model.</p>
         </div>
@@ -1083,6 +1406,12 @@
         </section>
       </section>
       <section class="view" id="view-devices" aria-labelledby="devices-heading" hidden>
+        <nav class="os-subtabs connect-hub-tabs" aria-label="Connect hub">
+          <a class="os-subtab" href="#connections">Integrations</a>
+          <a class="os-subtab is-active" href="#devices" aria-current="page">Devices</a>
+          <a class="os-subtab" href="#voice">Voice</a>
+          <a class="os-subtab" href="#models">Models</a>
+        </nav>
         <div class="page-heading"><h1 id="devices-heading">Devices</h1><p>Pair your phone over Wi‑Fi or check your smart home.</p><button class="primary" type="button" id="phone-add">Add device</button></div>
         <div class="section-heading"><h2>Device connections</h2><span class="view-toggle"><button type="button" id="devices-grid-btn" class="secondary" aria-pressed="true">Grid</button><button type="button" id="devices-list-btn" class="secondary" aria-pressed="false">List</button><button id="refresh-devices" class="text-button"><span data-icon="refresh"></span>Refresh</button></span></div>
         <dialog id="phone-dialog" class="drawer right-drawer" aria-labelledby="phone-heading">
@@ -1123,7 +1452,20 @@
         </details>
       </section>
       <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
-        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Expand AI models to add a key. For other services, choose an app below, follow its setup steps and test the connection.</p></div>
+        <nav class="os-subtabs connect-hub-tabs" aria-label="Connect hub">
+          <a class="os-subtab is-active" href="#connections" aria-current="page">Integrations</a>
+          <a class="os-subtab" href="#devices">Devices</a>
+          <a class="os-subtab" href="#voice">Voice</a>
+          <a class="os-subtab" href="#models">Models</a>
+        </nav>
+        <div class="page-heading"><h1 id="connections-heading">Integrations</h1><p>Connect AI models, messaging, stores, and custom webhooks. Filter below to check what's live.</p></div>
+        <div class="panel-tools" id="integrations-toolbar" style="margin-bottom:12px;align-items:center;flex-wrap:wrap">
+          <input id="integrations-search" type="search" maxlength="80" placeholder="Search integrations…" aria-label="Search integrations" style="max-width:240px">
+          <button type="button" class="primary compact-btn" data-conn-filter="all">All</button>
+          <button type="button" class="secondary compact-btn" data-conn-filter="connected">Connected</button>
+          <button type="button" class="secondary compact-btn" data-conn-filter="setup">Needs setup</button>
+          <span class="muted" id="integrations-summary" aria-live="polite"></span>
+        </div>
         <details class="connection-models" id="model-key-connections">
           <summary><span>AI models &amp; API keys</span><small>Choose a provider, create a key, then save and check access</small></summary>
           <div class="connection-models-body">
@@ -1173,6 +1515,12 @@
         </section>
       </section>
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
+        <nav class="os-subtabs connect-hub-tabs" aria-label="Connect hub">
+          <a class="os-subtab" href="#connections">Integrations</a>
+          <a class="os-subtab" href="#devices">Devices</a>
+          <a class="os-subtab is-active" href="#voice" aria-current="page">Voice</a>
+          <a class="os-subtab" href="#models">Models</a>
+        </nav>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Choose Oliver, Zeno, or Emily. Each uses a different speaker. Neural voices need internet access; previews show the engine used.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
         <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Test input locally without running a command. Wake word listens in the background when enabled. Mic off in Companion stops capture.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Enable wake word</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>

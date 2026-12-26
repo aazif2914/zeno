@@ -38,6 +38,21 @@ class ConfirmTokenTests(unittest.TestCase):
 
 
 class ReflectTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows process handle check")
+    def test_child_process_exit_is_detected(self):
+        import subprocess
+        import sys
+
+        with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            check = {"kind": "process_running", "pid": child.pid}
+            try:
+                self.assertTrue(reflect.check_one(check)["ok"])
+            finally:
+                child.communicate(b"done\n", timeout=30)
+            self.assertFalse(reflect.check_one(check)["ok"])
+
+
     def test_file_port_and_process_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             f = Path(directory) / "a.txt"

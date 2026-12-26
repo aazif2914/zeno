@@ -91,6 +91,14 @@ def _read_json(path: Path) -> dict:
         return {}
 
 
+@_mutates_settings
+def save_ollama_chat_model(name):
+    path = CONFIG_DIR / "config.json"
+    cfg = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    cfg["ollama_chat_model"] = name
+    _write_settings(cfg)
+
+
 def load_settings() -> dict:
     cfg = _read_json(CONFIG_DIR / "config.json")
     example = _read_json(CONFIG_DIR / "config.example.json")
@@ -170,6 +178,8 @@ def interaction_settings() -> dict:
             "learn_routines": block.get("learn_routines", False) is True,
             "early_speech": block.get("early_speech", True) is True,
             "prefer_ollama": block.get("prefer_ollama", False) is True,
+            "prefer_colab": block.get("prefer_colab", False) is True,
+            "local_web_search": block.get("local_web_search", True) is True,
             "adaptive_context": block.get("adaptive_context", True) is True,
             "strict_docs": block.get("strict_docs", False) is True,
             "sound_cues": block.get("sound_cues", False) is True,

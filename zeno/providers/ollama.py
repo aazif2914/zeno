@@ -14,16 +14,42 @@ KEEP_ALIVE = "20m"
 _preloading = threading.Lock()
 
 
+def selected_model():
+    from ..config import load_settings
+    return load_settings().get("ollama_chat_model") or MODEL
+
+
+def chat_models():
+    """Limit choices to installed completion models. Never pull a model here."""
+    with requests.Session() as session:
+        session.trust_env = False
+        tags = session.get(URL + "/api/tags", timeout=2, allow_redirects=False)
+        tags.raise_for_status()
+        choices = []
+        for item in tags.json().get("models", []):
+            name = item.get("name", "")
+            if not name or item.get("remote_host") or name.endswith(("-cloud", ":cloud")):
+                continue
+            info = session.post(URL + "/api/show", json={"model": name}, timeout=3, allow_redirects=False)
+            if info.status_code != 200:
+                continue
+            details = info.json()
+            if not details.get("remote_host") and "completion" in details.get("capabilities", []):
+                choices.append(name)
+        return choices
+
+
 def status() -> dict:
+    model = selected_model()
     try:
         with requests.Session() as session:
             session.trust_env = False
             response = session.get(URL + "/api/tags", timeout=1.5, allow_redirects=False)
             response.raise_for_status()
             models = [item.get("name") for item in response.json().get("models", [])]
-        return {"running": True, "installed": MODEL in models, "model": MODEL}
+        return {"running": True, "installed": model in models, "model": model}
     except (requests.RequestException, ValueError):
-        return {"running": False, "installed": False, "model": MODEL}
+        return {"running": False, "installed": False, "model": model}
 
 
 def preload_preferred() -> None:
@@ -37,11 +63,12 @@ def preload_preferred() -> None:
 
     def preload():
         try:
+            model = selected_model()
             if status()["installed"]:
                 with requests.Session() as session:
                     session.trust_env = False
                     session.post(URL + "/api/chat",
-                                 json={"model": MODEL, "messages": [], "stream": False, "think": False,
+                                 json={"model": model, "messages": [], "stream": False, "think": False,
                                        "keep_alive": KEEP_ALIVE, "options": {"num_ctx": CONTEXT_SIZE}},
                                  timeout=(1.5, 55), allow_redirects=False).raise_for_status()
         except requests.RequestException:
@@ -50,6 +77,63 @@ def preload_preferred() -> None:
             _preloading.release()
 
     threading.Thread(target=preload, name="zeno-ollama-preload", daemon=True).start()
+
+
+def vision_models() -> list[str]:
+    """Return installed local Ollama models that support screenshot/image input."""
+    known = ("moondream", "llava", "qwen2.5vl", "qwen2.5-vl", "llama3.2-vision", "bakllava", "minicpm-v")
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            tags = session.get(URL + "/api/tags", timeout=2, allow_redirects=False)
+            tags.raise_for_status()
+            found: list[str] = []
+            for item in tags.json().get("models", []):
+                name = str(item.get("name") or "")
+                if not name or item.get("remote_host") or name.endswith(("-cloud", ":cloud")):
+                    continue
+                low = name.lower()
+                is_vision = any(tag in low for tag in known)
+                if not is_vision:
+                    info = session.post(URL + "/api/show", json={"model": name}, timeout=3, allow_redirects=False)
+                    if info.status_code == 200:
+                        details = info.json()
+                        is_vision = not details.get("remote_host") and "vision" in (details.get("capabilities") or [])
+                if is_vision:
+                    found.append(name)
+            return found
+    except (requests.RequestException, ValueError):
+        return []
+
+
+def call_ollama_vision(prompt: str, image_b64: str, model: str | None = None) -> dict:
+    """Describe a screenshot locally via an installed Ollama vision model."""
+    chosen = model or (vision_models()[:1] or [""])[0]
+    if not chosen:
+        raise ProviderError("needs_model", "No local Ollama vision model installed (try: ollama pull moondream).")
+    payload = {
+        "model": chosen,
+        "messages": [{"role": "user", "content": prompt[:2400], "images": [image_b64]}],
+        "stream": False,
+        "think": False,
+        "keep_alive": KEEP_ALIVE,
+        "options": {"num_ctx": 2048, "num_predict": 220, "temperature": 0.1},
+    }
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            resp = session.post(URL + "/api/chat", json=payload, timeout=(2, request_timeout(45)), allow_redirects=False)
+            if resp.status_code == 404:
+                raise ProviderError("needs_model", f"Vision model {chosen} not installed.")
+            resp.raise_for_status()
+            text = ((resp.json() or {}).get("message") or {}).get("content", "").strip()
+            if not text:
+                raise ProviderError("bad_reply", f"{chosen}: empty vision reply")
+            return {"content": text, "model": chosen, "via": "ollama-vision"}
+    except requests.Timeout as error:
+        raise ProviderError("timeout", "Local vision model took too long.") from error
+    except requests.RequestException as error:
+        raise ProviderError("unavailable", "Local Ollama vision unavailable.") from error
 
 
 def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
@@ -73,7 +157,8 @@ def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
     ]
     brief = brief_voice or brief_text
     tokens = 96 if brief_voice else 128 if brief_text else 224
-    payload = {"model": MODEL, "messages": messages, "stream": True, "think": False,
+    model = selected_model()
+    payload = {"model": model, "messages": messages, "stream": True, "think": False,
                "keep_alive": KEEP_ALIVE,
                "options": {"num_ctx": CONTEXT_SIZE, "num_predict": tokens, "temperature": 0 if brief else .25}}
 
@@ -83,7 +168,7 @@ def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
             with session.post(URL + "/api/chat", json=payload,
                               stream=True, timeout=(1.5, request_timeout(35)), allow_redirects=False) as response:
                 if response.status_code == 404:
-                    raise ProviderError("needs_model", "Install the Ollama model with ollama pull " + MODEL)
+                    raise ProviderError("needs_model", "Install the Ollama model with ollama pull " + model)
                 response.raise_for_status()
                 for line in response.iter_lines(chunk_size=96):
                     request_timeout(35)
@@ -97,6 +182,6 @@ def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
                         raise ProviderError("truncated", "Local response reached its token limit.")
 
     try:
-        return collect_reply(generate(), MODEL, "ollama-local")
+        return collect_reply(generate(), model, "ollama-local")
     except requests.Timeout as error:
         raise ProviderError("timeout", "The local model took too long to answer.") from error

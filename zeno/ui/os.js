@@ -68,12 +68,12 @@
 
   /* ── Specialist Heads (3D Multi-Sphere Constellation) ────────────────── */
   const HEADS = [
-    { id: 'zeno',      agentId: 'operator',   name: 'ZENO',      role: 'Chief of Staff',    rgb: [61, 255, 154],  hex: '#3dff9a', cues: [], agentIds: ['operator', 'critic', 'evolver', 'guardian', 'memory'] },
-    { id: 'marketing', agentId: 'marketer',   name: 'MARKETING', role: 'Growth & Content',  rgb: [176, 141, 255], hex: '#b08dff', cues: ['market', 'instagram', 'reel', 'post', 'ad', 'brand', 'content', 'seo', 'campaign', 'copy'], agentIds: ['marketer', 'creator'] },
-    { id: 'trading',   agentId: 'trader',     name: 'TRADING',   role: 'Risk & Markets',    rgb: [255, 190, 107], hex: '#ffbe6b', cues: ['trade', 'stock', 'crypto', 'position', 'risk', 'journal', 'market', 'chart', 'profit', 'loss'], agentIds: ['trader'] },
-    { id: 'research',  agentId: 'researcher', name: 'RESEARCH',  role: 'Analyst & Intel',   rgb: [92, 200, 255],  hex: '#5cc8ff', cues: ['research', 'analyze', 'compare', 'competitor', 'study', 'data', 'report', 'inspect', 'brief'], agentIds: ['researcher', 'architect'] },
-    { id: 'sales',     agentId: 'sales',      name: 'SALES',     role: 'Leads & Outreach',  rgb: [255, 126, 168], hex: '#ff7ea8', cues: ['sale', 'lead', 'deal', 'client', 'quote', 'invoice', 'email', 'followup', 'customer', 'crm'], agentIds: ['sales'] },
-    { id: 'ops',       agentId: 'operator',   name: 'OPS & PA',  role: 'Calls & Workflows', rgb: [85, 234, 212],  hex: '#55ead4', cues: ['call', 'phone', 'flow', 'schedule', 'automate', 'reminder', 'ops', 'meeting', 'calendar'], agentIds: ['operator', 'builder', 'school'] },
+    { id: 'zeno',      agentId: 'operator',   name: 'ZENO',      role: 'Chief of Staff',    rgb: [44, 186, 212],  hex: '#2cbad4', cues: [], agentIds: ['operator', 'critic', 'evolver', 'guardian', 'memory'] },
+    { id: 'marketing', agentId: 'marketer',   name: 'MARKETING', role: 'Growth & Content',  rgb: [148, 120, 210], hex: '#9478d2', cues: ['market', 'instagram', 'reel', 'post', 'ad', 'brand', 'content', 'seo', 'campaign', 'copy'], agentIds: ['marketer', 'creator'] },
+    { id: 'trading',   agentId: 'trader',     name: 'TRADING',   role: 'Risk & Markets',    rgb: [212, 158, 92],  hex: '#d49e5c', cues: ['trade', 'stock', 'crypto', 'position', 'risk', 'journal', 'market', 'chart', 'profit', 'loss'], agentIds: ['trader'] },
+    { id: 'research',  agentId: 'researcher', name: 'RESEARCH',  role: 'Analyst & Intel',   rgb: [82, 168, 212],  hex: '#52a8d4', cues: ['research', 'analyze', 'compare', 'competitor', 'study', 'data', 'report', 'inspect', 'brief'], agentIds: ['researcher', 'architect'] },
+    { id: 'sales',     agentId: 'sales',      name: 'SALES',     role: 'Leads & Outreach',  rgb: [208, 112, 148], hex: '#d07094', cues: ['sale', 'lead', 'deal', 'client', 'quote', 'invoice', 'email', 'followup', 'customer', 'crm'], agentIds: ['sales'] },
+    { id: 'ops',       agentId: 'operator',   name: 'OPS & PA',  role: 'Calls & Workflows', rgb: [74, 188, 174],  hex: '#4abcae', cues: ['call', 'phone', 'flow', 'schedule', 'automate', 'reminder', 'ops', 'meeting', 'calendar'], agentIds: ['operator', 'builder', 'school'] },
   ];
   const DEPT_COLOR = {
     executive: '#3dff9a', central: '#3dff9a', growth: '#b08dff', content: '#c8a2ff',
@@ -314,124 +314,304 @@
       g.addColorStop(1, 'rgba(' + rgb + ',0)');
       ctx.fillStyle = g; ctx.fillRect(x-r,y-r,2*r,2*r);
     }
-    // The original golden-angle particle shell, graded by depth and illumination.
+    // Authentic ZenO silk-strata + meridian + stardust + precision dial engine (from presence.js)
+    const smallCPU = (navigator.hardwareConcurrency || 4) <= 4;
+    const segments = smallCPU ? 112 : 148;
+    const ringPath = Array.from({ length: segments + 1 }, (_, i) => {
+      const a = tau * i / segments;
+      return { a, cos: Math.cos(a), sin: Math.sin(a) };
+    });
+    const satPath = Array.from({ length: 65 }, (_, i) => {
+      const a = tau * i / 64;
+      return { a, cos: Math.cos(a), sin: Math.sin(a) };
+    });
     function cloud(count) {
       const golden = Math.PI * (3 - Math.sqrt(5));
-      return Array.from({length:count}, (_, i) => {
-        const y = 1 - 2 * (i + .5) / count, r = Math.sqrt(1 - y*y);
-        return {x:r*Math.cos(i*golden), y, z:r*Math.sin(i*golden),
-                sparkle:(i*137.513)%1, phase:i*golden};
+      return Array.from({ length: count }, (_, i) => {
+        const y = 1 - 2 * (i + .5) / count, r = Math.sqrt(1 - y * y);
+        const seed = ((i * 71) % 193) / 193;
+        return { x: r * Math.cos(i * golden), y, z: r * Math.sin(i * golden),
+                 seed, r: i % 5 === 0 ? .38 + .62 * seed : .88 + .22 * seed };
       });
     }
-    const core = cloud(3900), satellite = cloud(410);
-    const shades = new Map();
-    function palette(rgb) {
-      const key = rgb.join(',');
-      if (!shades.has(key)) {
-        const [r,g,b] = rgb;
-        const tint = (a,c,d) => 'rgb(' + [a,c,d].map(Math.round).join(',') + ')';
-        shades.set(key, [tint(r*.4,g*.55,b*.8), tint(r*.65,g*.88,b+42),
-          tint(r,g,b+15), tint(90+r*.65,108+g*.58,126+b*.69), tint(178+r*.3,213+g*.2,232+b*.15)]);
-      }
-      return shades.get(key);
+    const coreGrains = cloud(smallCPU ? 1400 : 2200);
+    const satGrains = cloud(180);
+    const grainBuckets = Array.from({ length: 8 }, () => []);
+    const bgStars = Array.from({ length: 240 }, (_, i) => ({
+      x: ((i * 137) % 311) / 311, y: ((i * 59) % 307) / 307,
+      phase: i * 2.3999632, size: .38 + ((i * 97) % 89) / 100
+    }));
+    const stateThemes = {
+      idle:     { edge: [44, 186, 212],  shade: [26, 78, 178],  accent: [126, 98, 198], speed: .28, twist: .09 },
+      ready:    { edge: [44, 186, 212],  shade: [26, 78, 178],  accent: [126, 98, 198], speed: .28, twist: .09 },
+      listening:{ edge: [56, 198, 170],  shade: [22, 118, 178], accent: [96, 148, 214], speed: .42, twist: .18 },
+      thinking: { edge: [138, 128, 216], shade: [62, 82, 186],  accent: [166, 120, 212],speed: .95, twist: .46 },
+      speaking: { edge: [76, 206, 224],  shade: [52, 98, 196],  accent: [136, 116, 210],speed: .54, twist: .24 },
+    };
+    const coreHighlight = [194, 232, 244];
+    const curEdge = [44, 186, 212], curShade = [26, 78, 178], curAccent = [126, 98, 198];
+    const cClamp = v => Math.max(0, Math.min(1, v));
+    const cRgba = (c, a) => 'rgba(' + c.map(Math.round).join(',') + ',' + cClamp(a) + ')';
+    const cArc = (r, start, len, c, a, lw) => {
+      ctx.beginPath(); ctx.arc(0, 0, r, start, start + len);
+      ctx.strokeStyle = cRgba(c, a); ctx.lineWidth = lw; ctx.stroke();
+    };
+    function bloom(x, y, r, color, alpha) {
+      const fill = ctx.createRadialGradient(x, y, 0, x, y, r);
+      fill.addColorStop(0, cRgba(color, alpha));
+      fill.addColorStop(.24, cRgba(color, alpha * .42));
+      fill.addColorStop(.58, cRgba(color, alpha * .11));
+      fill.addColorStop(1, cRgba(color, 0));
+      ctx.fillStyle = fill;
+      ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
     }
-    function drawSphere(pos, main, energy, state) {
-      const head = HEADS[pos.i], hover = hovered === pos.i;
-      const rgb = main && state === 'listening' ? [57,210,255] : head.rgb;
-      const tone = palette(rgb), R = pos.r*(main ? .97 + pulse*.04 : hover ? 1.11 : 1);
-      const phase = t*.78 + pos.i*1.7;
-      const ca = Math.cos(phase), sa = Math.sin(phase);
-      const tilt = .26*Math.sin(phase*.6) + (main ? leanY*.88 : 0);
-      const cb = Math.cos(tilt), sb = Math.sin(tilt);
-      const strength = main ? .115 + energy*.09 + pulse*.075 : .085;
-      ctx.save();
-      ctx.translate(pos.x,pos.y);
-      ctx.rotate(-.26 + (main ? leanX*.64 : 0));
-      const color = rgb.join(',');
-      glow(0,0,R*1.62,color,(main ? .21 : .32) + energy*.21);
-      glow(-R*.42,-R*.32,R*.95,color,.14);
-      glow(R*.38,R*.34,R*.92,main ? '55,114,183' : color,.18);
-      ctx.globalCompositeOperation = 'lighter';
-      const points = main ? core : satellite;
-      const quality = slowFrames >= 5 ? .66 : 1;
-      // Batch the particles by colour and opacity to avoid thousands of
-      // separate blend operations per frame on integrated graphics.
-      const batches = Array.from({length:20}, () => new Path2D());
-      // Subsample evenly around the sphere on slower GPUs.
-      for (let i=0; i<points.length; i++) {
-        if (quality < 1 && i%3 === 1) continue;
-        const p = points[i];
-        const x = p.x*ca - p.z*sa, z = p.x*sa + p.z*ca;
-        const y = p.y*cb - z*sb, depth = z*cb + p.y*sb;
-        const ridges = Math.sin(x*4.8 + phase*2.2 + y*3.3) * Math.cos(y*4.1 - depth*3.2 - phase);
-        const flow = Math.sin(5*y + 2*depth + phase*1.4 + Math.sin(3*x - phase));
-        const curl = Math.sin(11*y - 4*x + phase*3 + 1.7*flow);
-        const light = Math.max(0,.45 + .27*flow + .24*curl + .28*ridges);
-        const edge = Math.exp(-depth*depth*11);
-        const veil = p.sparkle < .12;
-        const swell = main ? energy*(state === 'speaking' ? .073 : -.024) + pulse*.032*curl : 0;
-        const d = R*(1 + strength*(ridges*.78 + flow*.67 + curl*.21) + swell +
-                    (veil ? .145*Math.sin(p.phase*7 + phase) : .018*Math.sin(p.phase*2)));
-        const px = x*d + .045*R*flow, py = y*d + .026*R*curl;
-        const lum = Math.min(1, (.21 + .44*light + .2*depth + .17*edge + p.sparkle*.25));
-        const size = Math.max(.55, Math.min(main ? 2.65 : 1.85, R*.018 + .44) *
-                    (.36 + .53*p.sparkle + .24*depth + .12*light));
-        const alpha = (.19 + lum*.78 + energy*.18)*(veil ? .58 : 1);
-        const batch = batches[Math.min(4,Math.floor(lum*4.55))*4 + Math.min(3, Math.floor(alpha*4))];
-        if (size > 1.45) {
-          batch.moveTo(px+size*.55,py); batch.arc(px,py,size*.55,0,tau);
-        } else batch.rect(px,py,size,size);
-      }
-      batches.forEach((path,index) => {
-        ctx.fillStyle = tone[Math.floor(index/4)];
-        ctx.globalAlpha = .15 + .26*(index%4);
-        ctx.fill(path);
+    function silkCorona(r, eCol, sCol, aCol, rot, energy, twistAmt, rows, pathArr) {
+      const strength = ctx.globalAlpha;
+      const tt = rot * 1.38;
+      const tint = ctx.createLinearGradient(-r * .8, -r * .68, r * .72, r * .86);
+      tint.addColorStop(0, cRgba(coreHighlight, .82));
+      tint.addColorStop(.20, cRgba(eCol, .92));
+      tint.addColorStop(.52, cRgba(sCol, .84));
+      tint.addColorStop(.78, cRgba(aCol, .84));
+      tint.addColorStop(1, cRgba(eCol, .90));
+      ctx.strokeStyle = tint;
+      const pxN = leanX * 1.4, pyN = leanY * 1.4;
+      const field = pathArr.map(({ a, cos, sin }) => {
+        const drift = .062 * Math.sin(3 * a + tt) + .042 * Math.sin(5 * a - tt * .68 + pyN * .2);
+        const ridge = Math.sin(a * 2 - tt * .66 + pxN * .25);
+        const crest = .044 * Math.cos(a * 7 + tt * 1.15) + .016 * Math.cos(a * 13 - tt);
+        return { cos, sin, drift, ridge, crest, phase: 4 * a + tt + drift * 6.5 };
       });
-      ctx.globalAlpha = 1;
-      // Soft, broken wisps follow the same field. No rigid outline.
-      if (main) {
-        for (let k=0; k<16; k++) {
-          const v = k/15 - .5;
-          ctx.beginPath();
-          for (let j=0; j<=80;j++) {
-            const x = j/40-1, f = Math.sqrt(Math.max(0,1-x*x));
-            const y = f*(v*1.39 + (.11+energy*.16)*Math.sin(x*5 + v*7 + phase*2) +
-                      .06*Math.cos(x*8 - phase - v*12));
-            const xx = x*(.9-v*v*.36);
-            if (!j) ctx.moveTo(xx*R,y*R); else ctx.lineTo(xx*R,y*R);
-          }
-          ctx.strokeStyle = tone[k%4 === 0 ? 3 : 2];
-          ctx.globalAlpha = .055 + energy*.05 + .032*Math.sin(k + phase);
-          ctx.lineWidth = .75; ctx.stroke();
+      for (let i = 0; i < rows; i++) {
+        const u = i / (rows - 1), k = u * 2 - 1;
+        const density = Math.pow(Math.abs(k), 3.6);
+        ctx.globalAlpha = strength * (.036 + .092 * density) * (1 + energy * .38);
+        ctx.lineWidth = r * (.0032 + .0026 * density);
+        ctx.beginPath();
+        for (let j = 0; j < field.length; j++) {
+          const f = field[j];
+          const fold = Math.sin(f.phase + k * 3.8 + f.ridge * 2.2 + twistAmt);
+          const d = .775 + .168 * k + f.drift * (1 - k * .5) + fold * (.076 + .042 * energy)
+            + f.crest * (.48 + energy * .7) + .068 * f.ridge * k + .018 * Math.sin(f.phase * 3 - k * 6);
+          if (!j) ctx.moveTo(r * f.cos * d, r * f.sin * d);
+          else ctx.lineTo(r * f.cos * d, r * f.sin * d);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        if (i % 6 === 0) {
+          ctx.globalAlpha = strength * .022;
+          ctx.lineWidth = r * .04;
+          ctx.stroke();
         }
       }
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < 3; i++) {
+        const a = tt * .38 + i * tau / 3;
+        bloom(Math.cos(a) * r * .78, Math.sin(a) * r * .78, r * .46, i === 1 ? sCol : eCol, strength * .22);
+      }
+    }
+    function silkMeridians(r, eCol, sCol, rot, energy, twistAmt, count, pathArr) {
+      const turn = rot * 1.32;
+      const pitch = .44 * Math.sin(turn * .68) + leanY * .45;
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const spec = ctx.createLinearGradient(-r, -r * .25, r, r * .38);
+      [eCol, coreHighlight, eCol, sCol, eCol, coreHighlight].forEach((c, i) => spec.addColorStop(i / 5, cRgba(c, .9)));
+      ctx.save();
+      ctx.rotate(-.44 + .16 * Math.sin(turn * .72) + leanX * .22);
+      ctx.strokeStyle = spec;
+      const amp = .25 + energy * .11 + twistAmt * .08;
+      for (let i = 0; i < count; i++) {
+        const v = i / (count - 1), angle = (v - .5) * Math.PI;
+        const y = Math.sin(angle), ring = Math.cos(angle);
+        const drift = turn + v * 5;
+        ctx.beginPath();
+        for (let j = 0; j < pathArr.length; j++) {
+          const { a, cos, sin } = pathArr[j];
+          const f = Math.sin(a * 2 + drift) + .41 * Math.sin(a * 3 - turn * 1.35 + v * 8);
+          const phi = angle + amp * ring * f + .058 * Math.sin(a * 5 + turn * 2 + y * 6) * ring;
+          const rad = (.91 + .055 * Math.cos(a * 3 - turn + v * 9) + .03 * Math.sin(a * 6 + drift)) * r;
+          const horiz = Math.cos(phi) * rad;
+          const px = cos * horiz, pz = sin * horiz;
+          const py = Math.sin(phi) * rad * cp + pz * sp;
+          if (!j) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        const ridge = Math.pow(.5 + .5 * Math.sin(29 * v + turn * 1.15), 6);
+        ctx.globalAlpha = (.062 + ridge * .28 + energy * .045) * (.44 + .56 * ring);
+        ctx.lineWidth = i % 9 === 0 ? 1.15 : .58;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    function stardustShell(r, eCol, rot, energy, grains, scaleAlpha) {
+      const yawCos = Math.cos(rot), yawSin = Math.sin(rot);
+      const pitch = .28 + Math.sin(rot * .7) * .2 + leanY * .32;
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      for (const b of grainBuckets) b.length = 0;
+      for (let i = 0; i < grains.length; i++) {
+        const g = grains[i];
+        const x = g.x * yawCos - g.z * yawSin;
+        const z = g.x * yawSin + g.z * yawCos;
+        const y = g.y * cp - z * sp, depth = z * cp + g.y * sp;
+        const ripple = Math.sin(4.2 * x + 3.5 * depth - rot * 1.8) * Math.cos(4.2 * y + rot * 2.4);
+        const dist = r * (g.r + ripple * (.048 + energy * .085));
+        const front = cClamp((depth + 1) * .5);
+        const shine = cClamp(front * .46 + g.seed * .28 + .12 * (ripple + 1));
+        const size = .28 + shine * .72 + (g.seed > .97 ? .65 : 0);
+        const lvl = Math.min(3, Math.floor(shine * 4));
+        grainBuckets[lvl + (g.seed > .76 ? 4 : 0)].push(x * dist, y * dist, size);
+      }
+      for (let j = 0; j < grainBuckets.length; j++) {
+        const pts = grainBuckets[j];
+        if (!pts.length) continue;
+        ctx.beginPath();
+        for (let k = 0; k < pts.length; k += 3) ctx.rect(pts[k], pts[k + 1], pts[k + 2], pts[k + 2]);
+        ctx.fillStyle = cRgba(j < 4 ? eCol : coreHighlight, (.06 + (j % 4) * .13 + energy * .08) * scaleAlpha);
+        ctx.fill();
+      }
+    }
+    function calibrationDial(r, eCol, rot, energy, state) {
+      ctx.save();
+      const dt = rot * .32;
+      for (let k = 0; k < 4; k++) {
+        const a = k * tau / 4;
+        cArc(r * 1.18, a - .56, 1.12, eCol, .16, .7);
+        cArc(r * 1.23, a + dt, .26, eCol, .42, 1.1);
+        cArc(r * 1.23, a + dt, .018, coreHighlight, .78, 2.8);
+      }
+      for (let i = 0; i < 180; i++) {
+        const a = i * tau / 180;
+        const peak = energy * (.45 + .55 * Math.cos(a * 14 - t * 6)) * 6;
+        const long = i % 15 === 0;
+        const len = long ? 7 : i % 3 === 0 ? 3.5 : 1.8;
+        ctx.fillStyle = cRgba(eCol, (long ? .52 : i % 3 === 0 ? .28 : .13) + peak * .035);
+        ctx.fillRect(-.5, r * 1.14, 1, len + peak);
+        ctx.rotate(tau / 180);
+      }
+      if (state === 'listening' || state === 'speaking') {
+        const dir = state === 'listening' ? -1 : 1;
+        const center = Math.PI * .5;
+        for (let i = 0; i < 25; i++) {
+          const off = (i - 12) / 12;
+          const a = center + off * .52;
+          const harm = .58 + .42 * Math.sin(t * 6.5 + i * .58);
+          const meter = (1 - off * off) * energy * harm * (.66 + .34 * Math.cos(i * .8 - t * dir * 8));
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r * 1.268, Math.sin(a) * r * 1.268);
+          const span = r * (1.275 + meter * .085);
+          ctx.lineTo(Math.cos(a) * span, Math.sin(a) * span);
+          ctx.strokeStyle = cRgba(eCol, .16 + meter * .55);
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+      }
+      if (state === 'thinking') {
+        for (let i = 0; i < 14; i++) cArc(r * 1.09, rot * 2.8 - i * .048, .048, coreHighlight, .48 - i * .034, 1.8);
+      }
+      ctx.restore();
+    }
+    function drawSatelliteOrb(pos, state) {
+      const head = HEADS[pos.i], hover = hovered === pos.i;
+      const eCol = head.rgb;
+      const sCol = [Math.round(eCol[0] * .45 + 22), Math.round(eCol[1] * .48 + 30), Math.round(eCol[2] * .62 + 54)];
+      const R = pos.r * (hover ? 1.10 : 1);
+      const rot = t * .68 + pos.i * 1.9;
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = hover ? .88 : .52;
+      bloom(0, 0, R * 1.55, eCol, .16);
+      const rim = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 1.08);
+      rim.addColorStop(0, cRgba(sCol, .03));
+      rim.addColorStop(.78, cRgba(eCol, .09));
+      rim.addColorStop(1, cRgba(eCol, 0));
+      ctx.fillStyle = rim;
+      ctx.fillRect(-R * 1.1, -R * 1.1, R * 2.2, R * 2.2);
+      silkCorona(R, eCol, sCol, eCol, rot, hover ? .15 : 0, .06, 12, satPath);
+      stardustShell(R, eCol, rot, 0, satGrains, .75);
+      cArc(R * 1.14, rot * .4, 1.0, eCol, hover ? .42 : .16, .8);
+      cArc(R * 1.14, rot * .4 + Math.PI, .75, eCol, hover ? .32 : .12, .7);
+      ctx.restore();
+    }
+    function drawHeroOrb(pos, energy, state) {
+      const head = HEADS[pos.i];
+      const theme = stateThemes[state] || stateThemes.idle;
+      const targetE = pos.i === 0 ? theme.edge : head.rgb;
+      const targetS = pos.i === 0 ? theme.shade : [head.rgb[0] * .4 + 18, head.rgb[1] * .42 + 26, head.rgb[2] * .62 + 62];
+      const targetA = pos.i === 0 ? theme.accent : head.rgb;
+      for (let i = 0; i < 3; i++) {
+        curEdge[i] += (targetE[i] - curEdge[i]) * .12;
+        curShade[i] += (targetS[i] - curShade[i]) * .12;
+        curAccent[i] += (targetA[i] - curAccent[i]) * .12;
+      }
+      const dir = state === 'listening' ? -1 : state === 'speaking' ? 1 : 0;
+      const baseR = pos.r * .98;
+      const r = baseR * (1 + energy * dir * .048 + .018 * Math.sin(t * 1.5) + pulse * .03);
+      const rot = t * (theme.speed * 2.2 + energy * .22);
+      const rows = slowFrames >= 5 ? 36 : (smallCPU ? 38 : 60);
+      const mCount = slowFrames >= 5 ? 34 : (smallCPU ? 38 : 58);
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.globalCompositeOperation = 'lighter';
+      calibrationDial(baseR, curEdge, rot, energy, state);
+      ctx.save();
+      ctx.translate(leanX * 14, leanY * 14);
+      bloom(0, 0, r * 1.55, curShade, .18);
+      const rim = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 1.08);
+      rim.addColorStop(0, cRgba(curShade, .025));
+      rim.addColorStop(.54, cRgba(curShade, .052));
+      rim.addColorStop(.84, cRgba(curEdge, .095));
+      rim.addColorStop(.90, cRgba(curEdge, .13));
+      rim.addColorStop(1, cRgba(curEdge, 0));
+      ctx.fillStyle = rim;
+      ctx.fillRect(-r * 1.1, -r * 1.1, r * 2.2, r * 2.2);
+      const light = rot * .52 - 2.2;
+      const lx = Math.cos(light) * r * .72 + leanX * 24;
+      const ly = Math.sin(light) * r * .72 + leanY * 24;
+      bloom(lx, ly, r * .62, curEdge, .30);
+      bloom(-lx, -ly, r * .78, curShade, .38);
+      bloom(0, 0, r * .46, curEdge, .07 + energy * .14);
+      ctx.globalAlpha = .92;
+      silkCorona(r, curEdge, curShade, curAccent, rot, energy, theme.twist, rows, ringPath);
+      silkMeridians(r, curEdge, curShade, rot, energy, theme.twist, mCount, ringPath);
+      ctx.save();
+      ctx.rotate(1.06 + .28 * Math.cos(rot * .84));
+      ctx.scale(-1, .74 + energy * .10);
+      ctx.globalAlpha = .46;
+      silkCorona(.82 * r, curEdge, curShade, curAccent, rot * .92, energy, theme.twist, Math.floor(rows * .7), ringPath);
+      ctx.restore();
+      stardustShell(r, curEdge, rot, energy, coreGrains, .92);
+      bloom(leanX * 28, leanY * 28, r * .44, curEdge, .09 + energy * .18);
+      ctx.restore();
       ctx.restore();
     }
     function constellation(e, state) {
       const main = positions[0];
       if (!main) return;
-      const rgb = HEADS[activeHeadIdx].rgb.join(',');
-      glow(main.x,main.y,main.r*2.42,rgb,.085+e*.04);
-      for (let i=0;i<230;i++) {
-        const x = (i*137.516 % 101)/101*w, y = ((i*i*31.8+i*9.2)%109)/109*h;
-        ctx.fillStyle = 'rgba(' + rgb + ',' + (.12+.1*Math.sin(t+i)) + ')';
-        ctx.fillRect(x+leanX*8,y+leanY*8,i%5 ? 1 : 2,1.2);
+      const colMain = curEdge.map(Math.round).join(',');
+      glow(main.x, main.y, main.r * 2.35, colMain, .05 + e * .03);
+      for (let i = 0; i < bgStars.length; i++) {
+        const s = bgStars[i];
+        const x = s.x * w + Math.sin(t * .18 + s.phase) * 3 + leanX * 7;
+        const y = s.y * h + Math.cos(t * .24 + s.phase) * 3 + leanY * 7;
+        ctx.fillStyle = cRgba(curEdge, .09 + .07 * Math.sin(s.phase + t * 1.1));
+        ctx.fillRect(x, y, s.size, s.size);
       }
       for (const p of positions.slice(1)) {
         const col = HEADS[p.i].rgb.join(','), near = p.i === hovered;
         const dx = p.x - main.x, dy = p.y - main.y;
-        const angle = Math.atan2(dy,dx);
-        const sx = main.x + Math.cos(angle)*main.r*1.2, sy = main.y + Math.sin(angle)*main.r*1.2;
-        const ex = p.x - Math.sign(dx)*p.r*1.2, ey = p.y;
-        const mid = (sx+ex)/2;
-        ctx.strokeStyle = 'rgba(' + col + ',' + (near ? .65 : .22) + ')'; ctx.lineWidth = near ? 1.3 : .85;
-        ctx.beginPath(); ctx.moveTo(sx,sy); ctx.bezierCurveTo(mid,sy,mid,ey,ex,ey); ctx.stroke();
-        const f = (t*.18 + p.i*.347)%1, u = 1-f;
-        const px = u**3*sx + 3*u*f*mid + f**3*ex, py = sy + (ey-sy)*f*f*(3-2*f);
-        glow(px,py,6,col,.45); ctx.fillStyle = HEADS[p.i].hex; ctx.fillRect(px-1,py-1,2,2);
-        drawSphere(p,false,0,state);
+        const angle = Math.atan2(dy, dx);
+        const sx = main.x + Math.cos(angle) * main.r * 1.24, sy = main.y + Math.sin(angle) * main.r * 1.24;
+        const ex = p.x - Math.sign(dx) * p.r * 1.16, ey = p.y;
+        const mid = (sx + ex) / 2;
+        ctx.strokeStyle = 'rgba(' + col + ',' + (near ? .52 : .18) + ')'; ctx.lineWidth = near ? 1.1 : .75;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.bezierCurveTo(mid, sy, mid, ey, ex, ey); ctx.stroke();
+        const f = (t * .16 + p.i * .347) % 1, u = 1 - f;
+        const px = u ** 3 * sx + 3 * u * f * mid + f ** 3 * ex, py = sy + (ey - sy) * f * f * (3 - 2 * f);
+        glow(px, py, 5, col, .36); ctx.fillStyle = HEADS[p.i].hex; ctx.fillRect(px - 1, py - 1, 2, 2);
+        drawSatelliteOrb(p, state);
       }
-      drawSphere(main,true,e,state);
+      drawHeroOrb(main, e, state);
     }
 
     const eqWeights = [0.36, 0.64, 0.88, 1.0, 0.88, 0.64, 0.36];
@@ -2059,7 +2239,226 @@
     });
     return row;
   }
+  async function loadLocalModels() {
+    const menu = $('lm-model'), note = $('lm-note');
+    $('lm-save').disabled = $('lm-refresh').disabled = true;
+    menu.replaceChildren();
+    note.textContent = 'Checking Ollama on this computer…';
+    try {
+      const {models = [], selected} = await api('/api/local-models');
+      menu.replaceChildren(...models.map(name => new Option(name,name)));
+      if (models.includes(selected)) menu.value = selected;
+      $('lm-save').disabled = !models.length;
+      note.textContent = !models.length ? 'No compatible chat models found. Install one in Ollama, then refresh.'
+        : models.includes(selected) ? 'Selected · ' + selected : 'Choose a replacement for ' + selected;
+    } catch (err) { note.textContent = err.message; }
+    finally { $('lm-refresh').disabled = false; }
+  }
+  $('lm-refresh').onclick = loadLocalModels;
+  $('lm-save').onclick = async () => {
+    $('lm-save').disabled = true;
+    try {
+      const data = await api('/api/local-models',{model:$('lm-model').value});
+      $('lm-note').textContent = 'Saved for local chat · ' + data.selected;
+    } catch (err) { $('lm-note').textContent = err.message; }
+    finally { $('lm-save').disabled = false; }
+  };
+
+  $('gpu-export').onclick = () => {
+    const task = $('gpu-task').value.trim();
+    if (!task) { $('gpu-note').textContent = 'Enter a task first.'; return; }
+    // Treat the prompt strictly as data, including notebook magic and multiline input.
+    const bytes = new TextEncoder().encode(task);
+    const encoded = btoa(String.fromCharCode(...bytes));
+    const cell = source => ({cell_type:'code',metadata:{},execution_count:null,outputs:[],source});
+    const notebook = {
+      nbformat:4, nbformat_minor:4,
+      metadata:{accelerator:'GPU',kernelspec:{name:'python3',display_name:'Python 3'}},
+      cells:[
+        {cell_type:'markdown',metadata:{},source:'## Zeno · Interactive GPU task\nChoose a GPU runtime (T4 if available). The task text is embedded in this file. The model downloads from Hugging Face. No account keys are required. Review the answer before saving.'},
+        cell("import torch, base64\nif not torch.cuda.is_available():\n    raise RuntimeError('Choose a GPU runtime in Colab or try again later.')\nprint(torch.cuda.get_device_name(0))\ntask = base64.b64decode('" + encoded + "').decode('utf-8')\nprint(task)"),
+        cell("from transformers import AutoTokenizer, AutoModelForCausalLM\nmodel_id = 'Qwen/Qwen2.5-1.5B-Instruct'\ntok = AutoTokenizer.from_pretrained(model_id)\nmodel = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float16, use_safetensors=True).to('cuda').eval()"),
+        cell("prompt = tok.apply_chat_template([dict(role='user', content=task)], tokenize=False, add_generation_prompt=True)\ninputs = tok(prompt, return_tensors='pt').to('cuda')\nwith torch.inference_mode():\n    output = model.generate(**inputs, max_new_tokens=768, do_sample=False)\nanswer = tok.decode(output[0, inputs.input_ids.shape[1]:], skip_special_tokens=True)\nprint(answer)"),
+        cell("from pathlib import Path\nfrom google.colab import files\nPath('zeno-result.txt').write_text(answer, encoding='utf-8')\nfiles.download('zeno-result.txt')")
+      ]
+    };
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(notebook)],{type:'application/x-ipynb+json'}));
+    link.download = 'Zeno-GPU.ipynb';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),30000);
+    $('gpu-note').textContent = 'Notebook prepared locally. Upload it only if you want to share this task with Colab.';
+  };
+  $('gpu-import').onchange = async event => {
+    const file = event.target.files[0], output = $('gpu-output');
+    output.hidden = true;
+    output.textContent = '';
+    if (!file) return;
+    try {
+      if (file.size > 256000 || !/\.txt$/i.test(file.name)) throw new Error('Choose a .txt result under 256 KB.');
+      output.textContent = await file.text();
+      output.hidden = false;
+      $('gpu-note').textContent = 'Local preview only. No commands were run.';
+    } catch (err) { $('gpu-note').textContent = err.message; }
+  };
+
+  /* ── Live Google Colab GPU Server Bridge (OpenAI-compatible /v1) ──── */
+  if ($('colab-preset')) $('colab-preset').addEventListener('change', () => {
+    if ($('colab-model')) $('colab-model').value = $('colab-preset').value;
+  });
+  if ($('colab-prefer')) $('colab-prefer').addEventListener('change', async () => {
+    const on = Boolean($('colab-prefer').checked);
+    try {
+      await api('/api/system-console/settings', { prefer_colab: on });
+      toast(on ? 'Colab GPU set as primary provider.' : 'Colab GPU switched back to fallback.');
+    } catch (err) { $('colab-prefer').checked = !on; toast(err.message); }
+  });
+  if ($('local-web-toggle')) $('local-web-toggle').addEventListener('change', async () => {
+    const on = Boolean($('local-web-toggle').checked);
+    try {
+      await api('/api/system-console/settings', { local_web_search: on });
+      toast(on ? 'Live web context ON for local & Colab models.' : 'Live web context OFF for local & Colab models.');
+    } catch (err) { $('local-web-toggle').checked = !on; toast(err.message); }
+  });
+  if ($('colab-server-download')) $('colab-server-download').onclick = () => {
+    const chosenModel = ($('colab-preset')?.value || $('colab-model')?.value || 'qwen2.5:7b-instruct').replace(/[^a-zA-Z0-9._:-]/g, '') || 'qwen2.5:7b-instruct';
+    const cell = source => ({cell_type:'code',metadata:{},execution_count:null,outputs:[],source});
+    const nb = {
+      nbformat:4, nbformat_minor:4,
+      metadata:{accelerator:'GPU',kernelspec:{name:'python3',display_name:'Python 3'}},
+      cells:[
+        {cell_type:'markdown',metadata:{},source:[
+          '## ZenO · Live Google Colab GPU Server\n',
+          'Connect your laptop directly to this Colab GPU using an **OpenAI-compatible `/v1` endpoint**.\n',
+          '1. Go to **Runtime → Change runtime type → T4 GPU** (or better).\n',
+          '2. Run all cells below.\n',
+          '3. Copy the printed **Colab Tunnel URL**, **Model**, and **API Key** into **ZenO → Voice & Keys → AI Keys → Connect Laptop to Google Colab**.\n',
+          'Note: Free Colab sessions disconnect when idle. Stop this cell whenever you are done.'
+        ]},
+        cell([
+          'import torch\n',
+          'if not torch.cuda.is_available():\n',
+          '    raise RuntimeError("Select Runtime → Change runtime type → GPU first.")\n',
+          'print("GPU ready:", torch.cuda.get_device_name(0))'
+        ]),
+        cell([
+          '# Install Ollama + Cloudflare quick tunnel (no ngrok account needed)\n',
+          '!apt-get -qq update && apt-get -qq install -y curl zstd pciutils > /dev/null\n',
+          '!curl -fsSL https://ollama.com/install.sh | sh > /dev/null\n',
+          '!wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared\n',
+          'print("Ollama & cloudflared installed.")'
+        ]),
+        cell([
+          'import os, re, secrets, subprocess, time, urllib.request\n',
+          'MODEL = "' + chosenModel + '"  # Change to any Ollama model if desired\n',
+          'API_KEY = "zeno-colab-" + secrets.token_hex(12)\n',
+          'env = os.environ.copy()\n',
+          'env["OLLAMA_HOST"] = "127.0.0.1:11434"\n',
+          'env["OLLAMA_ORIGINS"] = "*"\n',
+          'ollama_proc = subprocess.Popen(["ollama", "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
+          'for _ in range(30):\n',
+          '    try:\n',
+          '        urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2)\n',
+          '        break\n',
+          '    except Exception:\n',
+          '        time.sleep(1)\n',
+          'print(f"Pulling {MODEL} (first run takes ~1-2 min)...")\n',
+          'subprocess.run(["ollama", "pull", MODEL], check=True)\n',
+          '# Start a lightweight bearer-token proxy in front of Ollama /v1\n',
+          'proxy_code = f"""\n',
+          'import http.server, urllib.request, os\n',
+          'TOKEN = {API_KEY!r}\n',
+          'class H(http.server.BaseHTTPRequestHandler):\n',
+          '    def _fwd(self):\n',
+          '        if self.headers.get("Authorization") != f"Bearer {{TOKEN}}":\n',
+          '            self.send_response(401); self.end_headers(); self.wfile.write(b"{{\\"error\\":\\"unauthorized\\"}}"); return\n',
+          '        n = int(self.headers.get("Content-Length") or 0)\n',
+          '        body = self.rfile.read(n) if n else None\n',
+          '        req = urllib.request.Request("http://127.0.0.1:11434" + self.path, data=body, method=self.command,\n',
+          '            headers={{"Content-Type": self.headers.get("Content-Type", "application/json")}})\n',
+          '        try:\n',
+          '            with urllib.request.urlopen(req, timeout=180) as r:\n',
+          '                out = r.read()\n',
+          '                self.send_response(r.status); self.send_header("Content-Type", r.headers.get("Content-Type", "application/json")); self.end_headers(); self.wfile.write(out)\n',
+          '        except urllib.error.HTTPError as e:\n',
+          '            out = e.read(); self.send_response(e.code); self.end_headers(); self.wfile.write(out)\n',
+          '    def do_GET(self): self._fwd()\n',
+          '    def do_POST(self): self._fwd()\n',
+          '    def log_message(self, *a): pass\n',
+          'http.server.ThreadingHTTPServer(("127.0.0.1", 11435), H).serve_forever()\n',
+          '"""\n',
+          'open("/tmp/zeno_proxy.py", "w").write(proxy_code)\n',
+          'proxy_proc = subprocess.Popen(["python3", "/tmp/zeno_proxy.py"])\n',
+          'cf_log = open("/tmp/cf.log", "w+")\n',
+          'cf_proc = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:11435", "--no-autoupdate"], stdout=cf_log, stderr=subprocess.STDOUT)\n',
+          'url = None\n',
+          'for _ in range(45):\n',
+          '    time.sleep(1)\n',
+          '    text = open("/tmp/cf.log").read()\n',
+          '    m = re.search(r"https://[a-z0-9-]+\\.trycloudflare\\.com", text)\n',
+          '    if m: url = m.group(0) + "/v1"; break\n',
+          'if not url:\n',
+          '    raise RuntimeError("Could not get Cloudflare tunnel URL. Check /tmp/cf.log")\n',
+          'print("="*58)\n',
+          'print("COPY THESE INTO ZENO (Voice & Keys -> AI Keys -> Colab):")\n',
+          'print("  Colab Tunnel URL :", url)\n',
+          'print("  Model            :", MODEL)\n',
+          'print("  API Key          :", API_KEY)\n',
+          'print("="*58)\n',
+          'print("Keep this cell running while using ZenO with Colab.")\n',
+          'while True: time.sleep(60)'
+        ])
+      ]
+    };
+    const blob = new Blob([JSON.stringify(nb, null, 2)], {type:'application/x-ipynb+json'});
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'ZenO_Colab_GPU_Server.ipynb';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+    if ($('colab-status')) $('colab-status').textContent = 'Downloaded ZenO_Colab_GPU_Server.ipynb — upload it to Colab and run all cells.';
+  };
+  if ($('colab-connect-form')) $('colab-connect-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const url = ($('colab-url')?.value || '').trim().replace(/\/+$/, '');
+    const model = ($('colab-model')?.value || '').trim() || 'qwen2.5:7b-instruct';
+    const key = ($('colab-key')?.value || '').trim();
+    const status = $('colab-status'), chip = $('colab-chip');
+    if (!url || !/^https?:\/\//i.test(url)) { if (status) status.textContent = 'Paste the https://...trycloudflare.com/v1 URL from Colab.'; return; }
+    if (status) status.textContent = 'Saving and checking Colab connection…';
+    if ($('colab-connect-btn')) $('colab-connect-btn').disabled = true;
+    try {
+      const payload = { provider: 'custom', base_url: url, model };
+      if (key) payload.key = key;
+      await api('/api/keys', payload);
+      const check = await api('/api/keys/test?provider=custom&scope=models', undefined, 30000);
+      const ok = Boolean(check.ok);
+      if (chip) { chip.textContent = ok ? 'Connected' : 'Saved · Check URL'; chip.classList.toggle('is-warn', !ok); }
+      if (status) status.textContent = ok ? `Connected to Colab GPU (${model}).` : (check.report || 'Endpoint saved, but check failed. Confirm the Colab cell is still running.');
+      if ($('colab-key')) $('colab-key').value = '';
+      toast(ok ? 'Laptop connected to Google Colab GPU!' : 'Colab settings saved.');
+      loadKeys();
+    } catch (err) {
+      if (chip) { chip.textContent = 'Error'; chip.classList.add('is-warn'); }
+      if (status) status.textContent = err.message;
+    } finally {
+      if ($('colab-connect-btn')) $('colab-connect-btn').disabled = false;
+    }
+  });
+  if ($('colab-disconnect')) $('colab-disconnect').onclick = async () => {
+    try {
+      await api('/api/keys', { provider: 'custom', base_url: '', model: '', key: '' });
+      if ($('colab-url')) $('colab-url').value = '';
+      if ($('colab-key')) $('colab-key').value = '';
+      if ($('colab-chip')) { $('colab-chip').textContent = 'Not connected'; $('colab-chip').classList.remove('is-warn'); }
+      if ($('colab-status')) $('colab-status').textContent = 'Disconnected Colab GPU endpoint.';
+      toast('Colab disconnected.');
+      loadKeys();
+    } catch (err) { if ($('colab-status')) $('colab-status').textContent = err.message; }
+  };
+
   async function loadKeys() {
+    loadLocalModels();
     const box = $('os-keys-list');
     const [kd, sc] = await Promise.allSettled([api('/api/keys'), api('/api/system-console')]);
     const settings = sc.value?.interaction;
@@ -2069,7 +2468,18 @@
       const active = !c.disabled && (c.dataset.infMode === 'hybrid') === Boolean(settings?.prefer_ollama);
       c.classList.toggle('is-selected', active); c.setAttribute('aria-pressed', String(active));
     });
+    if ($('colab-prefer')) $('colab-prefer').checked = Boolean(settings?.prefer_colab);
+    if ($('local-web-toggle')) $('local-web-toggle').checked = settings ? Boolean(settings.local_web_search !== false) : true;
     if (kd.status !== 'fulfilled') { box.textContent = 'Could not load keys. Reopen this tab to retry.'; return; }
+    const custom = kd.value.custom || {};
+    if ($('colab-url') && !$('colab-url').value && custom.base_url) $('colab-url').value = custom.base_url;
+    if ($('colab-model') && custom.model) $('colab-model').value = custom.model;
+    if ($('colab-preset') && custom.model && Array.from($('colab-preset').options).some(o => o.value === custom.model)) $('colab-preset').value = custom.model;
+    if ($('colab-chip')) {
+      const hasColab = Boolean(custom.base_url && kd.value.status?.custom);
+      $('colab-chip').textContent = hasColab ? 'Configured' : 'Not connected';
+      $('colab-chip').classList.toggle('is-warn', !hasColab);
+    }
     box.replaceChildren(...Object.entries(kd.value.status || {}).filter(([id]) => id !== 'meta')
       .map(([id, masked]) => providerRow(id, masked, kd.value.custom)));
   }

@@ -222,19 +222,39 @@ def describe_screen(question: str = "Describe anything important or actionable v
     png = grab_png()
     ocr = ocr_text(png)
     _last_capture.update(hash=screen_hash(png), at=time.time(), ocr=ocr)
-    from .config import companion_settings
+    from .config import companion_settings, custom_endpoint, interaction_settings
 
-    if not companion_settings()["cloud_vision"]:
-        return {"text": (f"Screen text:\n{ocr[:4000]}" if ocr else
-                         "Local OCR did not find readable text. Cloud screen analysis is off."),
-                "via": "ocr" if ocr else "abstain", "ocr": ocr,
-                "sources": [{"text": ocr, "source": "screen-ocr"}] if ocr else []}
     b64 = base64.b64encode(_vision_png(png)).decode()
     prompt = (
         f"{question} Answer ONLY from what is visibly on screen. "
         "If text is illegible or absent, say so. Quote visible text where relevant."
     )
+    if not companion_settings()["cloud_vision"]:
+        # Local Ollama vision stays 100% on 127.0.0.1:11434 — safe even with cloud_vision off!
+        try:
+            from .providers.ollama import call_ollama_vision
+            lv = call_ollama_vision(prompt, b64)
+            if lv.get("content"):
+                return {"text": lv["content"], "via": lv.get("via", "ollama-vision"), "ocr": ocr,
+                        "sources": [{"text": ocr[:2000] or lv["content"][:2000], "source": "screen-local"}]}
+        except ProviderError:
+            pass
+        return {"text": (f"Screen text:\n{ocr[:4000]}" if ocr else
+                         "Local OCR did not find readable text. Cloud screen analysis is off."),
+                "via": "ocr" if ocr else "abstain", "ocr": ocr,
+                "sources": [{"text": ocr, "source": "screen-ocr"}] if ocr else []}
     errors = []
+    # 0) User-preferred Colab GPU vision endpoint (e.g. qwen2.5vl:7b on Colab T4)
+    if interaction_settings().get("prefer_colab") and resolve_key("custom"):
+        ep = custom_endpoint()
+        if ep.get("base_url") and ep.get("model"):
+            try:
+                res = call_direct("custom", prompt, None, image_b64=b64)
+                if res.get("content"):
+                    return {"text": res["content"], "via": res.get("via", "direct-custom"), "ocr": ocr,
+                            "sources": [{"text": ocr[:2000] or res["content"][:2000], "source": "screen-colab"}]}
+            except ProviderError as e:
+                errors.append(f"colab: {e}")
     # 1) keyless service vision
     no_image_markers = ("no_image", "no image is attached", "no screenshot is attached",
                         "i don't see an image", "i cannot see any image")
@@ -260,6 +280,15 @@ def describe_screen(question: str = "Describe anything important or actionable v
                                            "source": "screen"}]}
             except ProviderError as e:
                 errors.append(f"{p}: {e}")
+    # 2.5) Local Ollama vision model (e.g. moondream / qwen2.5vl:3b) if installed
+    try:
+        from .providers.ollama import call_ollama_vision
+        lv = call_ollama_vision(prompt, b64)
+        if lv.get("content"):
+            return {"text": lv["content"], "via": lv.get("via", "ollama-vision"), "ocr": ocr,
+                    "sources": [{"text": ocr[:2000] or lv["content"][:2000], "source": "screen-local"}]}
+    except ProviderError as e:
+        errors.append(f"ollama-vision: {e}")
     # 3) OCR-only grounded mode
     if ocr:
         return {"text": f"I can read this text on screen, Boss:\n{ocr[:4000]}",

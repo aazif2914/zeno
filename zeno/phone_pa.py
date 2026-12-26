@@ -303,6 +303,10 @@ def handle_call_turn(
     reply = ""
     if triage.get("rule") == "spam":
         reply = "Thanks, we're not interested right now. Have a good day."
+    elif re.search(r"(?i)\bwho\s+(?:built|created|made|designed|engineered|coded)\s+(?:you|zeno)\b", text):
+        from .persona import CREATOR_STORY_SHORT
+
+        reply = CREATOR_STORY_SHORT
     elif end_call:
         owner = (settings.get("owner_name") or "the owner").strip()
         reply = f"Got everything noted — I'll pass this to {owner} shortly. Take care."

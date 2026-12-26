@@ -377,6 +377,14 @@ def make_handler(brain):
             if u.path == "/api/status":
                 return self._json({"facts": m.fact_count(), "knowledge": m.knowledge_count(),
                                    "pending_approvals": len(m.pending_approvals()), "watchers": m.list_watchers()})
+            if u.path == "/api/local-models":
+                if not self._require_token():
+                    return
+                from .providers.ollama import chat_models, selected_model
+                try:
+                    return self._json({"models": chat_models(), "selected": selected_model()})
+                except (OSError, ValueError):
+                    return self._json({"error": "Start Ollama on this PC and refresh."}, 503)
             if u.path == "/api/keys":
                 ep = custom_endpoint()
                 return self._json({"status": key_status(), "providers": list(PROVIDER_NAMES),
@@ -1671,6 +1679,17 @@ def make_handler(brain):
             if path == "/api/connect/call":
                 sent = connect_gateway.companion.ring()
                 return self._json({"ok": True} if sent else {"error": "Connect the authorized phone first."}, 200 if sent else 409)
+            if path == "/api/local-models":
+                from .providers.ollama import chat_models
+                from .config import save_ollama_chat_model
+                try:
+                    model = body.get("model")
+                    if model not in chat_models():
+                        return self._json({"error": "Choose an installed local chat model."}, 400)
+                    save_ollama_chat_model(model)
+                    return self._json({"selected": model})
+                except (OSError, ValueError):
+                    return self._json({"error": "Check Ollama and your config file, then retry."}, 503)
             if path == "/api/connect/intro":
                 intro_seen.parent.mkdir(parents=True, exist_ok=True)
                 intro_seen.touch()

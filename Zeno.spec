@@ -47,6 +47,7 @@ datas = [
     ("config/config.example.json", "config"),
     ("config/persona.md", "config"),
     ("config/voices.example.json", "config"),
+    ("deploy/ZenO_Colab_GPU_Server.ipynb", "deploy"),
     ("zeno/sapi_synth.ps1", "zeno"),
     ("zeno/sapi_worker.ps1", "zeno"),
     ("zeno/sapi_reco.ps1", "zeno"),

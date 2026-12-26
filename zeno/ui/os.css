@@ -244,7 +244,7 @@ body[data-state="speaking"] .cmd-level-wrap span{background:rgba(61,255,154,.85)
 .wr-sidebar{display:flex;flex-direction:column;border-right:1px solid var(--line);background:rgba(8,12,16,.88);padding:16px 12px;gap:12px;min-height:0}
 .wr-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
 .wr-side-head h2{font:700 16px/1.1 var(--sans)}
-.wr-side-head small{font:500 11px/1.2 var(--mono)}
+.wr-side-head small{font:500 10.5px/1.2 var(--mono);white-space:nowrap}
 .wr-thread-list{flex:1;overflow-y:auto;display:grid;gap:5px;align-content:start}
 .wr-thread-item{
   width:100%;padding:10px 11px;border-radius:11px;border:1px solid transparent;background:transparent;
@@ -534,8 +534,10 @@ body[data-state="speaking"] .cmd-level-wrap span{background:rgba(61,255,154,.85)
   position:fixed;top:18px;right:20px;display:flex;align-items:center;gap:12px;
   padding:11px 18px;border-radius:999px;background:#101820;border:1px solid rgba(61,255,154,.45);
   color:var(--ink);font:550 13px/1 var(--sans);box-shadow:0 16px 40px rgba(0,0,0,.7);z-index:60;
-  animation:pop-in .18s var(--ease)
+  animation:pop-in .18s var(--ease);transition:right .2s var(--ease)
 }
+body:not(.stream-collapsed)[data-room=command] .os-toast{top:98px;right:342px}
+body.stream-collapsed[data-room=command] .os-toast{top:88px;right:24px}
 .os-toast-undo{border:0;background:var(--accent-dim);color:var(--accent);padding:5px 10px;border-radius:999px;font:650 11.5px/1 var(--mono)}
 .os-toast-undo:hover{background:var(--accent);color:#04150c}
 
@@ -550,7 +552,7 @@ body[data-state="speaking"] .cmd-level-wrap span{background:rgba(61,255,154,.85)
   .os-nav,.os-dock-foot{display:flex;align-items:center;margin:0;padding:0;border:0;gap:4px}
   .wr-shell,.os-grid-2,.os-row-2{grid-template-columns:1fr}
   .wr-sidebar{border-right:0;border-bottom:1px solid var(--line);max-height:160px}
-
+  
   .os-nav-btn{white-space:nowrap;width:auto;flex:none}.os-dock{min-width:0;overflow-y:hidden}.os-brand{flex:none}.cmd-grid{grid-template-columns:minmax(0,1fr) 260px}
 }
 
@@ -743,17 +745,20 @@ button:disabled{cursor:not-allowed;opacity:.5}
 
 /* Home uses the full stage. Keep the full dock in the tools. */
 @media(min-width:1061px){
-  body[data-room=command] .os-shell{grid-template-columns:94px minmax(0,1fr)}
-  body[data-room=command] .os-dock{padding:20px 9px;gap:18px}
-  body[data-room=command] .os-dock :is(.os-boss-card,.os-brand-sub,.os-brand-tag,.os-status-chip){display:none}
-  body[data-room=command] .os-brand{padding:5px 0 12px;justify-content:center;gap:6px}
+  body[data-room=command] .os-shell{grid-template-columns:104px minmax(0,1fr)}
+  body[data-room=command] .os-dock{padding:14px 8px 16px;gap:10px}
+  body[data-room=command] .os-dock :is(.os-boss-card,.os-brand-sub,.os-status-chip){display:none}
+  body[data-room=command] .os-brand{padding:2px 0 8px;flex-direction:column;align-items:center;gap:4px}
   body[data-room=command] .os-brand-dot{width:7px;height:7px}
-  body[data-room=command] .os-brand-name{font-size:13px;letter-spacing:.14em}
-  body[data-room=command] .os-nav-btn{position:relative;display:flex;flex-direction:column;justify-content:center;gap:7px;min-height:60px;font-size:11px;padding:5px 0}
-  body[data-room=command] .os-nav-btn svg{width:19px;height:19px}
-  body[data-room=command] .os-badge{position:absolute;top:2px;right:5px;min-width:15px;height:15px;font-size:9px;padding:0 3px}
+  body[data-room=command] .os-brand-name{font-size:12.5px;letter-spacing:.14em}
+  body[data-room=command] .os-brand-tag{margin:0;font-size:8.5px;padding:2px 6px}
+  body[data-room=command] .os-nav{gap:2px}
+  body[data-room=command] .os-nav-btn{position:relative;display:flex;flex-direction:column;justify-content:center;gap:5px;min-height:50px;font-size:10px;line-height:1.15;padding:4px 2px;text-align:center;white-space:nowrap}
+  body[data-room=command] .os-nav-btn svg{width:17px;height:17px}
+  body[data-room=command] .os-dock-foot{gap:2px;padding-top:8px}
+  body[data-room=command] .os-badge{position:absolute;top:2px;right:6px;min-width:15px;height:15px;font-size:9px;padding:0 3px}
 }
-#room-command{background:radial-gradient(ellipse 72% 80% at 50% 48%,#07161966,transparent),#020507}
+#room-command{background:radial-gradient(ellipse 68% 76% at 50% 48%,#07182880,transparent),#020508}
 .cmd-stage{padding:22px clamp(20px,3.2vw,58px) 20px;grid-template-rows:auto minmax(360px,1fr) auto;min-height:565px;gap:8px}
 .cmd-grid{min-height:565px}
 .cmd-top{align-items:center;gap:18px}
@@ -888,6 +893,9 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .zc-steps h2{font-size:17px}
 #zc-file img{display:block;max-width:100%;height:auto;margin:12px auto}
 #zc-hash{display:block;overflow-wrap:anywhere;margin:0 0 12px;font-size:12px}
-#zc-ip{background:#0c141c;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px;max-width:100%}
+#lm-model,#zc-ip{background:#0c141c;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px;max-width:100%}
 #zc-list{margin:16px 0 24px}
 #zc-code input{width:100%}
+.colab-divider{border:0;border-top:1px solid var(--line);margin:18px 0}
+.colab-live-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.colab-live-head h3{font:650 14.5px/1.2 var(--sans)}

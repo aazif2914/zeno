@@ -60,13 +60,13 @@ _service_cooldown: dict[str, float] = {}
 
 
 def route_status() -> dict:
-    from .ollama import MODEL
+    from .ollama import selected_model
     cfg = load_settings()
     prefs = interaction_settings()
     configured = [name for name in DIRECT_ORDER if resolve_key(name)]
     models = {key: _model_label(_direct_model(key)) for key in configured}
     desktop = _model_label(cfg.get("default_model") or "muse-ember-1.1-free")
-    models.update({"opencode-desktop": desktop, "ollama-local": MODEL,
+    models.update({"opencode-desktop": desktop, "ollama-local": selected_model(),
                    "opencode-local": ", ".join(_model_label(m) for m in (cfg.get("free_models") or [desktop]))})
     with _route_lock:
         now = time.monotonic()
@@ -179,15 +179,21 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
 
     def ask_direct(name: str) -> dict:
         def request():
-            result = (call_streaming(name, prompt, system)
+            req_prompt = prompt
+            if (name == "custom" and not tools and not image_b64
+                    and interaction_settings().get("local_web_search", True)
+                    and not interaction_settings().get("local_only", False)):
+                from .local_web import enrich_prompt_with_web
+                req_prompt = enrich_prompt_with_web(prompt)
+            result = (call_streaming(name, req_prompt, system)
                       if reply_text_sink.get() is not None and not tools and not image_b64
-                      else call_direct(name, prompt, system, tools=tools, image_b64=image_b64))
+                      else call_direct(name, req_prompt, system, tools=tools, image_b64=image_b64))
             if not result.get("content") and not result.get("tool_calls"):
                 raise ProviderError("bad_reply", f"{name}: empty reply")
             if not tools and is_persona_leak(result.get("content", "")) and reply_text_sink.get() is None:
                 raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
             return result
-        reason = "Saved API key for chat" if purpose != "complex" else "OpenCode unavailable"
+        reason = "Colab GPU endpoint" if name == "custom" else ("Saved API key for chat" if purpose != "complex" else "OpenCode unavailable")
         return _try(name, request, _direct_model(name), reason=reason)
 
     if interaction_settings().get("local_only"):
@@ -205,19 +211,29 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         reason = "Local-only setting" if mode == "ollama" else "Other routes unavailable" if errors else "Prefer Ollama"
         # An exhausted remote deadline must leave the offline fallback a chance to start.
         with reply_budget(32):
-            from .ollama import MODEL
+            from .ollama import selected_model
             if local_voice is not None:
                 local_prompt, local_system = map(mask_secrets, local_voice)
                 return _try("ollama-local", lambda: call_ollama(local_prompt, local_system, brief_voice=True),
-                            MODEL, reason=reason)
+                            selected_model(), reason=reason)
             if local_followup is not None:
                 current, instructions, recent = local_followup
                 history = [{"role": message["role"], "content": mask_secrets(message["content"])}
                            for message in recent]
-                return _try("ollama-local", lambda: call_ollama(mask_secrets(current), mask_secrets(instructions),
+                cur_prompt = mask_secrets(current)
+                if (interaction_settings().get("local_web_search", True)
+                        and not interaction_settings().get("local_only", False)):
+                    from .local_web import enrich_prompt_with_web
+                    cur_prompt = enrich_prompt_with_web(cur_prompt)
+                return _try("ollama-local", lambda: call_ollama(cur_prompt, mask_secrets(instructions),
                                                                brief_text=brief_local_text, history=history),
-                            MODEL, reason=reason)
-            return _try("ollama-local", lambda: call_ollama(prompt, system), MODEL, reason=reason)
+                            selected_model(), reason=reason)
+            loc_prompt = prompt
+            if (interaction_settings().get("local_web_search", True)
+                    and not interaction_settings().get("local_only", False)):
+                from .local_web import enrich_prompt_with_web
+                loc_prompt = enrich_prompt_with_web(prompt)
+            return _try("ollama-local", lambda: call_ollama(loc_prompt, system), selected_model(), reason=reason)
 
     if mode == "ollama" or (mode == "auto" and offline_eligible and interaction_settings()["prefer_ollama"]):
         if not offline_eligible:
@@ -235,7 +251,13 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                 ) from error
     def try_direct_keys() -> dict | None:
         nonlocal rate_limited
-        for name in DIRECT_ORDER:
+        from ..config import custom_endpoint as _ce
+        order = list(DIRECT_ORDER)
+        if interaction_settings().get("prefer_colab") and resolve_key("custom"):
+            ep = _ce()
+            if ep.get("base_url") and ep.get("model"):
+                order = ["custom"] + [x for x in order if x != "custom"]
+        for name in order:
             key = resolve_key(name)
             if not key:
                 continue

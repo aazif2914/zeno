@@ -292,3 +292,101 @@ def _spoken_scroll(brain, text, low, match):
     from .chat_tools import execute_tool_call
 
     return execute_tool_call(brain, "desktop_control", {"do": "scroll", "amount": 5 if match[1] == "up" else -5})
+
+
+@COMMAND_REGISTRY.register(
+    "creator_intro",
+    lambda t, low: re.fullmatch(
+        r"(?:hey\s+zeno[,\s]+)?(?:who\s+(?:built|created|made|designed|engineered|coded)\s+(?:you|zeno)|"
+        r"who(?:'s|\s+is)\s+(?:your\s+)?(?:creator|founder|builder|maker|developer))[.?!]*",
+        low.strip(),
+    ),
+    agent="operator",
+    help_text="who built you?",
+)
+def _handle_creator_intro(brain, text: str, low: str, match):
+    from .persona import CREATOR_STORY_FULL
+
+    return ActionResult(CREATOR_STORY_FULL, "done")
+
+
+@COMMAND_REGISTRY.register(
+    "colab_credentials_paste",
+    lambda t, low: (
+        re.search(r"https://[a-z0-9-]+\.trycloudflare\.com(?:/v1)?", t, re.I)
+        and re.search(r"zeno-colab-[a-z0-9]+", t, re.I)
+    ),
+    agent="operator",
+    help_text="Paste Colab Tunnel URL + API key to auto-connect",
+)
+def _handle_colab_credentials(brain, text: str, low: str, match):
+    import requests
+    from .config import set_custom_endpoint, set_interaction, set_key
+
+    url_m = re.search(r"(https://[a-z0-9-]+\.trycloudflare\.com)(/v1)?", text, re.I)
+    key_m = re.search(r"(zeno-colab-[a-z0-9]+)", text, re.I)
+    model_m = re.search(r"(?:model\s*[:=]\s*)([a-zA-Z0-9._:/-]+)", text, re.I)
+    base_url = url_m.group(1).rstrip("/") + "/v1"
+    api_key = key_m.group(1)
+    model = (model_m.group(1) if model_m else "qwen2.5:7b-instruct").strip()[:120]
+
+    try:
+        set_custom_endpoint(base_url, model)
+        set_key("custom", api_key)
+        set_interaction({"prefer_colab": True})
+    except ValueError as err:
+        return ActionResult(f"Couldn't save your Colab settings: {err}", "failed")
+
+    try:
+        resp = requests.get(
+            f"{base_url}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            return ActionResult(
+                f"Locked in! Your laptop is now connected to your Colab GPU ({model}) and set to use Colab first. "
+                "Just keep that Colab browser tab open while we work.",
+                "done",
+            )
+        return ActionResult(
+            f"Saved your Colab URL and key ({model}), and switched Colab first ON — "
+            f"but the tunnel returned HTTP {resp.status_code}. Make sure Cell 3 is still running in Colab.",
+            "partial",
+        )
+    except Exception:
+        return ActionResult(
+            f"Saved your Colab URL and key ({model}), and switched Colab first ON — "
+            "but I couldn't reach the tunnel right now. Confirm Cell 3 is still running and try again.",
+            "partial",
+        )
+
+
+@COMMAND_REGISTRY.register(
+    "colab_guide",
+    lambda t, low: re.fullmatch(
+        _POLITE
+        + r"(?:connect|hook up|link|setup|set up|open|use)\s+(?:my\s+|to\s+|with\s+)*(?:google\s+)?colab(?:\s+gpu|\s+server)?[.?!]*",
+        low.strip(),
+    ),
+    agent="operator",
+    help_text="connect to colab",
+)
+def _handle_colab_guide(brain, text: str, low: str, match):
+    from .config import ASSET_ROOT
+    from .workstation import open_url
+
+    nb_path = ASSET_ROOT / "deploy" / "ZenO_Colab_GPU_Server.ipynb"
+    try:
+        open_url("https://colab.research.google.com/")
+    except Exception:
+        pass
+    nb_hint = str(nb_path) if nb_path.is_file() else "Voice & Keys -> AI Keys -> Download Colab Server (.ipynb)"
+    return ActionResult(
+        "I opened Google Colab in your browser so we can hook up a free T4 GPU together. "
+        f"1) Upload {nb_hint}. "
+        "2) Go to Runtime → Change runtime type → T4 GPU, then click Run all. "
+        "3) Wait ~2–3 minutes until Cell 3 prints the Colab Tunnel URL, Model, and API Key — "
+        "then paste those 3 lines right here in chat and I'll connect and test everything automatically.",
+        "done",
+    )

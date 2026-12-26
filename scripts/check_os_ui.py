@@ -79,6 +79,12 @@ def exercise(browser, base):
                       {"gemini": "masked", "openai": "— missing", "custom": "— missing"}}
         if path == "/api/keys/test":
             errors.append("Unrequested key check")
+        if path == "/api/local-models":
+            if req.method == "POST":
+                assert req.post_data_json == {"model": "demo:1b"}
+                result = {"selected": "demo:1b"}
+            else:
+                result = {"models": ["demo:1b"], "selected": "demo:1b"}
         if path == "/api/system-console":
             result = {"interaction": {"local_only": True}}
         if path == "/api/events":
@@ -249,6 +255,22 @@ def exercise(browser, base):
     loc("[data-conn-tab=keys]").click()
     expect(loc(".key-row").first).to_contain_text("Key saved")
     expect(loc("#os-inf-chip")).to_have_text("Local only")
+    loc("#lm-save").click()
+    expect(loc("#lm-note")).to_contain_text("Saved for local chat")
+    import ast, base64, json, re
+    task = "What's new?\n!echo unsafe\n" + chr(0x2603)
+    loc("#gpu-task").fill(task)
+    with page.expect_download() as dl:
+        loc("#gpu-export").click()
+    notebook = json.loads(dl.value.path().read_text("utf8"))
+    cells = [c["source"] for c in notebook["cells"] if c["cell_type"] == "code"]
+    for code in cells:
+        ast.parse(code)
+    assert base64.b64decode(re.search("b64decode\\('([^']+)'", cells[0])[1]).decode() == task
+    loc("#gpu-import").set_input_files({"name":"result.txt","mimeType":"text/plain","buffer":b"<strong>review only</strong>"})
+    expect(loc("#gpu-output")).to_have_text("<strong>review only</strong>")
+    assert loc("#gpu-output strong").count() == 0
+    print("PASS local model selection and notebook export/import", flush=True)
     capture("keys")
     loc("[data-conn-tab=devices]").click()
     expect(loc("#os-dev-grid .app-card")).to_have_count(3)

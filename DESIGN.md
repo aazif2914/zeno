@@ -1,5 +1,33 @@
 # Zeno interface
 
+## Command deck
+
+The default desktop dashboard opens on Command. Home uses a compact dock
+and a collapsible conversation panel. Select a sphere or choose a name
+below the center sphere to focus a specialist. Create bot opens the worker
+form with that specialist selected. Chat and voice still use Zeno's normal
+command dispatcher. The sphere colors identify specialists. The central
+wave reacts to microphone levels and playback, and motion pauses outside
+Command. Reduced motion keeps the state labels and static artwork.
+
+Apps groups services by the latest check. Saving credentials and testing
+access are separate actions. The classic dashboard and Command deck share
+the setup guides. Model keys live under Voice & Keys. An online key check
+requires confirmation.
+
+Workflows opens templates as drafts. Save & run saves the displayed steps
+before running. Schedule task creates a separate command schedule. Run
+history shows the latest recorded runs across workflows. External steps
+still use Inbox approval.
+
+Run `python scripts/check_os_ui.py` with Playwright and Chrome or Chromium
+installed to exercise the local dashboard at four viewport sizes. Pass a
+directory as the first argument to capture screenshots. It uses a temporary
+database, a temporary workflow store, simulated audio levels, and fixture
+service responses. No external accounts are required.
+
+## Classic dashboard
+
 Companion puts Talk, typing, the latest reply, reminders, and conversation
 history in one place. The presence changes with microphone activity, reply
 generation, and playback. The audio animation uses amplitude and service state.

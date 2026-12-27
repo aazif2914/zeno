@@ -212,8 +212,21 @@ def add_custom_agent(
     cues: list[str] | None = None,
     lane: str = "auto",
     show_orb: bool = True,
+    tools=None, playbook_id=None, memory_domain=None,
     data_dir: Path | None = None,
 ) -> dict:
+    from .agents import AGENT_BY_ID
+    template = playbook_id or {"trading":"trader","growth":"marketer","content":"creator",
+                              "ops":"operator","software":"architect","school":"school"}.get(department,"researcher")
+    role_template = AGENT_BY_ID.get(template)
+    if not role_template or not role_template.playbook_id:
+        raise ValueError("Choose a built-in playbook.")
+    if tools is None:
+        tools = []
+    if not isinstance(tools,(tuple,list)) or not set(tools).issubset(role_template.tools):
+        raise ValueError("Tools must belong to this playbook.")
+    if memory_domain and memory_domain != role_template.memory_domain:
+        raise ValueError("Use the playbook's memory domain.")
     clean_name = re.sub(r"\s+", " ", str(name or "")).strip()[:40]
     clean_mission = str(mission or "").strip()[:500]
     if not clean_name:
@@ -255,6 +268,7 @@ def add_custom_agent(
         "enabled": True,
         "protected": False,
         "custom": True,
+        "tools": list(tools), "playbook_id": template, "memory_domain": role_template.memory_domain,
         "show_orb": bool(show_orb),
         "created_at": _now_iso(),
     }

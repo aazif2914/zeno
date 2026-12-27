@@ -1,0 +1,12 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY zeno ./zeno
+COPY config/persona.md ./config/persona.md
+
+ENV ZENO_PA_HOST=0.0.0.0 \
+    ZENO_PA_PORT=8088 \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 8088
+CMD ["python", "-m", "zeno.phone_pa_server"]

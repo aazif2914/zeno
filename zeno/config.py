@@ -178,7 +178,9 @@ def interaction_settings() -> dict:
             "learn_routines": block.get("learn_routines", False) is True,
             "early_speech": block.get("early_speech", True) is True,
             "prefer_ollama": block.get("prefer_ollama", False) is True,
-            "prefer_colab": block.get("prefer_colab", False) is True,
+            "gpu_for_heavy": block.get("gpu_for_heavy", True) is True,
+            "gpu_for_chat": block.get("gpu_for_chat", False) is True,
+            "prefer_colab": block.get("prefer_colab", False) is True and "gpu_for_chat" not in block,
             "local_web_search": block.get("local_web_search", True) is True,
             "adaptive_context": block.get("adaptive_context", True) is True,
             "strict_docs": block.get("strict_docs", False) is True,
@@ -194,9 +196,29 @@ def set_interaction(update: dict) -> dict:
         if key not in block or type(value) is not bool:
             raise ValueError("Choose an available on/off preference.")
         block[key] = value
+    if update.get("prefer_colab") and "gpu_for_chat" not in update:
+        block.pop("gpu_for_chat",None)
+    elif "gpu_for_chat" in update:
+        block["prefer_colab"] = False
     cfg["interaction"] = block
     _write_settings(cfg)
     return block
+
+
+@_mutates_settings
+def select_zeno_mode(mode):
+    """Apply a routing preset without touching credentials or other preferences."""
+    if mode not in ("instant", "local", "power", "later"):
+        raise ValueError("Choose Instant, Local or Power.")
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    cfg["mode_intro_seen"] = True
+    if mode != "later" and mode != cfg.get("zeno_mode"):
+        block = dict(load_settings().get("interaction") or {})
+        block.update(local_only=mode=="local", prefer_ollama=False, prefer_colab=False,
+                     gpu_for_heavy=mode=="power", gpu_for_chat=mode=="power")
+        cfg.update(zeno_mode=mode, mode="auto", interaction=block)
+    _write_settings(cfg)
+    return cfg.get("zeno_mode")
 
 
 def companion_settings() -> dict:
@@ -279,6 +301,10 @@ def resolve_key(provider: str) -> str:
     """Hub file -> config store/provider block -> env var -> ''."""
     p = provider.lower().strip()
     keys = _keys_file()
+    if p == "gpu_worker":
+        return gpu_endpoint(p)["api_key"]
+    if p == "gpu_primary":
+        p = "custom"
     if keys.get(p):
         return str(keys[p]).strip()
     cfg = load_settings()
@@ -316,6 +342,9 @@ def set_key(provider: str, value: str) -> None:
     else:
         keys.pop(p, None)
     _write_keys(keys)
+    if p == "custom":
+        from .providers.direct import clear_gpu_cache
+        clear_gpu_cache("gpu_primary")
 
 
 @_mutates_settings
@@ -367,6 +396,7 @@ def set_custom_endpoint(base_url: str = "", model: str = "") -> dict:
     model = (model or "").strip()[:120]
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     keys = _keys_file()
+    keys.pop("custom_gpu_slot", None)
     if base:
         keys["custom_base_url"] = base
     else:
@@ -376,6 +406,8 @@ def set_custom_endpoint(base_url: str = "", model: str = "") -> dict:
     else:
         keys.pop("custom_model", None)
     _write_keys(keys)
+    from .providers.direct import clear_gpu_cache
+    clear_gpu_cache("gpu_primary")
     return {"base_url": base, "model": model}
 
 
@@ -395,7 +427,62 @@ def custom_endpoint() -> dict:
     block = cfg.get("custom") or {}
     keys = _keys_file()
     return {
-        "base_url": keys.get("custom_base_url") or block.get("base_url") or "",
-        "model": keys.get("custom_model") or block.get("model") or "",
+        "base_url": keys.get("custom_base_url", block.get("base_url") or ""),
+        "model": keys.get("custom_model", block.get("model") or ""),
         "api_key": resolve_key("custom"),
     }
+
+
+GPU_SLOTS = ("gpu_primary", "gpu_worker")
+
+
+def gpu_endpoint(slot):
+    if slot in ("custom", "gpu_primary"):
+        return custom_endpoint()
+    if slot != "gpu_worker":
+        raise ValueError("Unknown GPU slot")
+    media = load_settings().get("media") or {}
+    keys = _keys_file()
+    base = (keys.get("worker_base_url", media.get("worker_base_url")) or "").rstrip("/")
+    if base and not base.endswith("/v1"):
+        base += "/v1"
+    return {"base_url": base,
+            "model": keys.get("worker_model", media.get("worker_model", "")),
+            "api_key": keys.get("worker_key") or os.getenv("GPU_WORKER_KEY") or media.get("worker_key", "")}
+
+
+@_mutates_settings
+def save_gpu_endpoint(slot, base_url, model, key=None):
+    from urllib.parse import urlsplit
+    from .providers.direct import clear_gpu_cache
+    if slot not in GPU_SLOTS:
+        raise ValueError("Unknown GPU slot")
+    base = base_url.strip().rstrip("/")
+    u = urlsplit(base)
+    if base and (not u.hostname or u.username is not None or u.query or u.fragment
+                 or any(c.isspace() for c in base) or len(base) > 300 or "\\" in base
+                 or (u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("localhost","127.0.0.1","::1")))):
+        raise ValueError("Use an HTTPS tunnel or a local server address.")
+    if base and not base.endswith("/v1"):
+        base += "/v1"
+    old = gpu_endpoint(slot)
+    if base and not key and old["api_key"] and urlsplit(old["base_url"]).netloc != u.netloc:
+        raise ValueError("Enter a new key when changing tunnel hosts.")
+    keys = _keys_file()
+    prefix = "worker" if slot == "gpu_worker" else "custom"
+    field = "worker_key" if prefix == "worker" else "custom"
+    if slot == "gpu_primary":
+        keys["custom_gpu_slot"] = bool(base)
+    keys[prefix+"_base_url"] = base
+    keys[prefix+"_model"] = model.strip()[:120] if base else ""
+    if not base:
+        keys.pop(field, None)
+    elif key:
+        keys[field] = key.strip()
+    _write_keys(keys)
+    clear_gpu_cache(slot)
+
+
+def primary_gpu_configured():
+    """Distinguish an explicit cloud slot from legacy direct-only API servers."""
+    return _keys_file().get("custom_gpu_slot") is True

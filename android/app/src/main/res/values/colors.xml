@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="zeno_bg">#040609</color>
+    <color name="zeno_surface">#0D141C</color>
+    <color name="zeno_surface_hi">#121D27</color>
+    <color name="zeno_line">#1E2C38</color>
+    <color name="zeno_line_hi">#2C4050</color>
+    <color name="zeno_ink">#F2F8F5</color>
+    <color name="zeno_muted">#93A6B4</color>
+    <color name="zeno_accent">#3DFF9A</color>
+    <color name="zeno_accent_dark">#04150C</color>
+    <color name="zeno_cyan">#2CBAD4</color>
+    <color name="zeno_warn">#FFBE6B</color>
+    <color name="zeno_bad">#FF6B6B</color>
+    <color name="zeno_bubble_mine">#0C2B20</color>
+    <color name="zeno_bubble_mine_stroke">#266B4E</color>
+</resources>

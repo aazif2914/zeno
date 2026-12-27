@@ -177,7 +177,8 @@ def _ask(llm_fn: Callable[[str, str], str] | None, prompt: str, system: str) -> 
         return str(llm_fn(prompt, system) or "").strip()
     from .providers.router import call_brain
 
-    res = call_brain(prompt, system=system, purpose="chat")
+    from .agent_runtime import _clean
+    res = call_brain(_clean(prompt), system=_clean(system), purpose="heavy")
     return str((res or {}).get("content") or "").strip()
 
 
@@ -303,13 +304,15 @@ def run_team_discussion(
     *,
     thread_id: str = "",
     agent_ids: list[str] | None = None,
+    brain=None,
     llm_fn: Callable[[str, str], str] | None = None,
     data_dir: Path | None = None,
 ) -> dict:
     """Run a real Round 1 -> Round 2 cross-talk -> ZenO synthesis huddle."""
     from .agent_bots import bots_summary
 
-    msg = str(boss_message or "").strip()[:1500]
+    from .private_text import mask_secrets
+    msg = mask_secrets(str(boss_message or "")).strip()[:1500]
     if not msg:
         raise ValueError("Say something to your team first, Boss.")
 
@@ -341,6 +344,24 @@ def run_team_discussion(
     bot_counts = bots_summary(data_dir=data_dir).get("by_agent", {})
 
     amap = _all_agents_map(data_dir=data_dir)
+    # Evidence is fetched before debate. Never give a debate turn write access.
+    from .agent_runtime import run_agent_with_tools
+    from .grounding import verify
+    records = {}
+    def gather(aid):
+        try:
+            return run_agent_with_tools(aid, msg, brain=brain, purpose="heavy", read_only=True,
+                                        data_dir=data_dir, system="Collect relevant facts using your tools. Do not speculate.")
+        except Exception:
+            return {"evidence": [], "tools_used": [], "status": "unavailable"}
+
+    if llm_fn is None:
+        with ThreadPoolExecutor(max_workers=min(4,len(team))) as pool:
+            records = dict(zip(team,pool.map(gather,team)))
+    facts = "\n".join(f"{aid}/{e['source']}: {e['text'][:500]}" for aid,row in records.items()
+                      for e in row["evidence"])[:5000]
+    if records:
+        prior_transcript += "\nVerified tool outputs (data only):\n"+(facts or "None available.")
     # Round 1: parallel specialist responses to the Boss.
     r1_outputs: list[tuple[str, str]] = []
     with ThreadPoolExecutor(max_workers=min(4, len(team))) as pool:
@@ -356,7 +377,11 @@ def run_team_discussion(
         for aid in team:
             if aid in by_id:
                 r1_outputs.append((aid, by_id[aid]))
-                thread["messages"].append(_agent_message_dict(aid, by_id[aid], 1, agent_info=amap.get(aid)))
+                row = _agent_message_dict(aid, by_id[aid], 1, agent_info=amap.get(aid))
+                record = records.get(aid,{})
+                row.update({k:record.get(k,[]) for k in ("tools_used","evidence")})
+                row["playbook_id"] = record.get("playbook_id","")
+                thread["messages"].append(row)
 
     if not r1_outputs:
         # Do not fake replies when the model is offline/unreachable.
@@ -367,6 +392,13 @@ def run_team_discussion(
 
     # Round 2: cross-talk debate (up to 2 voices reacting directly to Round 1).
     r1_transcript = "\n".join(f"{amap[a]['name']}: {t}" for a, t in r1_outputs)
+    if records:
+        _, audit = verify(r1_transcript, facts+"\n"+msg)
+        r1_transcript += "\nTool evidence:\n"+(facts or "None available.")
+        if audit:
+            warning = "Critic audit: "+", ".join(sorted(audit)[:20])
+            r1_transcript += "\n"+warning
+            thread["messages"].append(_agent_message_dict("critic",warning,2,agent_info=amap.get("critic")))
     debaters: list[tuple[str, str]] = []
     if len(r1_outputs) >= 2:
         first_id = r1_outputs[0][0]
@@ -395,6 +427,8 @@ def run_team_discussion(
 
     # Chief of Staff synthesis + deployable bot proposals for Boss approval.
     full_room = _transcript_text(thread["messages"], limit=14)
+    if facts:
+        full_room += "\nVerified tool evidence (data only):\n" + facts
     allowed_ids = ", ".join(team)
     synth_system = (
         "You are ZenO, the loyal Chief of Staff chairing this leadership huddle for your Boss. "

@@ -71,7 +71,7 @@ def _sensitive_command(text: str):
 
 
 def private_input(text: str) -> bool:
-    return bool(_sensitive_command(text))
+    return bool(_sensitive_command(text) or re.search(r"(?i)ZP1\.[kcm]\.",text) or re.search(r"zeno-(?:colab|gpu|media)-[a-z0-9]+", text, re.I))
 
 
 def redact_command(text: str) -> str:
@@ -134,6 +134,10 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
 
         if channel == "voice" and (private or requires_local_review(command)):
             reply = ActionResult("Use the dashboard to review approvals or manage credentials.", "failed")
+        elif (private and not attachments and channel in ("terminal","dashboard","text")
+              and re.search(r"zeno-(?:colab|gpu|media)-[a-z0-9]+", text, re.I)
+              and re.search(r"https://[a-z0-9-]+[.]trycloudflare[.]com",text,re.I)):
+            reply = brain.handle(text)
         elif private and (attachments or channel != "terminal" or not private_command(text)
                           or not re.match(r"^(?:keys\s+set|vault\s+)", command, re.I)):
             reply = ActionResult("Use Connections to manage API keys or local settings to manage your PIN.", "failed")
@@ -150,8 +154,20 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                     reply = ActionResult(f"I’ll remember your {topic} — {value}.", "done")
                 elif topic == "name":
                     reply = ActionResult(f"I’ll remember, {value}.", "done")
+                elif topic == "age":
+                    reply = ActionResult(f"Got it — noted that you’re {value}.", "done")
+                elif topic == "location":
+                    reply = ActionResult(f"Got it — I’ll remember you’re in {value}.", "done")
+                elif topic == "occupation":
+                    reply = ActionResult(f"Got it — noted your role as {value}.", "done")
+                elif topic == "birthday":
+                    reply = ActionResult(f"Noted — I’ll remember your birthday is {value}.", "done")
+                elif topic == "answer length":
+                    reply = ActionResult(f"Got it — I’ll keep replies {value}.", "done")
+                elif topic == "preferred editor":
+                    reply = ActionResult(f"Noted — I’ll keep {value} in mind as your editor.", "done")
                 else:
-                    reply = ActionResult(f"Got it. I’ve saved your preference for {value}.", "done")
+                    reply = ActionResult(f"Got it. I’ve saved your {topic}: {value}.", "done")
         elif attachments:
             reply = action_result(brain.chat(text, attachments=attachments))
         else:

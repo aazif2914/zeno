@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#040608">
   <meta name="zeno-token" content="__ZENO_TOKEN__">
-  <title>Zeno OS 1.0.2</title>
+  <title>Zeno OS 1.1.0</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/ibm-plex-mono.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,7 +21,7 @@
           <span class="os-brand-name">ZENO</span>
           <span class="os-brand-sub">COMMAND DECK</span>
         </div>
-        <span class="os-brand-tag">1.0.2</span>
+        <span class="os-brand-tag">1.1.0</span>
       </div>
 
       <div class="os-boss-card" id="os-boss-card">
@@ -555,65 +555,160 @@
         </div>
 
         <div class="conn-pane" data-conn-pane="keys" hidden>
-          <div class="os-card" style="margin-bottom:16px">
-            <div class="card-head"><h2>Chat Inference Mode</h2><span class="os-chip" id="os-inf-chip">Checking…</span></div>
-            <div class="os-grid-2" id="os-inf-cards">
-              <button type="button" class="inf-card is-selected" data-inf-mode="api">
-                <strong>Prefer API models</strong>
-                <span>Use configured providers for everyday chat when online access is enabled.</span>
-              </button>
-              <button type="button" class="inf-card" data-inf-mode="hybrid">
-                <strong>Prefer local Ollama</strong>
-                <span>Try Ollama first for everyday chat. Other tasks may use configured providers.</span>
-              </button>
-            </div>
-          </div>
-          <div class="os-card">
-            <div class="card-head"><h2>Local chat model</h2><button class="os-btn" id="lm-refresh">Refresh</button></div>
-            <p class="muted">Install a chat model in Ollama, then refresh. Choose Prefer local Ollama above to try it first.</p>
-            <div class="os-actions"><select id="lm-model" aria-label="Installed chat models"></select>
-              <button class="os-btn-primary" id="lm-save" disabled>Use model</button></div>
-            <p class="muted" id="lm-note" role="status"></p>
-          </div>
-          <div class="os-card" style="margin:16px 0">
-            <div class="card-head"><h2>Connect Laptop to Google Colab GPU</h2><span class="os-chip" id="colab-chip">Not connected</span></div>
-            <p class="muted" style="margin-bottom:10px">Run a fast <strong>Qwen 2.5 7B</strong> model on a free Colab T4 GPU and connect your laptop straight to it over a private Cloudflare HTTPS tunnel (OpenAI-compatible <code>/v1</code> endpoint).</p>
-            <div class="os-actions" style="margin-bottom:14px">
-              <button type="button" class="os-btn-primary" id="colab-server-download">Download Colab Server (.ipynb)</button>
-              <a class="os-btn" href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab</a>
-            </div>
-            <form class="os-form" id="colab-connect-form">
-              <label>Preset model (used when downloading notebook)<select id="colab-preset">
-                <option value="qwen2.5:7b-instruct">qwen2.5:7b-instruct · Fast all-rounder (T4)</option>
-                <option value="qwen2.5:14b-instruct">qwen2.5:14b-instruct · Smarter reasoning &amp; War Room (T4)</option>
-                <option value="qwen2.5-coder:7b">qwen2.5-coder:7b · Best for coding (T4)</option>
-                <option value="qwen2.5-coder:14b">qwen2.5-coder:14b · Heavy coding (T4 / Pro)</option>
-                <option value="qwen2.5vl:7b">qwen2.5vl:7b · Screenshot &amp; vision (T4)</option>
-              </select></label>
-              <label>Colab Tunnel URL<input type="url" id="colab-url" placeholder="https://your-tunnel.trycloudflare.com/v1" autocomplete="off"></label>
-              <div class="os-row-2">
-                <label>Model<input type="text" id="colab-model" value="qwen2.5:7b-instruct" autocomplete="off"></label>
-                <label>API Key / Token<input type="password" id="colab-key" placeholder="zeno-colab-..." autocomplete="off"></label>
+          <div class="os-card gpu-hub-card" id="cloud-gpus-card" style="margin-bottom:16px">
+            <div class="card-head">
+              <div>
+                <h2>Cloud GPUs</h2>
+                <p class="muted" style="margin-top:3px;font-size:12.5px">Keep your 8 GB laptop free of heavy models. Everyday voice &amp; chat stay fast on Free Cloud APIs; cloud GPUs power heavy workflows, War Room debates, worker bots, coding, batch vision, and async media.</p>
               </div>
-              <label class="os-check"><input type="checkbox" id="colab-prefer"> Use Colab GPU first (before Gemini/other API keys when connected)</label>
-              <label class="os-check"><input type="checkbox" id="local-web-toggle" checked> Let local Ollama &amp; Colab models pull live web search snippets</label>
-              <div class="os-actions">
-                <button type="submit" class="os-btn-primary" id="colab-connect-btn">Connect &amp; Test</button>
-                <button type="button" class="os-btn" id="colab-disconnect">Disconnect</button>
-                <span class="muted" id="colab-status" role="status"></span>
+              <span class="os-chip is-muted" id="gpu-cluster-chip">Offline</span>
+            </div>
+
+            <div class="gpu-mode-strip" id="zeno-mode-bar" role="group" aria-label="Zeno routing mode">
+              <span class="gpu-mode-label">Mode preset</span>
+              <div class="os-tabs gpu-mode-tabs">
+                <button type="button" class="os-tab" data-zeno-mode="instant" aria-pressed="false">Instant</button>
+                <button type="button" class="os-tab" data-zeno-mode="power" aria-pressed="false">Power</button>
+                <button type="button" class="os-tab" data-zeno-mode="local" aria-pressed="false">Local</button>
               </div>
+              <span class="muted gpu-mode-hint" id="zeno-mode-hint">Instant uses fast cloud APIs · Power unlocks cloud GPUs &amp; single-use ZP1 pairing · Local stays offline.</span>
+            </div>
+
+            <form class="gpu-pair-bar" id="gpu-pair-form" autocomplete="off">
+              <div class="gpu-pair-copy">
+                <strong>One-time pairing code</strong>
+                <small class="muted">In Power mode, downloaded notebooks print a single-use <code>ZP1.…</code> code (10 min expiry) instead of raw keys.</small>
+              </div>
+              <div class="gpu-pair-controls">
+                <input type="password" id="gpu-pair-code" placeholder="Paste ZP1.k.host.secret…" aria-label="One-time GPU pairing code" autocomplete="off">
+                <button type="submit" class="os-btn-primary os-btn-sm" id="gpu-pair-btn">Pair GPU</button>
+              </div>
+              <span class="muted gpu-status-line" id="gpu-pair-status" role="status" aria-live="polite"></span>
             </form>
-            <hr class="colab-divider">
-            <div class="colab-live-head"><h3>Offline single-task notebook</h3><span class="os-chip is-muted">Optional</span></div>
-            <p class="muted">Run a separate task in your own Colab session. Only share non-sensitive text. Zeno does not send your chats, keys or memory.</p>
-            <label class="os-form">Task for the notebook<textarea rows="3" maxlength="4000" id="gpu-task" placeholder="Summarize these public project notes..."></textarea></label>
-            <div class="os-actions"><button class="os-btn" id="gpu-export">Save notebook</button>
-              <a class="os-btn" href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab</a></div>
-            <p class="muted">Upload the saved notebook in Colab. Select a GPU runtime and run the cells. Free GPU availability varies. Download the result and review it here.</p>
-            <label class="os-form">Review result locally<input type="file" accept=".txt" id="gpu-import"></label>
-            <pre class="os-pre" id="gpu-output" hidden></pre>
-            <p class="muted" id="gpu-note" role="status"></p>
+
+            <div class="gpu-routing-bar">
+              <label class="os-check"><input type="checkbox" id="gpu-for-heavy" checked> <span><strong>GPU for heavy work</strong> <small class="muted">(War Room, bots, workflows, coding, batch vision)</small></span></label>
+              <label class="os-check"><input type="checkbox" id="gpu-for-chat"> <span><strong>Force GPU for chat</strong> <small class="muted">(off by default — keeps voice sub-second)</small></span></label>
+              <label class="os-check"><input type="checkbox" id="local-web-toggle" checked> <span>Let local Ollama &amp; GPU models pull live web search snippets</span></label>
+            </div>
+
+            <div class="gpu-grid">
+              <!-- GPU 1: Kaggle 2x T4 Flagship Brain -->
+              <article class="gpu-slot" id="gpu-slot-primary" data-gpu-slot="gpu_primary">
+                <div class="gpu-slot-head">
+                  <div>
+                    <div class="gpu-slot-kicker">GPU 1 · <code>gpu_primary</code></div>
+                    <h3>Flagship Brain <small class="muted">(Kaggle 2× T4 · 30 GB)</small></h3>
+                  </div>
+                  <span class="os-chip is-muted gpu-health-pill" id="gpu-primary-health-pill" role="status">Offline</span>
+                </div>
+                <div class="gpu-model-row">
+                  <span class="gpu-model-badge" id="gpu-primary-model-badge">No model</span>
+                  <span class="muted gpu-health-meta" id="gpu-primary-health-meta">Qwen4-35B-A3B Q4_K_M + Vision or dense 32B</span>
+                </div>
+                <div class="os-actions gpu-dl-row">
+                  <button type="button" class="os-btn os-btn-sm" id="gpu-kaggle-download">Download Kaggle Flagship (.ipynb)</button>
+                  <a class="os-btn os-btn-sm" href="https://www.kaggle.com/code" target="_blank" rel="noopener noreferrer">Open Kaggle</a>
+                </div>
+                <form class="os-form" id="gpu-primary-form">
+                  <label>Preset model<select id="gpu-primary-preset">
+                    <option value="qwen4-35b-a3b-q4_k_m">qwen4-35b-a3b-q4_k_m · Unified LLM + Vision (2× T4)</option>
+                    <option value="qwen2.5-coder-32b-q4_k_m">qwen2.5-coder-32b-q4_k_m · Dense Coding (2× T4)</option>
+                    <option value="deepseek-r1-32b-q4_k_m">deepseek-r1-32b-q4_k_m · Dense Reasoning (2× T4)</option>
+                  </select></label>
+                  <label>Tunnel URL<input type="url" id="gpu-primary-url" placeholder="https://your-kaggle-tunnel.trycloudflare.com/v1" autocomplete="off"></label>
+                  <div class="os-row-2">
+                    <label>Model<input type="text" id="gpu-primary-model" value="qwen4-35b-a3b-q4_k_m" autocomplete="off"></label>
+                    <label>Bearer Token<input type="password" id="gpu-primary-key" placeholder="zeno-gpu-..." autocomplete="off"></label>
+                  </div>
+                  <div class="os-actions">
+                    <button type="submit" class="os-btn-primary os-btn-sm" id="gpu-primary-connect">Connect &amp; Test</button>
+                    <button type="button" class="os-btn os-btn-sm" id="gpu-primary-health-btn">Check /health</button>
+                    <button type="button" class="os-btn os-btn-sm" id="gpu-primary-disconnect">Disconnect</button>
+                  </div>
+                  <span class="muted gpu-status-line" id="gpu-primary-status" role="status" aria-live="polite"></span>
+                </form>
+              </article>
+
+              <!-- GPU 2: Colab 1x T4 Parallel Worker / Media -->
+              <article class="gpu-slot" id="gpu-slot-worker" data-gpu-slot="gpu_worker">
+                <div class="gpu-slot-head">
+                  <div>
+                    <div class="gpu-slot-kicker">GPU 2 · <code>gpu_worker</code></div>
+                    <h3>Parallel Worker / Media <small class="muted">(Colab 1× T4 · 15 GB)</small></h3>
+                  </div>
+                  <span class="os-chip is-muted gpu-health-pill" id="gpu-worker-health-pill" role="status">Offline</span>
+                </div>
+                <div class="gpu-model-row">
+                  <span class="gpu-model-badge" id="gpu-worker-model-badge">No model</span>
+                  <span class="muted gpu-health-meta" id="gpu-worker-health-meta">LLM specialist or async /media/jobs worker</span>
+                </div>
+                <div class="os-actions gpu-dl-row">
+                  <button type="button" class="os-btn os-btn-sm" id="gpu-colab-llm-download">Download Colab LLM (.ipynb)</button>
+                  <button type="button" class="os-btn os-btn-sm" id="gpu-colab-media-download">Download Colab Media (.ipynb)</button>
+                  <a class="os-btn os-btn-sm" href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab</a>
+                </div>
+                <form class="os-form" id="gpu-worker-form">
+                  <label>Preset model / engine<select id="gpu-worker-preset">
+                    <option value="qwen2.5vl:7b">qwen2.5vl:7b · Vision loops (Free Colab)</option>
+                    <option value="qwen2.5-coder:14b">qwen2.5-coder:14b · Parallel coding (Free Colab)</option>
+                    <option value="gemma3:12b">gemma3:12b · Balanced reasoning + vision (Free Colab)</option>
+                    <option value="wan2.2-ti2v-5b">wan2.2-ti2v-5b · Media t2v / i2v (/media/jobs)</option>
+                    <option value="ltx-video">ltx-video · Media t2v / i2v (/media/jobs)</option>
+                    <option value="latentsync-1.6">latentsync-1.6 · Media lipsync (/media/jobs)</option>
+                  </select></label>
+                  <label>Tunnel URL<input type="url" id="gpu-worker-url" placeholder="https://your-colab-tunnel.trycloudflare.com/v1" autocomplete="off"></label>
+                  <div class="os-row-2">
+                    <label>Model / Engine<input type="text" id="gpu-worker-model" value="qwen2.5vl:7b" autocomplete="off"></label>
+                    <label>Bearer Token<input type="password" id="gpu-worker-key" placeholder="zeno-colab-... or zeno-media-..." autocomplete="off"></label>
+                  </div>
+                  <div class="os-actions">
+                    <button type="submit" class="os-btn-primary os-btn-sm" id="gpu-worker-connect">Connect &amp; Test</button>
+                    <button type="button" class="os-btn os-btn-sm" id="gpu-worker-health-btn">Check /health</button>
+                    <button type="button" class="os-btn os-btn-sm" id="gpu-worker-disconnect">Disconnect</button>
+                  </div>
+                  <span class="muted gpu-status-line" id="gpu-worker-status" role="status" aria-live="polite"></span>
+                </form>
+              </article>
+            </div>
           </div>
+
+          <details class="os-card gpu-advanced" style="margin-bottom:16px">
+            <summary class="gpu-advanced-sum">
+              <span><strong>Advanced · Offline emergency fallback</strong> <small class="muted">(local Ollama on this laptop &amp; single-task notebook)</small></span>
+              <span class="os-chip is-muted" id="os-inf-chip">Checking…</span>
+            </summary>
+            <div class="gpu-advanced-body">
+              <div class="card-head" style="margin-top:8px"><h3>Chat Inference Mode</h3></div>
+              <div class="os-grid-2" id="os-inf-cards" style="margin-bottom:16px">
+                <button type="button" class="inf-card is-selected" data-inf-mode="api">
+                  <strong>Prefer API models</strong>
+                  <span>Use configured cloud providers for everyday chat when online access is enabled.</span>
+                </button>
+                <button type="button" class="inf-card" data-inf-mode="hybrid">
+                  <strong>Prefer local Ollama</strong>
+                  <span>Try Ollama on this laptop first for offline emergencies. Uses local RAM.</span>
+                </button>
+              </div>
+              <div class="card-head"><h3>Local chat model (Ollama)</h3><button class="os-btn os-btn-sm" id="lm-refresh" type="button">Refresh</button></div>
+              <p class="muted" style="margin-bottom:10px">Install a tiny model in Ollama only if you need offline fallback. Choose Prefer local Ollama above to try it first.</p>
+              <div class="os-actions"><select id="lm-model" aria-label="Installed chat models"></select>
+                <button class="os-btn-primary os-btn-sm" id="lm-save" type="button" disabled>Use model</button></div>
+              <p class="muted" id="lm-note" role="status" style="margin-top:8px"></p>
+
+              <hr class="colab-divider">
+              <div class="colab-live-head"><h3>Offline single-task notebook</h3><span class="os-chip is-muted">Optional</span></div>
+              <p class="muted">Run a separate task in your own Colab session. Only share non-sensitive text. Zeno does not send your chats, keys or memory.</p>
+              <label class="os-form" style="margin-top:8px">Task for the notebook<textarea rows="3" maxlength="4000" id="gpu-task" placeholder="Summarize these public project notes..."></textarea></label>
+              <div class="os-actions" style="margin-top:8px"><button class="os-btn os-btn-sm" type="button" id="gpu-export">Save notebook</button>
+                <a class="os-btn os-btn-sm" href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab</a></div>
+              <p class="muted" style="margin-top:8px">Upload the saved notebook in Colab. Select a GPU runtime and run the cells. Free GPU availability varies. Download the result and review it here.</p>
+              <label class="os-form" style="margin-top:8px">Review result locally<input type="file" accept=".txt" id="gpu-import"></label>
+              <pre class="os-pre" id="gpu-output" hidden></pre>
+              <p class="muted" id="gpu-note" role="status"></p>
+            </div>
+          </details>
+
           <div class="os-card">
             <div class="card-head"><h2>AI Model Keys</h2><button type="button" class="os-btn" id="os-keys-test">Check saved keys online</button></div>
             <p class="muted key-help">Saving a key stores it locally. Online checks contact providers and may use quota.</p>

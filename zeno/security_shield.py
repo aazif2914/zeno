@@ -227,3 +227,4 @@ def is_secret_path(path: str | object) -> bool:
         if part == ".config" and idx + 1 < len(parts) and parts[idx + 1] in ("gh", "gcloud"):
             return True
     return bool(_SECRET_FILE_RE.match(parts[-1]))
+

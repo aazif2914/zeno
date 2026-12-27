@@ -122,7 +122,7 @@ def _keyword_plan(objective: str) -> list[dict]:
 def _llm_plan(brain, objective: str) -> list[dict] | None:
     """Optional LLM plan, strictly validated against the registry allowlist."""
     try:
-        from .providers.router import call_brain
+        from .agent_runtime import run_agent_with_tools
 
         roster = "\n".join(
             f"- {a.id} ({a.name}): {a.mission} Commands: {', '.join(a.commands) or '(internal)'}"
@@ -135,7 +135,8 @@ def _llm_plan(brain, objective: str) -> list[dict] | None:
             "Commands must start with one of that agent's listed commands. "
             "Publish/send/dev tasks must use kind=approval with approval_kind one of "
             "post_social, publish_product, send_message, dev_task. Max 9 tasks.")
-        res = call_brain(prompt, system="You output only valid JSON.", purpose="complex")
+        res = run_agent_with_tools("architect", prompt, brain=brain, allow_tools=False,
+                                   system="You output only valid JSON.", purpose="heavy")
         raw = res.get("content") or ""
         m = re.search(r"\[.*\]", raw, re.S)
         if not m:
@@ -214,9 +215,10 @@ def _run_critic(memory, objective: str, results: list[dict], brain=None) -> dict
         score = max(0, score - 2)
     if brain is not None and load_settings().get("critic_llm"):
         try:
-            from .providers.router import call_brain
+            from .agent_runtime import run_agent_with_tools
 
-            res = call_brain(
+            res = run_agent_with_tools("critic", brain=brain, purpose="heavy",
+                allow_tools=False, sources=combined, prompt=
                 f"Score this objective run 0-10 for groundedness and completeness. "
                 f"Reply with only the integer.\nObjective: {objective[:200]}\nOutputs:\n{combined[:1500]}",
                 system="You are a strict reviewer. Reply with only an integer 0-10.")

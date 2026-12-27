@@ -28,7 +28,11 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
         payload = {"system": system, "model": model, "max_tokens": 1024, "messages": messages, "stream": True}
     else:
-        if provider == "custom":
+        if provider in ("gpu_primary", "gpu_worker"):
+            from .direct import live_gpu
+            endpoint = live_gpu(provider)
+            base, model, key = endpoint["base_url"], endpoint["model"], endpoint["api_key"]
+        elif provider == "custom":
             endpoint = custom_endpoint()
             base, model = endpoint["base_url"], endpoint["model"]
             if not base or not model:
@@ -42,7 +46,10 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
 
     def generate():
         with http_session().post(url, headers=headers, params=params, json=payload, stream=True,
-                           timeout=request_timeout(90, 15)) as response:
+                           allow_redirects=False, timeout=(10, request_timeout(180)) if provider.startswith("gpu_") else request_timeout(90, 15)) as response:
+            if provider.startswith("gpu_") and (response.status_code == 404 or response.status_code >= 500):
+                from .direct import gpu_failure
+                gpu_failure(provider)
             _check_status(response, provider)
             for event in response.iter_lines(chunk_size=96):
                 request_timeout(90)
@@ -71,4 +78,13 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
                     if choices:
                         yield (choices[0].get("delta") or {}).get("content") or ""
 
-    return collect_reply(generate(), model, f"direct-{provider}")
+    def guarded():
+        import requests
+        try:
+            yield from generate()
+        except (requests.Timeout, requests.ConnectionError):
+            if provider.startswith("gpu_"):
+                from .direct import gpu_failure
+                gpu_failure(provider)
+            raise
+    return collect_reply(guarded(), model, f"direct-{provider}")

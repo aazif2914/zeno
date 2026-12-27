@@ -362,16 +362,19 @@ def make_handler(brain):
             if u.path == "/api/system-console":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Open System in the local Zeno window."}, 403)
-                from .config import interaction_settings
+                from .config import interaction_settings, load_settings
                 from .providers.ollama import status as ollama_status
                 from .providers.router import route_status
                 from .workstation import system_status
                 from .voice import current_profile
                 from .ears import streaming_status
 
+                cfg = load_settings()
                 speech = streaming_status()
                 return self._json({"host": system_status(include_battery=False), "routing": route_status(),
                                    "ollama": ollama_status(), "interaction": interaction_settings(),
+                                   "zeno_mode": cfg.get("zeno_mode") or "",
+                                   "mode_intro_seen": cfg.get("mode_intro_seen") is True,
                                    "voice": {"phase": speech.get("phase"), "engine": speech.get("engine"),
                                              "profile": current_profile()}})
             if u.path == "/api/status":
@@ -385,10 +388,39 @@ def make_handler(brain):
                     return self._json({"models": chat_models(), "selected": selected_model()})
                 except (OSError, ValueError):
                     return self._json({"error": "Start Ollama on this PC and refresh."}, 503)
+            if u.path == "/api/gpu/notebook":
+                if not self._studio_allowed() or not self._require_token():
+                    return
+                qs = parse_qs(u.query)
+                name = qs.get("name", [""])[0]
+                if name not in ("ZenO_Kaggle_2xT4_Flagship.ipynb", "ZenO_Colab_GPU_Server.ipynb", "ZenO_Colab_Media_Worker.ipynb"):
+                    return self._json({"error": "Unknown notebook"}, 404)
+                from .config import load_settings
+                paired_param = qs.get("paired", [""])[0]
+                use_paired = paired_param == "1" or (
+                    paired_param != "0" and load_settings().get("zeno_mode") == "power"
+                )
+                if use_paired:
+                    from .gpu_pairing import paired_notebook
+                    try:
+                        return self._send(paired_notebook(name), ctype="application/x-ipynb+json")
+                    except ValueError as error:
+                        return self._json({"error": str(error)}, 500)
+                return self._send((ASSET_ROOT / "deploy" / name).read_bytes(), ctype="application/x-ipynb+json")
+            if u.path == "/api/gpu/health":
+                from .providers.direct import probe_gpu_endpoint
+                if not self._require_token():
+                    return
+                slot = parse_qs(u.query).get("slot", ["gpu_primary"])[0]
+                if slot not in ("gpu_primary", "gpu_worker"):
+                    return self._json({"error":"Unknown GPU slot"}, 400)
+                return self._json({"health": probe_gpu_endpoint(slot)})
             if u.path == "/api/keys":
-                ep = custom_endpoint()
+                from .config import gpu_endpoint
+                slots = {slot: {k: v for k,v in gpu_endpoint(slot).items() if k in ("base_url","model")}
+                         for slot in ("gpu_primary", "gpu_worker")}
                 return self._json({"status": key_status(), "providers": list(PROVIDER_NAMES),
-                                   "custom": {"base_url": ep["base_url"], "model": ep["model"]}})
+                                   "custom": slots["gpu_primary"], **slots})
             if u.path == "/api/approvals":
                 if not self._require_token("Reload the dashboard to view approvals."):
                     return None
@@ -632,8 +664,8 @@ def make_handler(brain):
             if u.path == "/api/agents":
                 from .orchestrator import agent_status
                 return self._json(agent_status(m))
-            if u.path == "/api/content/jobs":
-                from .video_build import recent_jobs
+            if u.path in ("/api/content/jobs", "/api/jobs"):
+                from .media_jobs import merged_jobs as recent_jobs
 
                 if not self._require_token("Reload the dashboard to view jobs."):
                     return None
@@ -758,7 +790,7 @@ def make_handler(brain):
             import time
             from .companion import status as companion_status
             from .ears import streaming_status
-            from .video_build import recent_jobs
+            from .media_jobs import merged_jobs as recent_jobs
 
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -913,6 +945,27 @@ def make_handler(brain):
                     return self._json({"interaction": interaction})
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
+            if path == "/api/zeno-mode":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open System in the local Zeno window."}, 403)
+                from .config import interaction_settings, select_zeno_mode
+
+                try:
+                    chosen = select_zeno_mode(str(body.get("mode") or "").strip().lower())
+                    return self._json({"ok": True, "zeno_mode": chosen or "", "interaction": interaction_settings()})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/gpu/pair":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Connections in the local Zeno window."}, 403)
+                from .gpu_pairing import redeem
+                from .providers.direct import probe_gpu_endpoint
+
+                try:
+                    paired = redeem(str(body.get("code") or ""))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                return self._json({**paired, "health": probe_gpu_endpoint(paired["slot"])})
             if path == "/api/studio/space-cleaner/delete":
                 if not self._studio_allowed():
                     return self._json({"error": "Open Space Cleaner in the local Zeno dashboard."}, 403)
@@ -1462,6 +1515,8 @@ def make_handler(brain):
                             cues=body.get("cues") if isinstance(body.get("cues"), list) else None,
                             lane=str(body.get("lane") or "auto"),
                             show_orb=bool(body.get("show_orb", True)),
+                            tools=body.get("tools"), playbook_id=body.get("playbook_id"),
+                            memory_domain=body.get("memory_domain"),
                         )
                         return self._json({"ok": True, "agent": ag, **custom_agents_overview()}, 201)
                     if action == "toggle":
@@ -1494,7 +1549,7 @@ def make_handler(brain):
                         res = run_bot(
                             str(body.get("id") or ""),
                             extra_input=str(body.get("input") or ""),
-                            second_brain=brain.second_brain,
+                            second_brain=brain.second_brain, brain=brain,
                         )
                         return self._json({**res, "summary": bots_summary()})
                     if action == "toggle":
@@ -1523,7 +1578,7 @@ def make_handler(brain):
                         res = run_team_discussion(
                             str(body.get("text") or body.get("message") or ""),
                             thread_id=str(body.get("thread_id") or "") if action == "reply" else str(body.get("thread_id") or ""),
-                            agent_ids=req_agents,
+                            agent_ids=req_agents, brain=brain,
                         )
                         return self._json(res, 200 if res.get("ok") else 503)
                     if action == "select":
@@ -1869,6 +1924,14 @@ def make_handler(brain):
             if path == "/api/keys":
                 provider = str(body.get("provider") or "")
                 key = str(body.get("key") or "")
+                slot = body.get("slot") or provider
+                if slot in ("gpu_primary", "gpu_worker"):
+                    from .config import save_gpu_endpoint
+                    try:
+                        save_gpu_endpoint(slot, str(body["base_url"]), str(body.get("model") or ""), key)
+                    except (KeyError,ValueError) as error:
+                        return self._json({"error":str(error)},400)
+                    return self._json({"ok":True, "status":key_status()})
                 is_custom = provider.lower().strip() == "custom"
                 custom = None
                 if is_custom and ("base_url" in body or "model" in body):
@@ -2056,7 +2119,7 @@ def make_handler(brain):
             if path == "/api/screen/look":
                 from .screen import describe_screen
 
-                scr = describe_screen()
+                scr = describe_screen(prefer_gpu=True) if body.get("prefer_gpu") is True else describe_screen()
                 return self._json({"ok": scr.get("via") != "abstain",
                                    "text": scr.get("text") or "",
                                    "via": scr.get("via") or ""})

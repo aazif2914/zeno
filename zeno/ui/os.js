@@ -229,7 +229,10 @@
     const stage = $('orb-stage'), targets = $('orb-targets');
     let positions = [], hovered = -1, pointerX = 0, pointerY = 0;
     let leanX = 0, leanY = 0, pulse = 0, previous = -1;
-    let scheduled = false, lastTime = 0, dirtyScene = true, slowFrames = 0;
+    let scheduled = false, lastTime = 0, dirtyScene = true;
+    // Integrate speed, never multiply an old timestamp by a new voice level.
+    let rotation = 0, velocity = .24, twist = .09, breath = 0, colorMix = 1;
+    const ease = (ms, duration) => 1 - Math.exp(-ms / duration);
     function redraw() {
       dirtyScene = true;
       if (!scheduled) { scheduled = true; requestAnimationFrame(frame); }
@@ -257,7 +260,7 @@
       const cy = usable / 2 + 4;
       const radius = Math.min(usable * .369, w * (narrow ? .221 : .206), 255);
       const labelSpace = h < 518 ? 32 : 59;
-      const small = Math.min(usable * .092, (usable * .325 - labelSpace) / 2, w * .049, 55);
+      const small = Math.max(5, Math.min(usable * .092, (usable * .325 - labelSpace) / 2, w * .049, 55));
       const outer = Math.min(w * .367, radius * 2.5 + 72);
       const satellites = HEADS.map((_, i) => i).filter(i => i !== activeHeadIdx);
       // Keep the main assistant and custom specialists reachable together.
@@ -351,7 +354,8 @@
     const coreHighlight = [194, 232, 244];
     const curEdge = [44, 186, 212], curShade = [26, 78, 178], curAccent = [126, 98, 198];
     const cClamp = v => Math.max(0, Math.min(1, v));
-    const cRgba = (c, a) => 'rgba(' + c.map(Math.round).join(',') + ',' + cClamp(a) + ')';
+    const lift = v => Math.min(255, Math.round(v * 1.055));
+    const cRgba = (c, a) => 'rgba(' + c.map(lift).join(',') + ',' + cClamp(a) + ')';
     const cArc = (r, start, len, c, a, lw) => {
       ctx.beginPath(); ctx.arc(0, 0, r, start, start + len);
       ctx.strokeStyle = cRgba(c, a); ctx.lineWidth = lw; ctx.stroke();
@@ -513,12 +517,13 @@
       const head = HEADS[pos.i], hover = hovered === pos.i;
       const eCol = head.rgb;
       const sCol = [Math.round(eCol[0] * .45 + 22), Math.round(eCol[1] * .48 + 30), Math.round(eCol[2] * .62 + 54)];
-      const R = pos.r * (hover ? 1.10 : 1);
+      pos.focus = (pos.focus || 0) + (Number(hover) - (pos.focus || 0)) * colorMix;
+      const R = pos.r * (1 + .065 * pos.focus);
       const rot = t * .68 + pos.i * 1.9;
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = hover ? .88 : .52;
+      ctx.globalAlpha = .52 + .30 * pos.focus;
       bloom(0, 0, R * 1.55, eCol, .16);
       const rim = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 1.08);
       rim.addColorStop(0, cRgba(sCol, .03));
@@ -526,10 +531,10 @@
       rim.addColorStop(1, cRgba(eCol, 0));
       ctx.fillStyle = rim;
       ctx.fillRect(-R * 1.1, -R * 1.1, R * 2.2, R * 2.2);
-      silkCorona(R, eCol, sCol, eCol, rot, hover ? .15 : 0, .06, 12, satPath);
+      silkCorona(R, eCol, sCol, eCol, rot, .12 * pos.focus, .06, 12, satPath);
       stardustShell(R, eCol, rot, 0, satGrains, .75);
-      cArc(R * 1.14, rot * .4, 1.0, eCol, hover ? .42 : .16, .8);
-      cArc(R * 1.14, rot * .4 + Math.PI, .75, eCol, hover ? .32 : .12, .7);
+      cArc(R * 1.14, rot * .4, 1.0, eCol, .16 + .26 * pos.focus, .8);
+      cArc(R * 1.14, rot * .4 + Math.PI, .75, eCol, .12 + .20 * pos.focus, .7);
       ctx.restore();
     }
     function drawHeroOrb(pos, energy, state) {
@@ -539,16 +544,15 @@
       const targetS = pos.i === 0 ? theme.shade : [head.rgb[0] * .4 + 18, head.rgb[1] * .42 + 26, head.rgb[2] * .62 + 62];
       const targetA = pos.i === 0 ? theme.accent : head.rgb;
       for (let i = 0; i < 3; i++) {
-        curEdge[i] += (targetE[i] - curEdge[i]) * .12;
-        curShade[i] += (targetS[i] - curShade[i]) * .12;
-        curAccent[i] += (targetA[i] - curAccent[i]) * .12;
+        curEdge[i] += (targetE[i] - curEdge[i]) * colorMix;
+        curShade[i] += (targetS[i] - curShade[i]) * colorMix;
+        curAccent[i] += (targetA[i] - curAccent[i]) * colorMix;
       }
-      const dir = state === 'listening' ? -1 : state === 'speaking' ? 1 : 0;
       const baseR = pos.r * .98;
-      const r = baseR * (1 + energy * dir * .048 + .018 * Math.sin(t * 1.5) + pulse * .03);
-      const rot = t * (theme.speed * 2.2 + energy * .22);
-      const rows = slowFrames >= 5 ? 36 : (smallCPU ? 38 : 60);
-      const mCount = slowFrames >= 5 ? 34 : (smallCPU ? 38 : 58);
+      const r = baseR * (1 + breath + .012 * Math.sin(t * 1.5) + pulse * .022);
+      const rot = rotation;
+      // Stable line density prevents sudden contrast changes on slow frames.
+      const rows = smallCPU ? 38 : 60, mCount = smallCPU ? 38 : 58;
 
       ctx.save();
       ctx.translate(pos.x, pos.y);
@@ -572,13 +576,13 @@
       bloom(-lx, -ly, r * .78, curShade, .38);
       bloom(0, 0, r * .46, curEdge, .07 + energy * .14);
       ctx.globalAlpha = .92;
-      silkCorona(r, curEdge, curShade, curAccent, rot, energy, theme.twist, rows, ringPath);
-      silkMeridians(r, curEdge, curShade, rot, energy, theme.twist, mCount, ringPath);
+      silkCorona(r, curEdge, curShade, curAccent, rot, energy, twist, rows, ringPath);
+      silkMeridians(r, curEdge, curShade, rot, energy, twist, mCount, ringPath);
       ctx.save();
       ctx.rotate(1.06 + .28 * Math.cos(rot * .84));
       ctx.scale(-1, .74 + energy * .10);
       ctx.globalAlpha = .46;
-      silkCorona(.82 * r, curEdge, curShade, curAccent, rot * .92, energy, theme.twist, Math.floor(rows * .7), ringPath);
+      silkCorona(.82 * r, curEdge, curShade, curAccent, rot * .92, energy, twist, Math.floor(rows * .7), ringPath);
       ctx.restore();
       stardustShell(r, curEdge, rot, energy, coreGrains, .92);
       bloom(leanX * 28, leanY * 28, r * .44, curEdge, .09 + energy * .18);
@@ -620,9 +624,8 @@
       scheduled = false;
       if (document.hidden || document.body.dataset.room !== 'command') return;
       if (!reduced) { scheduled = true; requestAnimationFrame(frame); }
-      const elapsed = Math.min(80, now-lastTime);
-      if (!dirtyScene && elapsed < (document.body.dataset.state === 'idle' ? 40 : 30)) return;
-      if (!reduced && !dirtyScene) slowFrames = Math.max(0, Math.min(12, slowFrames + (elapsed > 67 ? 1 : -1)));
+      const elapsed = Math.max(0, Math.min(50, now - lastTime));
+      if (!dirtyScene && elapsed < 30) return;
       lastTime = now; dirtyScene = false;
       const state = document.body.dataset.state || 'idle';
       const listening = state === 'listening';
@@ -643,11 +646,11 @@
       // Clean noise gate + perceptual curve (settles calm in pauses, no fake idle jitter)
       const gate = speaking ? 0.008 : 0.006;
       const scale = speaking ? 0.145 : 0.11;
-      const norm = rawLv <= gate ? 0 : Math.min(1, (rawLv - gate) / scale);
+      const norm = Number.isFinite(rawLv) ? cClamp((rawLv - gate) / scale) : 0;
       const targetE = (!reduced && (listening || speaking))
         ? Math.pow(norm, 0.68)
         : (state === 'thinking' ? 0.22 : 0);
-      const follow = targetE > audioReact.energy ? 0.6 : 0.28;
+      const follow = reduced ? 1 : ease(elapsed, targetE > audioReact.energy ? 105 : 235);
       audioReact.energy += (targetE - audioReact.energy) * follow;
       const e = audioReact.energy;
       document.documentElement.style.setProperty('--audio-energy', e.toFixed(3));
@@ -676,10 +679,19 @@
         if (lw && !lw.hidden) lw.hidden = true;
       }
 
-      const spd = state === 'thinking' ? 0.018 : speaking ? (0.010 + e * 0.008) : listening ? (0.009 + e * 0.006) : 0.0065;
-      if (!reduced) t += spd * elapsed * .06;
-      leanX += (pointerX - leanX)*.12; leanY += (pointerY - leanY)*.12;
-      pulse *= .91;
+      const theme = stateThemes[state] || stateThemes.idle;
+      colorMix = reduced ? 1 : ease(elapsed, 185);
+      if (!reduced) {
+        const motion = ease(elapsed, 260);
+        velocity += (.1 + .50 * theme.speed + e * .115 - velocity) * motion;
+        rotation += velocity * elapsed / 1000;
+        twist += (theme.twist - twist) * motion;
+        breath += (e * (speaking ? .030 : listening ? -.022 : 0) - breath) * ease(elapsed, 130);
+        t += elapsed * .00048;
+        leanX += (pointerX - leanX) * ease(elapsed, 175);
+        leanY += (pointerY - leanY) * ease(elapsed, 175);
+        pulse *= Math.exp(-elapsed / 290);
+      }
       ctx.clearRect(0,0,w,h);
       constellation(e, state);
     }
@@ -1634,6 +1646,23 @@
   let wrState = { active_id: '', active: null, threads: [], available_agents: [] };
   let wrPickedAgents = new Set();
 
+  function buildToolsUsedRow(toolsRaw, extraClass = '') {
+    const items = Array.isArray(toolsRaw) ? toolsRaw : [];
+    if (!items.length) return null;
+    const row = el('div', 'tools-used-row' + (extraClass ? ' ' + extraClass : ''));
+    row.append(el('span', 'tools-used-label', 'Tools run'));
+    for (const item of items.slice(0, 10)) {
+      const name = typeof item === 'string' ? item : (item?.name || item?.tool || '');
+      if (!name) continue;
+      const failed = typeof item === 'object' && item && (item.ok === false || item.status === 'error' || item.status === 'failed');
+      const chip = el('span', 'tools-used-chip' + (failed ? ' is-err' : ''), name);
+      if (typeof item === 'object' && item?.summary) chip.title = String(item.summary).slice(0, 200);
+      row.append(chip);
+    }
+    if (items.length > 10) row.append(el('span', 'tools-used-label', `+${items.length - 10} more`));
+    return row.children.length > 1 ? row : null;
+  }
+
   function renderWarRoom() {
     const tList = $('wr-thread-list');
     if (tList) {
@@ -1701,7 +1730,12 @@
           if (m.round === 1) meta.append(el('span', 'wr-round-tag', 'Round 1 · Take'));
           else if (m.round === 2) meta.append(el('span', 'wr-round-tag', m.reply_to ? `Round 2 · replying to ${m.reply_to}` : 'Round 2 · Debate'));
           else if (m.speaker_kind === 'zeno') meta.append(el('span', 'wr-round-tag', 'Team Summary'));
+          const pbId = m.playbook_id || m.playbook || '';
+          if (pbId) meta.append(el('span', 'wr-round-tag wr-playbook-tag', `Playbook · ${pbId}`));
+          if (Array.isArray(m.evidence) && m.evidence.length) meta.append(el('span', 'wr-round-tag', `${m.evidence.length} source${m.evidence.length === 1 ? '' : 's'}`));
           card.append(meta, el('div', 'wr-msg-body', m.text || ''));
+          const usedRow = buildToolsUsedRow(m.tools_used);
+          if (usedRow) card.append(usedRow);
           stream.append(card);
         }
         stream.scrollTop = stream.scrollHeight;
@@ -1967,6 +2001,9 @@
           if (myBots.length) h2.append(el('span', 'os-chip is-sky', `${myBots.length} bot${myBots.length === 1 ? '' : 's'}`));
           const meta = el('div', 'spec-meta');
           meta.append(el('span', 'os-chip is-muted', a.department || 'team'), el('span', a.lane === 'escalate' ? 'os-chip is-warn' : 'os-chip', a.lane || 'auto'));
+          const pbId = a.playbook_id || a.playbook || '';
+          if (pbId) meta.append(el('span', 'os-chip spec-playbook-chip', `Playbook · ${pbId}`));
+          if (a.memory_domain) meta.append(el('span', 'os-chip is-muted', `mem: ${a.memory_domain}`));
           titleWrap.append(h2, meta);
 
           const acts = el('div', 'os-actions');
@@ -2003,6 +2040,18 @@
           acts.append(deployBtn, toggle);
           head.append(titleWrap, acts);
           card.append(head, el('p', 'muted', a.mission || a.role || ''));
+          const belt = Array.isArray(a.tools) ? a.tools.filter(Boolean) : [];
+          if (belt.length) {
+            const tRow = el('div', 'spec-tools');
+            tRow.append(el('span', 'spec-tools-label', 'Tool belt'));
+            for (const toolName of belt.slice(0, 8)) tRow.append(el('span', 'tool-belt-chip', String(toolName)));
+            if (belt.length > 8) {
+              const more = el('span', 'os-chip is-muted', `+${belt.length - 8}`);
+              more.title = belt.slice(8).join(', ');
+              tRow.append(more);
+            }
+            card.append(tRow);
+          }
 
           const presets = (botCache.presets?.[a.id] || []).filter(p => !myBots.some(b => b.task_prompt === p.task_prompt));
           if (presets.length) {
@@ -2033,6 +2082,8 @@
               top.append(nm, bChip);
               row.append(top, el('p', 'bot-task-preview', b.task_prompt));
               if (b.last_output) row.append(el('div', 'bot-output', (b.last_error ? 'Previous result: ' : '') + b.last_output));
+              const botTools = buildToolsUsedRow(b.tools_used || b.last_tools_used, 'bot-row-tools');
+              if (botTools) row.append(botTools);
               if (b.last_error) row.append(el('div', 'bot-output', `Error: ${b.last_error}`));
               const bActs = el('div', 'bot-actions');
               const runBtn = el('button', 'os-btn-primary os-btn-sm', '▶ Run'); runBtn.type = 'button'; runBtn.disabled = !a.enabled || ['stopped','running'].includes(b.status);
@@ -2302,183 +2353,331 @@
     } catch (err) { $('gpu-note').textContent = err.message; }
   };
 
-  /* ── Live Google Colab GPU Server Bridge (OpenAI-compatible /v1) ──── */
-  if ($('colab-preset')) $('colab-preset').addEventListener('change', () => {
-    if ($('colab-model')) $('colab-model').value = $('colab-preset').value;
+  /* ── Dual-GPU Cloud Cluster Bridge (gpu_primary + gpu_worker) ──────── */
+  const GPU_SLOTS = {
+    gpu_primary: {
+      prefix: 'gpu-primary',
+      provider: 'custom',
+      defaultModel: 'qwen4-35b-a3b-q4_k_m',
+      metaFallback: 'Qwen4-35B-A3B Q4_K_M + Vision or dense 32B',
+      label: 'GPU 1 · Flagship Brain',
+    },
+    gpu_worker: {
+      prefix: 'gpu-worker',
+      provider: 'gpu_worker',
+      defaultModel: 'qwen2.5vl:7b',
+      metaFallback: 'LLM specialist or async /media/jobs worker',
+      label: 'GPU 2 · Parallel Worker / Media',
+    },
+  };
+  const gpuHealthState = { gpu_primary: null, gpu_worker: null };
+  let activeZenoMode = '';
+
+  function renderZenoMode(mode) {
+    activeZenoMode = mode || '';
+    document.querySelectorAll('[data-zeno-mode]').forEach(btn => {
+      const on = btn.dataset.zenoMode === activeZenoMode;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    const isPower = activeZenoMode === 'power';
+    const inp = $('gpu-pair-code'), pbtn = $('gpu-pair-btn'), hint = $('zeno-mode-hint');
+    if (inp) inp.disabled = !isPower;
+    if (pbtn) pbtn.disabled = !isPower;
+    if (hint) {
+      hint.textContent = isPower
+        ? 'Power active · Cloud GPUs enabled and notebook downloads include a single-use ZP1 code.'
+        : activeZenoMode === 'local'
+          ? 'Local active · All inference stays offline on this laptop.'
+          : 'Switch to Power to unlock Cloud GPUs and single-use ZP1 notebook pairing.';
+    }
+  }
+
+  document.querySelectorAll('[data-zeno-mode]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const chosen = btn.dataset.zenoMode;
+      btn.disabled = true;
+      try {
+        const res = await api('/api/zeno-mode', { mode: chosen });
+        renderZenoMode(res.zeno_mode);
+        toast(`Mode set to ${chosen[0].toUpperCase() + chosen.slice(1)}.`);
+        loadKeys();
+      } catch (err) { toast(err.message); }
+      finally { btn.disabled = false; }
+    });
   });
-  if ($('colab-prefer')) $('colab-prefer').addEventListener('change', async () => {
-    const on = Boolean($('colab-prefer').checked);
+
+  $('gpu-pair-form')?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const inp = $('gpu-pair-code'), btn = $('gpu-pair-btn'), status = $('gpu-pair-status');
+    const code = (inp?.value || '').trim();
+    if (!code) { if (status) status.textContent = 'Paste the ZP1.k / ZP1.c / ZP1.m code from your notebook.'; return; }
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = 'Redeeming single-use pairing code…';
     try {
-      await api('/api/system-console/settings', { prefer_colab: on });
-      toast(on ? 'Colab GPU set as primary provider.' : 'Colab GPU switched back to fallback.');
-    } catch (err) { $('colab-prefer').checked = !on; toast(err.message); }
+      const res = await api('/api/gpu/pair', { code }, 25000);
+      if (inp) inp.value = '';
+      const slotLabel = res.slot === 'gpu_worker' ? 'GPU 2' : 'GPU 1';
+      if (status) status.textContent = `Paired ${slotLabel} · ${res.mode || 'online'}${res.model ? ` (${res.model})` : ''}.`;
+      toast(`${slotLabel} paired via one-time code.`);
+      await loadKeys();
+      if (res.slot && res.health) {
+        const meta = GPU_SLOTS[res.slot];
+        renderGpuHealth(res.slot, res.health, {
+          base_url: $(`${meta.prefix}-url`)?.value.trim() || 'paired',
+          model: res.model || $(`${meta.prefix}-model`)?.value.trim() || '',
+        });
+      }
+    } catch (err) {
+      if (status) status.textContent = err.message;
+    } finally {
+      if (btn) btn.disabled = activeZenoMode !== 'power';
+    }
   });
-  if ($('local-web-toggle')) $('local-web-toggle').addEventListener('change', async () => {
+
+  function renderGpuHealth(slotId, health, cfg = {}) {
+    const meta = GPU_SLOTS[slotId];
+    if (!meta) return;
+    gpuHealthState[slotId] = health || null;
+    const pill = $(`${meta.prefix}-health-pill`);
+    const badge = $(`${meta.prefix}-model-badge`);
+    const info = $(`${meta.prefix}-health-meta`);
+    const configured = Boolean(cfg?.base_url);
+    if (pill) {
+      let label = 'Offline';
+      pill.classList.remove('is-warn', 'is-sky', 'is-muted');
+      if (health && health.ok) {
+        if (health.mode === 'media') {
+          label = 'Media Ready';
+          pill.classList.add('is-sky');
+        } else if (health.mode === 'llm' && health.vision) {
+          label = 'LLM + Vision';
+        } else if (health.mode === 'llm') {
+          label = 'LLM Ready';
+        } else {
+          label = 'Connected';
+        }
+      } else {
+        pill.classList.add(configured ? 'is-warn' : 'is-muted');
+      }
+      pill.textContent = label;
+    }
+    if (badge) {
+      badge.textContent = health?.model || cfg?.model || 'No model';
+      const parts = [];
+      if (health?.tier) parts.push(health.tier);
+      if (health?.vram_gb) parts.push(`${health.vram_gb} GB VRAM`);
+      if (health?.ram_gb) parts.push(`${health.ram_gb} GB RAM`);
+      badge.title = parts.join(' · ');
+    }
+    if (info) {
+      if (health?.ok && health.mode === 'media') {
+        const caps = Array.isArray(health.capabilities) && health.capabilities.length ? health.capabilities.join(', ') : 't2v, i2v, lipsync';
+        const q = Number.isFinite(health.queue_depth) ? ` · queue ${health.queue_depth}` : '';
+        info.textContent = `Async /media/jobs (${caps})${q}`;
+      } else if (health?.ok && health.mode === 'llm') {
+        const tier = health.tier ? `${health.tier} · ` : '';
+        info.textContent = `${tier}${health.vision ? 'Vision + tool calling ready' : 'Text + tool calling ready'}`;
+      } else if (configured) {
+        info.textContent = 'Saved · click Check /health to verify tunnel';
+      } else {
+        info.textContent = meta.metaFallback;
+      }
+    }
+    const cluster = $('gpu-cluster-chip');
+    if (cluster) {
+      const online = ['gpu_primary', 'gpu_worker'].filter(s => gpuHealthState[s]?.ok).length;
+      cluster.classList.remove('is-muted', 'is-warn');
+      if (online === 2) cluster.textContent = '2/2 Online';
+      else if (online === 1) cluster.textContent = '1/2 Online';
+      else { cluster.textContent = 'Offline'; cluster.classList.add('is-muted'); }
+    }
+  }
+
+  function saveBlob(filename, content, mime = 'application/x-ipynb+json') {
+    const blob = new Blob([content], { type: mime });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+  }
+
+  async function downloadGpuNotebook(filename, statusElId, fallbackNote) {
+    const status = $(statusElId);
+    if (status) status.textContent = `Preparing ${filename}…`;
+    try {
+      const suffix = activeZenoMode === 'power' ? '&paired=1' : '&paired=0';
+      const res = await fetch(`/api/gpu/notebook?name=${encodeURIComponent(filename)}${suffix}`, {
+        headers: { 'X-Zeno-Token': TOKEN },
+      });
+      if (res.ok) {
+        const text = await res.text();
+        saveBlob(filename, text);
+        if (status) status.textContent = activeZenoMode === 'power'
+          ? `Downloaded paired ${filename} — run all cells and paste the single-use ZP1 code above.`
+          : `Downloaded ${filename} — keep the notebook Private and run all cells.`;
+        return;
+      }
+    } catch (_) { /* fall back to local notebook guidance */ }
+    if (status) status.textContent = fallbackNote;
+    toast(`Open deploy/${filename} from your ZenO folder.`);
+  }
+
+  $('gpu-kaggle-download')?.addEventListener('click', () => downloadGpuNotebook(
+    'ZenO_Kaggle_2xT4_Flagship.ipynb',
+    'gpu-primary-status',
+    'Upload deploy/ZenO_Kaggle_2xT4_Flagship.ipynb to Kaggle (Private, GPU T4 x2, Internet ON).'
+  ));
+  $('gpu-colab-llm-download')?.addEventListener('click', () => downloadGpuNotebook(
+    'ZenO_Colab_GPU_Server.ipynb',
+    'gpu-worker-status',
+    'Upload deploy/ZenO_Colab_GPU_Server.ipynb to Colab (Private, T4 GPU).'
+  ));
+  $('gpu-colab-media-download')?.addEventListener('click', () => downloadGpuNotebook(
+    'ZenO_Colab_Media_Worker.ipynb',
+    'gpu-worker-status',
+    'Upload deploy/ZenO_Colab_Media_Worker.ipynb to Colab (Private, T4 GPU).'
+  ));
+
+  $('gpu-primary-preset')?.addEventListener('change', () => {
+    if ($('gpu-primary-model')) $('gpu-primary-model').value = $('gpu-primary-preset').value;
+  });
+  $('gpu-worker-preset')?.addEventListener('change', () => {
+    if ($('gpu-worker-model')) $('gpu-worker-model').value = $('gpu-worker-preset').value;
+  });
+
+  $('gpu-for-heavy')?.addEventListener('change', async () => {
+    const on = Boolean($('gpu-for-heavy').checked);
+    try {
+      await api('/api/system-console/settings', { gpu_for_heavy: on });
+      toast(on ? 'Heavy tasks routed to Cloud GPUs first.' : 'Heavy tasks routed to OpenCode / Cloud APIs.');
+    } catch (err) { $('gpu-for-heavy').checked = !on; toast(err.message); }
+  });
+  $('gpu-for-chat')?.addEventListener('change', async () => {
+    const on = Boolean($('gpu-for-chat').checked);
+    try {
+      await api('/api/system-console/settings', { gpu_for_chat: on });
+      toast(on ? 'GPU forced ahead of Cloud APIs for everyday chat.' : 'Everyday chat restored to fast Cloud APIs.');
+    } catch (err) { $('gpu-for-chat').checked = !on; toast(err.message); }
+  });
+  $('local-web-toggle')?.addEventListener('change', async () => {
     const on = Boolean($('local-web-toggle').checked);
     try {
       await api('/api/system-console/settings', { local_web_search: on });
-      toast(on ? 'Live web context ON for local & Colab models.' : 'Live web context OFF for local & Colab models.');
+      toast(on ? 'Live web context ON for local & GPU models.' : 'Live web context OFF for local & GPU models.');
     } catch (err) { $('local-web-toggle').checked = !on; toast(err.message); }
   });
-  if ($('colab-server-download')) $('colab-server-download').onclick = () => {
-    const chosenModel = ($('colab-preset')?.value || $('colab-model')?.value || 'qwen2.5:7b-instruct').replace(/[^a-zA-Z0-9._:-]/g, '') || 'qwen2.5:7b-instruct';
-    const cell = source => ({cell_type:'code',metadata:{},execution_count:null,outputs:[],source});
-    const nb = {
-      nbformat:4, nbformat_minor:4,
-      metadata:{accelerator:'GPU',kernelspec:{name:'python3',display_name:'Python 3'}},
-      cells:[
-        {cell_type:'markdown',metadata:{},source:[
-          '## ZenO · Live Google Colab GPU Server\n',
-          'Connect your laptop directly to this Colab GPU using an **OpenAI-compatible `/v1` endpoint**.\n',
-          '1. Go to **Runtime → Change runtime type → T4 GPU** (or better).\n',
-          '2. Run all cells below.\n',
-          '3. Copy the printed **Colab Tunnel URL**, **Model**, and **API Key** into **ZenO → Voice & Keys → AI Keys → Connect Laptop to Google Colab**.\n',
-          'Note: Free Colab sessions disconnect when idle. Stop this cell whenever you are done.'
-        ]},
-        cell([
-          'import torch\n',
-          'if not torch.cuda.is_available():\n',
-          '    raise RuntimeError("Select Runtime → Change runtime type → GPU first.")\n',
-          'print("GPU ready:", torch.cuda.get_device_name(0))'
-        ]),
-        cell([
-          '# Install Ollama + Cloudflare quick tunnel (no ngrok account needed)\n',
-          '!apt-get -qq update && apt-get -qq install -y curl zstd pciutils > /dev/null\n',
-          '!curl -fsSL https://ollama.com/install.sh | sh > /dev/null\n',
-          '!wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared\n',
-          'print("Ollama & cloudflared installed.")'
-        ]),
-        cell([
-          'import os, re, secrets, subprocess, time, urllib.request\n',
-          'MODEL = "' + chosenModel + '"  # Change to any Ollama model if desired\n',
-          'API_KEY = "zeno-colab-" + secrets.token_hex(12)\n',
-          'env = os.environ.copy()\n',
-          'env["OLLAMA_HOST"] = "127.0.0.1:11434"\n',
-          'env["OLLAMA_ORIGINS"] = "*"\n',
-          'ollama_proc = subprocess.Popen(["ollama", "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
-          'for _ in range(30):\n',
-          '    try:\n',
-          '        urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2)\n',
-          '        break\n',
-          '    except Exception:\n',
-          '        time.sleep(1)\n',
-          'print(f"Pulling {MODEL} (first run takes ~1-2 min)...")\n',
-          'subprocess.run(["ollama", "pull", MODEL], check=True)\n',
-          '# Start a lightweight bearer-token proxy in front of Ollama /v1\n',
-          'proxy_code = f"""\n',
-          'import http.server, urllib.request, os\n',
-          'TOKEN = {API_KEY!r}\n',
-          'class H(http.server.BaseHTTPRequestHandler):\n',
-          '    def _fwd(self):\n',
-          '        if self.headers.get("Authorization") != f"Bearer {{TOKEN}}":\n',
-          '            self.send_response(401); self.end_headers(); self.wfile.write(b"{{\\"error\\":\\"unauthorized\\"}}"); return\n',
-          '        n = int(self.headers.get("Content-Length") or 0)\n',
-          '        body = self.rfile.read(n) if n else None\n',
-          '        req = urllib.request.Request("http://127.0.0.1:11434" + self.path, data=body, method=self.command,\n',
-          '            headers={{"Content-Type": self.headers.get("Content-Type", "application/json")}})\n',
-          '        try:\n',
-          '            with urllib.request.urlopen(req, timeout=180) as r:\n',
-          '                out = r.read()\n',
-          '                self.send_response(r.status); self.send_header("Content-Type", r.headers.get("Content-Type", "application/json")); self.end_headers(); self.wfile.write(out)\n',
-          '        except urllib.error.HTTPError as e:\n',
-          '            out = e.read(); self.send_response(e.code); self.end_headers(); self.wfile.write(out)\n',
-          '    def do_GET(self): self._fwd()\n',
-          '    def do_POST(self): self._fwd()\n',
-          '    def log_message(self, *a): pass\n',
-          'http.server.ThreadingHTTPServer(("127.0.0.1", 11435), H).serve_forever()\n',
-          '"""\n',
-          'open("/tmp/zeno_proxy.py", "w").write(proxy_code)\n',
-          'proxy_proc = subprocess.Popen(["python3", "/tmp/zeno_proxy.py"])\n',
-          'cf_log = open("/tmp/cf.log", "w+")\n',
-          'cf_proc = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:11435", "--no-autoupdate"], stdout=cf_log, stderr=subprocess.STDOUT)\n',
-          'url = None\n',
-          'for _ in range(45):\n',
-          '    time.sleep(1)\n',
-          '    text = open("/tmp/cf.log").read()\n',
-          '    m = re.search(r"https://[a-z0-9-]+\\.trycloudflare\\.com", text)\n',
-          '    if m: url = m.group(0) + "/v1"; break\n',
-          'if not url:\n',
-          '    raise RuntimeError("Could not get Cloudflare tunnel URL. Check /tmp/cf.log")\n',
-          'print("="*58)\n',
-          'print("COPY THESE INTO ZENO (Voice & Keys -> AI Keys -> Colab):")\n',
-          'print("  Colab Tunnel URL :", url)\n',
-          'print("  Model            :", MODEL)\n',
-          'print("  API Key          :", API_KEY)\n',
-          'print("="*58)\n',
-          'print("Keep this cell running while using ZenO with Colab.")\n',
-          'while True: time.sleep(60)'
-        ])
-      ]
-    };
-    const blob = new Blob([JSON.stringify(nb, null, 2)], {type:'application/x-ipynb+json'});
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'ZenO_Colab_GPU_Server.ipynb';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1500);
-    if ($('colab-status')) $('colab-status').textContent = 'Downloaded ZenO_Colab_GPU_Server.ipynb — upload it to Colab and run all cells.';
-  };
-  if ($('colab-connect-form')) $('colab-connect-form').addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const url = ($('colab-url')?.value || '').trim().replace(/\/+$/, '');
-    const model = ($('colab-model')?.value || '').trim() || 'qwen2.5:7b-instruct';
-    const key = ($('colab-key')?.value || '').trim();
-    const status = $('colab-status'), chip = $('colab-chip');
-    if (!url || !/^https?:\/\//i.test(url)) { if (status) status.textContent = 'Paste the https://...trycloudflare.com/v1 URL from Colab.'; return; }
-    if (status) status.textContent = 'Saving and checking Colab connection…';
-    if ($('colab-connect-btn')) $('colab-connect-btn').disabled = true;
+
+  async function probeGpuSlot(slotId) {
+    const meta = GPU_SLOTS[slotId];
+    if (!meta) return;
+    const status = $(`${meta.prefix}-status`);
+    const btn = $(`${meta.prefix}-health-btn`);
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = `Checking ${meta.label} /health…`;
     try {
-      const payload = { provider: 'custom', base_url: url, model };
-      if (key) payload.key = key;
-      await api('/api/keys', payload);
-      const check = await api('/api/keys/test?provider=custom&scope=models', undefined, 30000);
-      const ok = Boolean(check.ok);
-      if (chip) { chip.textContent = ok ? 'Connected' : 'Saved · Check URL'; chip.classList.toggle('is-warn', !ok); }
-      if (status) status.textContent = ok ? `Connected to Colab GPU (${model}).` : (check.report || 'Endpoint saved, but check failed. Confirm the Colab cell is still running.');
-      if ($('colab-key')) $('colab-key').value = '';
-      toast(ok ? 'Laptop connected to Google Colab GPU!' : 'Colab settings saved.');
-      loadKeys();
-    } catch (err) {
-      if (chip) { chip.textContent = 'Error'; chip.classList.add('is-warn'); }
-      if (status) status.textContent = err.message;
+      const res = await api(`/api/gpu/health?slot=${encodeURIComponent(slotId)}`, undefined, 20000);
+      const health = res.health || res;
+      const cfg = { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model: $(`${meta.prefix}-model`)?.value.trim() || '' };
+      renderGpuHealth(slotId, health, cfg);
+      if (status) status.textContent = health?.ok ? `Healthy · ${health.mode || 'online'}${health.model ? ` (${health.model})` : ''}` : (health?.error || 'Endpoint offline.');
+      return;
+    } catch (_) {
+      if (slotId === 'gpu_primary') {
+        try {
+          const check = await api('/api/keys/test?provider=custom&scope=models', undefined, 30000);
+          const ok = Boolean(check.ok);
+          const model = $(`${meta.prefix}-model`)?.value.trim() || meta.defaultModel;
+          const cfg = { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model };
+          renderGpuHealth(slotId, ok ? { ok: true, mode: 'llm', vision: false, model } : { ok: false }, cfg);
+          if (status) status.textContent = ok ? `Reachable via /v1/models (${model}).` : (check.report || 'Tunnel offline.');
+          return;
+        } catch (err2) {
+          if (status) status.textContent = err2.message;
+        }
+      } else if (status) {
+        status.textContent = 'Health endpoint offline or not yet enabled.';
+      }
+      renderGpuHealth(slotId, { ok: false }, { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model: $(`${meta.prefix}-model`)?.value.trim() || '' });
     } finally {
-      if ($('colab-connect-btn')) $('colab-connect-btn').disabled = false;
+      if (btn) btn.disabled = false;
     }
-  });
-  if ($('colab-disconnect')) $('colab-disconnect').onclick = async () => {
-    try {
-      await api('/api/keys', { provider: 'custom', base_url: '', model: '', key: '' });
-      if ($('colab-url')) $('colab-url').value = '';
-      if ($('colab-key')) $('colab-key').value = '';
-      if ($('colab-chip')) { $('colab-chip').textContent = 'Not connected'; $('colab-chip').classList.remove('is-warn'); }
-      if ($('colab-status')) $('colab-status').textContent = 'Disconnected Colab GPU endpoint.';
-      toast('Colab disconnected.');
-      loadKeys();
-    } catch (err) { if ($('colab-status')) $('colab-status').textContent = err.message; }
-  };
+  }
+
+  function wireGpuSlot(slotId) {
+    const meta = GPU_SLOTS[slotId];
+    $(`${meta.prefix}-health-btn`)?.addEventListener('click', () => probeGpuSlot(slotId));
+    $(`${meta.prefix}-form`)?.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const url = ($(`${meta.prefix}-url`)?.value || '').trim().replace(/\/+$/, '');
+      const model = ($(`${meta.prefix}-model`)?.value || '').trim() || meta.defaultModel;
+      const key = ($(`${meta.prefix}-key`)?.value || '').trim();
+      const status = $(`${meta.prefix}-status`);
+      const btn = $(`${meta.prefix}-connect`);
+      if (!url || !/^https?:\/\//i.test(url)) {
+        if (status) status.textContent = 'Paste the https://...trycloudflare.com URL from the notebook.';
+        return;
+      }
+      if (btn) btn.disabled = true;
+      if (status) status.textContent = `Saving and testing ${meta.label}…`;
+      try {
+        const payload = { provider: meta.provider, slot: slotId, base_url: url, model };
+        if (key) payload.key = key;
+        await api('/api/keys', payload);
+        if ($(`${meta.prefix}-key`)) $(`${meta.prefix}-key`).value = '';
+        await probeGpuSlot(slotId);
+        toast(`${meta.label} settings saved.`);
+        loadKeys();
+      } catch (err) {
+        renderGpuHealth(slotId, { ok: false }, { base_url: url, model });
+        if (status) status.textContent = err.message;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+    $(`${meta.prefix}-disconnect`)?.addEventListener('click', async () => {
+      try {
+        await api('/api/keys', { provider: meta.provider, slot: slotId, base_url: '', model: '', key: '' });
+        if ($(`${meta.prefix}-url`)) $(`${meta.prefix}-url`).value = '';
+        if ($(`${meta.prefix}-key`)) $(`${meta.prefix}-key`).value = '';
+        renderGpuHealth(slotId, null, {});
+        if ($(`${meta.prefix}-status`)) $(`${meta.prefix}-status`).textContent = `Disconnected ${meta.label}.`;
+        toast(`${meta.label} disconnected.`);
+        loadKeys();
+      } catch (err) {
+        if ($(`${meta.prefix}-status`)) $(`${meta.prefix}-status`).textContent = err.message;
+      }
+    });
+  }
+  wireGpuSlot('gpu_primary');
+  wireGpuSlot('gpu_worker');
 
   async function loadKeys() {
     loadLocalModels();
     const box = $('os-keys-list');
     const [kd, sc] = await Promise.allSettled([api('/api/keys'), api('/api/system-console')]);
     const settings = sc.value?.interaction;
+    renderZenoMode(sc.value?.zeno_mode || '');
     $('os-inf-chip').textContent = !settings ? 'Unavailable' : settings.local_only ? 'Local only' : settings.prefer_ollama ? 'Prefer Ollama' : 'Prefer API';
     document.querySelectorAll('[data-inf-mode]').forEach(c => {
       c.disabled = !settings || settings.local_only;
       const active = !c.disabled && (c.dataset.infMode === 'hybrid') === Boolean(settings?.prefer_ollama);
       c.classList.toggle('is-selected', active); c.setAttribute('aria-pressed', String(active));
     });
-    if ($('colab-prefer')) $('colab-prefer').checked = Boolean(settings?.prefer_colab);
+    if ($('gpu-for-heavy')) $('gpu-for-heavy').checked = settings ? Boolean(settings.gpu_for_heavy !== false) : true;
+    if ($('gpu-for-chat')) $('gpu-for-chat').checked = Boolean(settings?.gpu_for_chat ?? settings?.prefer_colab ?? false);
     if ($('local-web-toggle')) $('local-web-toggle').checked = settings ? Boolean(settings.local_web_search !== false) : true;
     if (kd.status !== 'fulfilled') { box.textContent = 'Could not load keys. Reopen this tab to retry.'; return; }
-    const custom = kd.value.custom || {};
-    if ($('colab-url') && !$('colab-url').value && custom.base_url) $('colab-url').value = custom.base_url;
-    if ($('colab-model') && custom.model) $('colab-model').value = custom.model;
-    if ($('colab-preset') && custom.model && Array.from($('colab-preset').options).some(o => o.value === custom.model)) $('colab-preset').value = custom.model;
-    if ($('colab-chip')) {
-      const hasColab = Boolean(custom.base_url && kd.value.status?.custom);
-      $('colab-chip').textContent = hasColab ? 'Configured' : 'Not connected';
-      $('colab-chip').classList.toggle('is-warn', !hasColab);
+    const primary = kd.value.gpu_primary || kd.value.custom || {};
+    const worker = kd.value.gpu_worker || {};
+    for (const [slotId, cfg] of [['gpu_primary', primary], ['gpu_worker', worker]]) {
+      const meta = GPU_SLOTS[slotId];
+      if ($(`${meta.prefix}-url`) && !$(`${meta.prefix}-url`).value && cfg.base_url) $(`${meta.prefix}-url`).value = cfg.base_url;
+      if ($(`${meta.prefix}-model`) && cfg.model) $(`${meta.prefix}-model`).value = cfg.model;
+      const preset = $(`${meta.prefix}-preset`);
+      if (preset && cfg.model && Array.from(preset.options).some(o => o.value === cfg.model)) preset.value = cfg.model;
+      renderGpuHealth(slotId, cfg.health || null, cfg);
     }
     box.replaceChildren(...Object.entries(kd.value.status || {}).filter(([id]) => id !== 'meta')
       .map(([id, masked]) => providerRow(id, masked, kd.value.custom)));
@@ -2822,11 +3021,12 @@
     }
   }
   function startLiveTelemetry() {
+    let streamRevision = 0;
     if (typeof EventSource !== 'undefined' && TOKEN) {
       try {
         const es = new EventSource('/api/events?token=' + encodeURIComponent(TOKEN));
         es.addEventListener('state', ev => {
-          try { const d = JSON.parse(ev.data || '{}'); if (d.mic) applyLiveTelemetry(d.mic); } catch {}
+          try { const d = JSON.parse(ev.data || '{}'); if (d.mic) { streamRevision++; applyLiveTelemetry(d.mic); } } catch {}
         });
       } catch {}
     }
@@ -2835,8 +3035,9 @@
       if (!document.hidden && !polling) {
         polling = true;
         try {
+          const revision = streamRevision;
           const mic = await api('/api/mic/level', undefined, 1600);
-          applyLiveTelemetry(mic);
+          if (revision === streamRevision) applyLiveTelemetry(mic);
         } catch {}
         finally { polling = false; }
       }

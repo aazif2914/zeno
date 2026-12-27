@@ -314,7 +314,7 @@ def _handle_creator_intro(brain, text: str, low: str, match):
     "colab_credentials_paste",
     lambda t, low: (
         re.search(r"https://[a-z0-9-]+\.trycloudflare\.com(?:/v1)?", t, re.I)
-        and re.search(r"zeno-colab-[a-z0-9]+", t, re.I)
+        and re.search(r"zeno-(?:gpu|media|colab)-[a-z0-9]+", t, re.I)
     ),
     agent="operator",
     help_text="Paste Colab Tunnel URL + API key to auto-connect",
@@ -324,11 +324,24 @@ def _handle_colab_credentials(brain, text: str, low: str, match):
     from .config import set_custom_endpoint, set_interaction, set_key
 
     url_m = re.search(r"(https://[a-z0-9-]+\.trycloudflare\.com)(/v1)?", text, re.I)
-    key_m = re.search(r"(zeno-colab-[a-z0-9]+)", text, re.I)
+    key_m = re.search(r"(zeno-(?:gpu|media|colab)-[a-z0-9]+)", text, re.I)
     model_m = re.search(r"(?:model\s*[:=]\s*)([a-zA-Z0-9._:/-]+)", text, re.I)
     base_url = url_m.group(1).rstrip("/") + "/v1"
     api_key = key_m.group(1)
     model = (model_m.group(1) if model_m else "qwen2.5:7b-instruct").strip()[:120]
+
+    # Preserve the original short-key Colab card for legacy profiles.
+    if "gpu 2" in low or "colab tunnel url" not in low or not api_key.startswith("zeno-colab-") or len(api_key.split("-")[-1]) >= 32:
+        from .config import save_gpu_endpoint
+        from .providers.direct import probe_gpu_endpoint
+        slot = "gpu_primary" if api_key.startswith("zeno-gpu-") else "gpu_worker"
+        if len(re.findall(r"zeno-(?:gpu|media|colab)-[a-z0-9]+",low)) != 1:
+            return ActionResult("Connect one GPU at a time in Cloud GPUs.", "failed")
+        save_gpu_endpoint(slot, base_url, model if model_m else "", api_key)
+        health = probe_gpu_endpoint(slot)
+        if health.get("ok"):
+            return ActionResult(f"{slot} connected in {health['mode']} mode.", "done")
+        return ActionResult(f"{slot} saved. Check the tunnel and key in Cloud GPUs.", "partial")
 
     try:
         set_custom_endpoint(base_url, model)
@@ -366,7 +379,7 @@ def _handle_colab_credentials(brain, text: str, low: str, match):
     "colab_guide",
     lambda t, low: re.fullmatch(
         _POLITE
-        + r"(?:connect|hook up|link|setup|set up|open|use)\s+(?:my\s+|to\s+|with\s+)*(?:google\s+)?colab(?:\s+gpu|\s+server)?[.?!]*",
+        + r"(?:connect|hook up|link|setup|set up|open|use)\s+(?:my\s+|to\s+|with\s+)*(?:google\s+)?(?:colab|kaggle|gpu)(?:\s+gpu|\s+server)?[.?!]*",
         low.strip(),
     ),
     agent="operator",
@@ -376,6 +389,14 @@ def _handle_colab_guide(brain, text: str, low: str, match):
     from .config import ASSET_ROOT
     from .workstation import open_url
 
+    if "kaggle" in low:
+        try:
+            open_url("https://www.kaggle.com/code")
+        except Exception:
+            pass
+        return ActionResult("In Cloud GPUs download the Kaggle flagship notebook. Choose two T4 GPUs, run it, and enter its URL, model and key in GPU 1.", "done")
+    if "colab" not in low:
+        return ActionResult("Open Voice & Keys > Cloud GPUs. Choose GPU 1 for Kaggle or GPU 2 for Colab. Download the matching notebook and enter its 3 lines there.", "done")
     nb_path = ASSET_ROOT / "deploy" / "ZenO_Colab_GPU_Server.ipynb"
     try:
         open_url("https://colab.research.google.com/")
@@ -383,10 +404,10 @@ def _handle_colab_guide(brain, text: str, low: str, match):
         pass
     nb_hint = str(nb_path) if nb_path.is_file() else "Voice & Keys -> AI Keys -> Download Colab Server (.ipynb)"
     return ActionResult(
-        "I opened Google Colab in your browser so we can hook up a free T4 GPU together. "
+        "In Google Colab, select a T4 GPU if available. "
         f"1) Upload {nb_hint}. "
         "2) Go to Runtime → Change runtime type → T4 GPU, then click Run all. "
         "3) Wait ~2–3 minutes until Cell 3 prints the Colab Tunnel URL, Model, and API Key — "
-        "then paste those 3 lines right here in chat and I'll connect and test everything automatically.",
+        "then enter those 3 lines in Cloud GPUs under GPU 2 and press Connect.",
         "done",
     )

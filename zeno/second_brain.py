@@ -18,6 +18,7 @@ import unicodedata
 from .config import DATA_DIR
 
 DOMAINS = (
+    "software", "sales", "ops", "research", "qa", "policy", "content", "school",
     "trading", "ecommerce", "marketing", "business", "automation",
     "academics", "admin", "events", "study", "general",
 )
@@ -270,6 +271,8 @@ def _normalize_domain(domain: str) -> str:
         "flashcard": "study", "flashcards": "study", "revision": "study",
         "homework": "study", "assignment": "study",
     }
+    if low in DOMAINS:
+        return low
     resolved = aliases.get(low, (domain or "general").strip().lower())
     return resolved if resolved in DOMAINS else "general"
 

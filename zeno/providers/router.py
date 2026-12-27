@@ -21,7 +21,7 @@ from .streaming import call_streaming
 from .opencode_local import call_local
 from .opencode_service import call_service
 
-DIRECT_ORDER = ("gemini", "claude", "openai", "groq", "deepseek", "openrouter", "nvidia", "opencode", "custom")
+DIRECT_ORDER = ("gemini", "groq", "opencode", "openrouter", "nvidia", "claude", "openai", "deepseek", "custom")
 _CODING = re.compile(
     r"(?i)\b(?:debug|refactor|implement|compile|traceback|stack trace|pull request|"
     r"code review|coding task|unit tests?|write (?:me )?(?:some )?(?:python|javascript|js|ts|html|css|sql|rust|go|java|c\+\+)?\s*code|"
@@ -51,6 +51,9 @@ def _model_label(value):
 
 def _direct_model(route):
     from .direct import CLAUDE_DEFAULT, GEMINI_DEFAULT, OPENAI_COMPAT, custom_endpoint
+    if route in ("gpu_primary", "gpu_worker"):
+        from .direct import probe_gpu_endpoint
+        return probe_gpu_endpoint(route).get("model", "")
     if route == "custom":
         return custom_endpoint()["model"]
     return {"gemini": GEMINI_DEFAULT, "claude": CLAUDE_DEFAULT}.get(
@@ -180,7 +183,7 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
     def ask_direct(name: str) -> dict:
         def request():
             req_prompt = prompt
-            if (name == "custom" and not tools and not image_b64
+            if (name in ("custom","gpu_primary","gpu_worker") and not tools and not image_b64
                     and interaction_settings().get("local_web_search", True)
                     and not interaction_settings().get("local_only", False)):
                 from .local_web import enrich_prompt_with_web
@@ -193,16 +196,18 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             if not tools and is_persona_leak(result.get("content", "")) and reply_text_sink.get() is None:
                 raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
             return result
-        reason = "Colab GPU endpoint" if name == "custom" else ("Saved API key for chat" if purpose != "complex" else "OpenCode unavailable")
+        reason = "Cloud GPU endpoint" if name in ("custom","gpu_primary","gpu_worker") else ("Saved API key for chat" if purpose not in ("complex", "heavy") else "OpenCode unavailable")
         return _try(name, request, _direct_model(name), reason=reason)
 
-    if interaction_settings().get("local_only"):
+    if interaction_settings().get("local_only") or cfg.get("zeno_mode")=="local":
         mode = "ollama"
+    if mode != "ollama" and cfg.get("zeno_mode") == "instant" and provider in ("gpu_primary", "gpu_worker"):
+        raise ProviderError("unavailable", "Choose Power to use a GPU.")
     if provider and mode != "ollama":
         return _try(provider, lambda: call_direct(provider, prompt, system, tools=tools, image_b64=image_b64),
                     _direct_model(provider), reason="Selected explicitly")
     purpose = purpose or routing_purpose(prompt)
-    offline_eligible = not tools and not image_b64 and purpose != "complex"
+    offline_eligible = not tools and not image_b64 and (purpose not in ("complex", "heavy") or cfg.get("zeno_mode")=="local")
     offline_attempted = False
 
     def offline():
@@ -249,20 +254,56 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     getattr(error, "kind", "unavailable"),
                     "Ollama isn't running locally. Turn off Local-only in Settings or add an API key in Connections.",
                 ) from error
+    prefs = interaction_settings()
+    heavy = purpose in ("complex", "heavy")
+    attempted_gpu = False
+
+    def try_gpu():
+        nonlocal attempted_gpu
+        from .direct import probe_gpu_endpoint
+        if attempted_gpu or cfg.get("zeno_mode") in ("instant","local"):
+            return None
+        attempted_gpu = True
+        for slot in ("gpu_primary", "gpu_worker"):
+            if not resolve_key("custom" if slot == "gpu_primary" else slot):
+                continue
+            try:
+                health = probe_gpu_endpoint(slot)
+                if (health.get("ok") and health.get("mode") == "llm"
+                        and (not image_b64 or health.get("vision"))):
+                    return ask_direct(slot)
+            except TurnCancelled:
+                raise
+            except Exception:
+                errors.append(f"{slot}: unavailable")
+        return None
+
+    if mode in ("auto", "direct") and heavy and prefs.get("gpu_for_heavy", True):
+        hit = try_gpu()
+        if hit:
+            return hit
+
     def try_direct_keys() -> dict | None:
         nonlocal rate_limited
-        from ..config import custom_endpoint as _ce
-        order = list(DIRECT_ORDER)
-        if interaction_settings().get("prefer_colab") and resolve_key("custom"):
+        from ..config import custom_endpoint as _ce, primary_gpu_configured
+        order = [x for x in DIRECT_ORDER if x != "custom"]
+        if cfg.get("zeno_mode") in ("instant","power") and not primary_gpu_configured() and not prefs.get("prefer_colab"):
+            ep = _ce()
+            if ep.get("base_url") and ".trycloudflare.com" not in ep["base_url"]:
+                order.append("custom")
+        if not heavy and prefs.get("prefer_colab") and not primary_gpu_configured() and resolve_key("custom"):
             ep = _ce()
             if ep.get("base_url") and ep.get("model"):
                 order = ["custom"] + [x for x in order if x != "custom"]
+        elif mode == "direct" and not heavy and not primary_gpu_configured() and "custom" not in order:
+            order.append("custom")
         for name in order:
             key = resolve_key(name)
             if not key:
                 continue
             identity = (name, hashlib.sha256(key.encode()).digest())
             if _cooldown.get(identity, 0) > time.monotonic():
+                rate_limited = True
                 errors.append(f"{name}: rate limit cooldown")
                 continue
             try:
@@ -278,7 +319,7 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                         _cooldown[identity] = time.monotonic() + max(1, delay)
                     errors.append(f"{name}: rate limited")
                     rate_limited = True
-                    if mode == "auto" and purpose != "complex":
+                    if mode == "auto" and purpose not in ("complex", "heavy"):
                         return None
                     continue
                 if isinstance(error, ProviderError) and error.kind in ("auth", "gone"):
@@ -291,15 +332,19 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         return None
 
     direct_attempted = False
-    if mode == "direct" or (mode == "auto" and purpose != "complex"):
+    if mode == "direct" or (mode == "auto" and purpose not in ("complex", "heavy")):
         direct_attempted = True
         hit = try_direct_keys()
         if hit is not None:
             return hit
+        if not heavy and (prefs.get("gpu_for_chat") or rate_limited):
+            hit = try_gpu()
+            if hit:
+                return hit
         if mode == "direct":
             raise ProviderError("unavailable", "Direct mode: no configured key worked. " + "; ".join(errors))
 
-    service_reason = ("API rate limited" if rate_limited else "Coding request" if purpose == "complex"
+    service_reason = ("API rate limited" if rate_limited else "Coding request" if purpose in ("complex", "heavy")
                       else "Earlier routes unavailable" if errors else "Selected OpenCode" if mode != "auto"
                       else "No API key available")
     if mode in ("auto", "service"):

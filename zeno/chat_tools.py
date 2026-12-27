@@ -6,6 +6,23 @@ import re
 
 from .actions import ActionResult
 
+# Only specialist runtimes expose these schemas.
+def _agent_schema(name, description, field=None):
+    return dict(name=name, description=description, parameters={
+        "type":"object", "additionalProperties":False,
+        "properties": {field: {"type":"string"}} if field else {},
+        "required":[field] if field else []})
+
+
+AGENT_TOOLS = [
+    _agent_schema("gpu_media_job", "Request an approved text-to-video render.", "prompt"),
+    _agent_schema("approvals", "Count pending approval requests."),
+    _agent_schema("git_check", "Inspect working tree status."),
+    _agent_schema("code_summary", "Summarize the current project."),
+    _agent_schema("opencode_delegate", "Request approval for an OpenCode task.", "prompt"),
+]
+
+
 CHAT_TOOLS: list[dict] = [
     {
         "name": "recall_memory",
@@ -453,6 +470,13 @@ def user_authorized_tool(text: str, name: str, raw_args) -> bool:
 def execute_tool_call(brain, name: str, raw_args) -> str:
     args = _parse_args(raw_args)
     mem = brain.memory
+    if name == "approvals":
+        return f"{len(mem.pending_approvals())} pending approvals."
+    if name in ("git_check","code_summary"):
+        from .devtools import code_summarize, git_check
+        return str(git_check() if name == "git_check" else code_summarize())
+    if name in ("gpu_media_job","opencode_delegate"):
+        return ActionResult("Use the specialist approval inbox.", "blocked")
     if name == "recall_memory":
         q = str(args.get("query") or "").strip()
         hits = mem.recall(q, limit=6) if q else []

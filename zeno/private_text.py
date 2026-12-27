@@ -40,7 +40,9 @@ def _read_key_values(path: Path, modified: int, size: int, section: str) -> tupl
     values = data.get(section, {}) if section else data
     if not isinstance(values, dict):
         return ()
-    providers = {name for name, _ in KEY_PROVIDERS}
+    if section == "media":
+        values = {"worker_key": values.get("worker_key")}
+    providers = {name for name, _ in KEY_PROVIDERS} | {"worker_key"}
     return tuple(value.strip() for name, value in values.items()
                  if (section or name in providers) and isinstance(value, str) and 8 <= len(value.strip()) <= 4096)
 
@@ -49,7 +51,10 @@ def _known_secrets() -> tuple[str, ...]:
     from .config import CONFIG_DIR
 
     values = set(_env_secrets())
-    for filename, section in (("keys.json", ""), ("speech_connections.json", "keys")):
+    worker_secret = os.getenv("GPU_WORKER_KEY", "")
+    if len(worker_secret) >= 8:
+        values.add(worker_secret)
+    for filename, section in (("keys.json", ""), ("speech_connections.json", "keys"), ("config.json", "media")):
         path = CONFIG_DIR / filename
         try:
             version = path.stat()
@@ -75,6 +80,8 @@ def _card(value: str) -> bool:
 
 
 def mask_secrets(value: str) -> str:
+    value = re.sub(r"(?i)ZP1\.[kcm]\.[a-z0-9-]+\.[a-z0-9_-]+", "[pairing code hidden]", value)
+    value = re.sub(r"(?i)zeno-(?:gpu|media|colab)-[a-z0-9_-]+", "[credential hidden]", value)
     pattern = _exact_secret_pattern(_known_secrets())
     if pattern is not None:
         value = pattern.sub("[credential hidden]", value)

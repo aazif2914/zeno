@@ -7,6 +7,10 @@ and Google Gemini generateContent (text + vision).
 from __future__ import annotations
 
 import requests
+import time
+import threading
+from ..config import gpu_endpoint, GPU_SLOTS
+from ..private_text import mask_secrets
 
 from ..config import custom_endpoint, resolve_key
 from .base import request_timeout, retry_after_seconds, ProviderError, finish
@@ -21,6 +25,82 @@ OPENAI_COMPAT = {
 }
 GEMINI_DEFAULT = "gemini-3.5-flash-lite"
 CLAUDE_DEFAULT = "claude-sonnet-4-5"
+
+
+
+_cache = {}
+_breakers = {}
+_locks = {slot: threading.RLock() for slot in GPU_SLOTS}
+
+
+def clear_gpu_cache(slot):
+    with _locks[slot]:
+        _cache.pop(slot, None)
+        _breakers.pop(slot, None)
+
+
+def gpu_failure(slot):
+    with _locks[slot]:
+        _cache.pop(slot, None)
+        _breakers[slot] = time.monotonic() + 60
+
+
+def probe_gpu_endpoint(slot):
+    if slot not in GPU_SLOTS:
+        raise ValueError("Unknown GPU slot")
+    with _locks[slot]:
+        ep = gpu_endpoint(slot)
+        base = ep["base_url"].rstrip("/")
+        if not base or not ep["api_key"]:
+            return {"ok": False, "error": "Set up the tunnel URL and key."}
+        now = time.monotonic()
+        if _breakers.get(slot, 0) > now:
+            return {"ok": False, "error": "GPU cooling down. Retry in a minute."}
+        expiry, saved, report = _cache.get(slot, (0, None, {}))
+        if expiry > now and saved == ep:
+            return dict(report)
+
+        def get(route):
+            r = requests.get(base + route, headers={"Authorization": "Bearer " + ep["api_key"]},
+                             timeout=(10, 10), allow_redirects=False)
+            if r.status_code == 404 or r.status_code >= 500:
+                gpu_failure(slot)
+            if r.status_code != 200:
+                raise ValueError("GPU probe failed")
+            return r.json()
+
+        try:
+            health = get("/health")
+            mode = health.get("mode")
+            if mode not in ("llm", "media") or health.get("ok") is False:
+                raise ValueError("Unknown GPU mode")
+            model = health.get("model") or ep["model"]
+            if mode == "llm":
+                ids = [m["id"] for m in get("/models").get("data", []) if m.get("id")]
+                if model not in ids:
+                    model = ids[0]
+            report = dict(ok=True, mode=mode, model=mask_secrets(str(model))[:160],
+                          vision=mode == "llm" and health.get("vision") is True,
+                          capabilities=[x for x in ("t2v","i2v","lipsync") if x in (health.get("capabilities") or [])],
+                          tier=mask_secrets(str(health.get("tier", "")))[:60],
+                          queue_depth=int(health.get("queue_depth", 0)))
+            for field in ("vram_gb","ram_gb"):
+                if type(health.get(field)) in (float,int):
+                    report[field] = health[field]
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            if isinstance(exc, requests.Timeout):
+                gpu_failure(slot)
+            report = {"ok": False, "error": "Check the GPU runtime, tunnel and key."}
+        _cache[slot] = (time.monotonic()+60, ep, report)
+        return dict(report)
+
+
+def live_gpu(slot, image=False):
+    health = probe_gpu_endpoint(slot)
+    if not health.get("ok") or health.get("mode") != "llm" or (image and not health.get("vision")):
+        raise ProviderError("unavailable", "GPU is offline or lacks the requested capability.")
+    ep = gpu_endpoint(slot)
+    return dict(ep, model=health["model"])
 
 
 def _check_status(response, provider: str) -> None:
@@ -43,7 +123,10 @@ def _openai_compat(provider: str, prompt: str, system: str | None,
     key = resolve_key(provider)
     if not key:
         raise ProviderError("auth", f"no key filled for {provider} (Keys Hub)")
-    if provider == "custom":
+    if provider in GPU_SLOTS:
+        ep = live_gpu(provider, bool(image_b64))
+        base, model, key = ep["base_url"].rstrip("/"), ep["model"], ep["api_key"]
+    elif provider == "custom":
         ep = custom_endpoint()
         base, model = (ep["base_url"] or "").rstrip("/"), ep["model"]
         if not base or not model:
@@ -69,11 +152,24 @@ def _openai_compat(provider: str, prompt: str, system: str | None,
                 "parameters": t.get("parameters") or {"type": "object", "properties": {}}}}
             for t in tools
         ]
-    r = requests.post(f"{base}/chat/completions",
-                      headers={"Authorization": f"Bearer {key}"},
-                      json=payload, timeout=request_timeout(90, 15))
+    gpu = provider in GPU_SLOTS
+    try:
+        r = requests.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}"},
+                          json=payload, timeout=(10, request_timeout(180)) if gpu else request_timeout(90, 15),
+                          allow_redirects=False)
+    except requests.Timeout as exc:
+        if gpu:
+            gpu_failure(provider)
+        raise ProviderError("timeout", "Model request timed out.") from exc
+    except requests.RequestException as exc:
+        raise ProviderError("unavailable", "Model connection failed.") from exc
+    if gpu and (r.status_code == 404 or r.status_code >= 500):
+        gpu_failure(provider)
     _check_status(r, provider)
-    msg = ((r.json() or {}).get("choices") or [{}])[0].get("message") or {}
+    try:
+        msg = ((r.json() or {}).get("choices") or [{}])[0].get("message") or {}
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        raise ProviderError("bad_reply", "Model sent an invalid reply.") from exc
     tool_calls = []
     for tc in msg.get("tool_calls") or []:
         fn = tc.get("function") or {}
@@ -203,6 +299,6 @@ def call_direct(provider: str, prompt: str, system: str | None,
         return _claude(prompt, system, tools=tools, image_b64=image_b64)
     if p == "gemini":
         return _gemini(prompt, system, tools=tools, image_b64=image_b64)
-    if p in OPENAI_COMPAT or p == "custom":
+    if p in OPENAI_COMPAT or p == "custom" or p in GPU_SLOTS:
         return _openai_compat(p, prompt, system, tools=tools, image_b64=image_b64)
     raise ProviderError("auth", f"unknown direct provider {provider!r}")

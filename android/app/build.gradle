@@ -12,13 +12,40 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner "com.zeno.companion.PairingSmoke"
-        versionCode 5
-        versionName '1.0.1'
+        versionCode 7
+        versionName '1.1.0'
+    }
+
+    flavorDimensions += 'tier'
+    productFlavors {
+        standard {
+            dimension 'tier'
+            resValue 'string', 'zeno_tier_label', 'STANDARD'
+        }
+        power {
+            dimension 'tier'
+            resValue 'string', 'zeno_tier_label', 'POWER'
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('ZENO_ANDROID_KEYSTORE')
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv('ZENO_ANDROID_STORE_PASS') ?: ''
+                keyAlias System.getenv('ZENO_ANDROID_KEY_ALIAS') ?: 'zeno'
+                keyPassword System.getenv('ZENO_ANDROID_KEY_PASS') ?: (System.getenv('ZENO_ANDROID_STORE_PASS') ?: '')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (System.getenv('ZENO_ANDROID_KEYSTORE')) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     compileOptions {

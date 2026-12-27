@@ -416,11 +416,44 @@ class Memory:
         return {"added": added, "skipped": skipped}
 
     # -- facts ------------------------------------------------------------
+    @staticmethod
+    def _single_valued_user_prefix(text: str) -> str | None:
+        low = text.strip().lower()
+        for pat, key in (
+            (r"^i live in\b", "live_in"),
+            (r"^(?:i am|i['’]m)(?: \d{1,3}\s*(?:years old|yo))? (?:from|based in)\b", "from_place"),
+            (r"^(?:my age is|(?:i am|i['’]m) \d{1,3}\s*(?:years old|yo))\b", "age"),
+            (r"^my name(?:'s|’s| is)\b", "name"),
+            (r"^i (?:now )?(?:prefer|like|want) (?:short|concise|detailed|thorough) (?:answers|replies|responses)\b", "answer_length"),
+        ):
+            if re.match(pat, low):
+                return key
+        return None
+
     def remember(self, text: str, source: str = "boss", topic: str = "") -> int:
         text = " ".join(redact_command(text or "").split())
         source, topic = redact_command(source), redact_command(topic)
         if not text:
             return -1
+        if topic == "user-profile" and source.startswith("chat #"):
+            existing = self.conn.execute(
+                "SELECT id FROM facts WHERE topic='user-profile' AND source GLOB 'chat #[0-9]*' "
+                "AND LOWER(text)=LOWER(?) LIMIT 1",
+                (text,),
+            ).fetchone()
+            if existing:
+                return -1
+            slot = self._single_valued_user_prefix(text)
+            if slot:
+                prior = self.conn.execute(
+                    "SELECT id, text FROM facts WHERE topic='user-profile' AND source GLOB 'chat #[0-9]*'",
+                ).fetchall()
+                stale_ids = [
+                    r["id"] for r in prior if self._single_valued_user_prefix(r["text"]) == slot
+                ]
+                if stale_ids:
+                    placeholders = ",".join("?" for _ in stale_ids)
+                    self.conn.execute(f"DELETE FROM facts WHERE id IN ({placeholders})", stale_ids)
         h = _hash(text, source)
         cur = self.conn.execute(
             "INSERT OR IGNORE INTO facts(text, source, topic, hash, created_at)"

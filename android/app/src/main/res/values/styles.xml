@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ZenoTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/zeno_bg</item>
+        <item name="android:colorBackground">@color/zeno_bg</item>
+        <item name="android:statusBarColor">@color/zeno_bg</item>
+        <item name="android:navigationBarColor">@color/zeno_bg</item>
+        <item name="android:textColorPrimary">@color/zeno_ink</item>
+        <item name="android:textColorSecondary">@color/zeno_muted</item>
+        <item name="android:colorAccent">@color/zeno_accent</item>
+    </style>
+</resources>

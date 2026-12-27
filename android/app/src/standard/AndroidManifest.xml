@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Standard (Play-Protect-friendly) build: omit the two sideload-blocked services.
+         Use the optional `power` flavor via USB adb install to keep Accessibility & Notification Listener. -->
+    <application>
+        <service
+            android:name=".ZenoAccessibilityService"
+            tools:node="remove" />
+        <service
+            android:name=".ZenoNotificationListener"
+            tools:node="remove" />
+    </application>
+</manifest>

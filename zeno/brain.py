@@ -235,7 +235,17 @@ class Brain:
         if requested_note_id(user_text) is not None and not domain_sources:
             return ActionResult("That Second Brain note is unavailable. Open it in Second Brain to check its status.",
                                 "failed")
-        sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile + domain_sources}.values())
+        personal: list[dict] = []
+        if hasattr(self.memory, "personal_facts"):
+            try:
+                personal = [
+                    {"source": "user profile", "text": t}
+                    for t in (self.memory.personal_facts(limit=8) or [])
+                    if isinstance(t, str) and t.strip()
+                ]
+            except Exception:
+                personal = []
+        sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile + personal + domain_sources}.values())
         older_turns = [turn for turn in self.memory.recall_turns(user_text, limit=older_limit, thread_id=thread_id)
                        if current_exchange(turn)]
         recent_turns = [turn for turn in self.memory.recent_turns(limit=turn_limit, thread_id=thread_id)
@@ -634,6 +644,13 @@ class Brain:
         raw = (text or "").strip()
         if not raw:
             return self._handle_inner(text)
+        if re.search(r"(?i)ZP1\.[kcm]\.",raw):
+            return ActionResult("Use Voice & Keys > AI Keys > Power to pair a GPU.", "failed")
+        if re.search(r"zeno-(?:colab|gpu|media)-[a-z0-9]+",raw,re.I):
+            if re.search(r"https://[a-z0-9-]+\.trycloudflare\.com",raw,re.I):
+                from .commands import _handle_colab_credentials
+                return _handle_colab_credentials(self,raw,raw.lower(),None)
+            return ActionResult("Enter the complete tunnel details in Cloud GPUs.", "failed")
         state = self._load_emotion_state()
         mis = None
         try:
@@ -990,7 +1007,8 @@ class Brain:
                               "process screen", "scan my screen", "describe my screen",
                               "look at my screen", "look through my screen", "what's on my screen", "what is on my screen",
                               "analyze my screen", "analyse my screen", "screen awareness"):
-            scr = describe_screen()
+            detailed = screen_request in ("analyze my screen", "analyse my screen", "process screen")
+            scr = describe_screen(prefer_gpu=True) if detailed else describe_screen()
             return scr["text"]
         if low in ("what am i doing", "what am i doing?", "what'm i doing"):
             recent = recent_screen_text()
@@ -4103,6 +4121,9 @@ class Brain:
             if verify(self.memory, load_or_create_secret(DATA_DIR / "confirm-secret"),
                       kind, _confirm_token) != int(row["id"]):
                 return ActionResult("Confirmation token is invalid.", "failed")
+        if kind == "agent_tool":
+            from .agent_runtime import approved_tool
+            return approved_tool(self, data)
         if kind == "watch_enable" and data.get("watcher_id"):
             enabled = self.memory.approve_watcher(int(data["watcher_id"]))
             return (f"Watcher #{data['watcher_id']} enabled." if enabled else

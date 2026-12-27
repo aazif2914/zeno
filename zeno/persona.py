@@ -341,13 +341,14 @@ def _trim_honorific_name(value: str) -> str:
 
 
 def companion_detail(text: str) -> tuple[str, str] | None:
-    """Recognize a few preferences stated directly by the user."""
-    sentence = re.sub(r"^(?:actually|correction|update|no|sorry)\s*[:,]\s*", "", text.strip(), flags=re.I)
+    """Recognize preferences and identity details stated directly by the user."""
+    sentence = re.sub(r"^(?:actually|correction|update|no|sorry|hey|hi|hello)\s*[:,]?\s+", "", text.strip(), flags=re.I)
     sentence = re.sub(r"^remember(?:\s+that\s+|:\s*|\s+)", "", sentence, flags=re.I).rstrip(".!").strip()
+    sentence = re.sub(r",?\s*(?:please|thanks|thank you)$", "", sentence, flags=re.I).strip()
     from .private_text import mask_secrets
     if mask_secrets(sentence) != sentence:
         return None
-    detail = re.fullmatch(r"(?:my (current project|project|goal|preferred name) (?:is(?: now)?|changed to)|call me)"
+    detail = re.fullmatch(r"(?:my (current project|project|goal|preferred name|age|location) (?:is(?: now)?|changed to)|call me)"
                           r" ([^?!\n]{1,100})", sentence, re.I)
     if detail:
         key = (detail[1] or "name").lower()
@@ -359,7 +360,7 @@ def companion_detail(text: str) -> tuple[str, str] | None:
         if topic == "current project":
             value = re.sub(r"^called\s+", "", value, flags=re.I)
         return topic, value
-    name = re.fullmatch(r"(?:my name is(?: actually| now)?|you can call me) ([^\W\d_]+(?:[ ’'-][^\W\d_]+){0,3})",
+    name = re.fullmatch(r"(?:my name(?:'s|’s| is)(?: actually| now)?|you can call me) ([^\W\d_]+(?:[ ’'-][^\W\d_]+){0,3})",
                         sentence, re.I)
     if name:
         return "name", _trim_honorific_name(name[1])[:50]
@@ -368,6 +369,9 @@ def companion_detail(text: str) -> tuple[str, str] | None:
                            sentence, re.I)
     if project:
         return ("project" if project[1] else "current project"), project[2].strip()
+    loc = re.fullmatch(r"(?:i live in|i am from|i['’]m from) ([^\W\d_][\w ,.'’-]{1,60})", sentence, re.I)
+    if loc:
+        return "location", loc[1].strip()
     preference = re.fullmatch(r"my (favou?rite (?:colou?r|food|music|movie|sport)|hobby|occupation|birthday)"
                              r" is(?: now)? ([^?!\n]{1,100})", sentence, re.I)
     if preference:
@@ -393,9 +397,13 @@ def profile_fact_value(topic: str, text: str) -> str:
 
 
 _AUTO_FACT_PATTERNS = (
-    re.compile(r"\b(?:i am|i'm|i’m)\s+(?:building|working on|studying|preparing for|creating|developing)\s+([^.!?\n]{4,140})", re.I),
-    re.compile(r"\bmy\s+(?:school|college|university|company|startup|business|team|partner|friend|presentation|exam|project|goal)\s+(?:is|are|called)\s+([^.!?\n]{3,140})", re.I),
-    re.compile(r"\bi\s+(?:study|work at|work on|live in|love|really like|enjoy|hate|prefer)\s+([^.!?\n]{3,120})", re.I),
+    re.compile(r"\bmy name(?:'s|’s| is)\s+(?:actually\s+|now\s+)?([^\W\d_]+(?:\s+(?!(?:and|but|or|from|in|at|who|that|with|i|my|im|i'm|i’m)\b)[^\W\d_]+){0,2})", re.I),
+    re.compile(r"\bmy age is\s+(\d{1,3})\b", re.I),
+    re.compile(r"\b(?:i am|i['’]m)\s+(\d{1,3})\s*(?:years old|yo)\b", re.I),
+    re.compile(r"\b(?:i am|i['’]m)(?:\s+\d{1,3}(?:\s*(?:years old|yo))?)?\s+(?:from|based in)\s+([^\W\d_][^,.!?\n]{1,60})", re.I),
+    re.compile(r"\b(?:i am|i['’]m)\s+(?:building|working on|studying|preparing for|creating|developing)\s+([^.!?\n]{4,140})", re.I),
+    re.compile(r"\bmy\s+(?:school|college|university|company|startup|business|store|shop|brand|channel|team|partner|friend|presentation|exam|project|goal|budget)\s+(?:is|are|called|sells)\s+([^.!?\n]{3,140})", re.I),
+    re.compile(r"\bi\s+(?:study|work at|work on|run|live in|speak|love|really like|enjoy|hate|prefer)\s+([^.!?\n]{3,120})", re.I),
 )
 
 
@@ -413,10 +421,10 @@ def extract_user_facts(text: str) -> list[str]:
         for m in pat.finditer(raw):
             snippet = m.group(0).strip(" ,;:-")
             low = snippet.lower()
-            if len(snippet) >= 12 and low not in seen:
+            if len(snippet) >= 10 and low not in seen:
                 seen.add(low)
                 found.append(snippet[0].upper() + snippet[1:])
-    return found[:4]
+    return found[:6]
 
 
 LEAK_RE = re.compile(

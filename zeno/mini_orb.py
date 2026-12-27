@@ -34,11 +34,15 @@ def install(main):
     moved = False
     position = None
     current = None
+    spin, speed = 0., .78
+    last_tick = time.monotonic()
     states = {
         "idle": ("Ready", (110, 192, 239)), "hearing": ("Listening", (103, 232, 194)),
         "thinking": ("Thinking", (181, 162, 251)), "speaking": ("Speaking", (74, 222, 245)),
         "error": ("Check Zeno", (254, 148, 152)), "muted": ("Mic off", (161, 174, 195)),
     }
+
+    shade = list(states["idle"][1])
 
     def outline(width, height, margin=0):
         path = GraphicsPath()
@@ -52,18 +56,15 @@ def install(main):
         graphics = event.Graphics
         graphics.SmoothingMode = SmoothingMode.AntiAlias
         width, height = icon.ClientSize.Width, icon.ClientSize.Height
-        label, tint = states[(current or ("idle", False))[0]]
+        label, _ = states[(current or ("idle", False))[0]]
         hot = (current or ("idle", False))[1]
-        color = Color.FromArgb(*tint)
+        color = Color.FromArgb(*(min(255, round(channel * 1.045)) for channel in shade))
         ring = outline(width, height, 2)
         border = Pen(Color.FromArgb(170 if hot else 100, color), 1.5)
         graphics.DrawPath(border, ring)
         cx = height // 2 if direction == 1 else width - height // 2
         cy = height // 2
-        t = time.monotonic()
-        phase = current[0] if current else "idle"
-        speed = {"thinking": 3.5, "speaking": 5, "hearing": 2}.get(phase, .84)
-        radius = height * (.319 + (.036 if speed > 1 else .014) * math.sin(t * speed * 2))
+        radius = height * (.319 + (.011 + speed * .005) * math.sin(spin * 2))
         for layer in range(9, 0, -1):
             r = radius * (layer / 8)
             brush = SolidBrush(Color.FromArgb(12 + (9-layer)*2, color))
@@ -71,7 +72,7 @@ def install(main):
             brush.Dispose()
         for n in range(4):
             line = Pen(Color.FromArgb(105 + n*38, color), float(scale))
-            angle = t*speed + n*math.pi/4
+            angle = spin + n*math.pi/4
             graphics.TranslateTransform(float(cx), float(cy))
             graphics.RotateTransform(float(math.degrees(angle)))
             minor = radius*(.52+.34*math.sin(angle*1.4))
@@ -144,15 +145,24 @@ def install(main):
         from .turn_lifecycle import desktop_phase
         import time
 
-        nonlocal current, progress, next_check, direction
+        nonlocal current, progress, next_check, direction, last_tick, speed, spin
+        now = time.monotonic()
+        dt = min(.075, max(0., now - last_tick))
+        last_tick = now
+        mode = current[0] if current else "idle"
+        target = {"thinking": 1.45, "speaking": 1.72, "hearing": 1.12}.get(mode, .78)
+        speed += (target - speed) * (1 - math.exp(-dt / .25))
+        spin += dt * speed
+        for i, channel in enumerate(states[mode][1]):
+            shade[i] += (channel - shade[i]) * (1 - math.exp(-dt / .18))
         hover = icon.ClientRectangle.Contains(icon.PointToClient(Forms.Cursor.Position))
         if not anchor:
             if progress == 0:
                 area = Forms.Screen.FromPoint(position).WorkingArea
                 direction = -1 if position.X + 160*scale > area.Right else 1
-            progress = min(1., progress+.15) if hover else max(0., progress-.15)
+            progress = min(1., progress + dt / .21) if hover else max(0., progress - dt / .23)
             layout()
-        timer.Interval = 24 if 0 < progress < 1 else 65
+        timer.Interval = 24 if 0 < progress < 1 else 45
         icon.Invalidate()
         if current and current[1] == hover and time.monotonic() < next_check:
             return

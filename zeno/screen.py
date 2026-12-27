@@ -217,19 +217,19 @@ def active_window_title() -> str:
 
 
 def describe_screen(question: str = "Describe anything important or actionable visible on this screen.",
-                    memory=None) -> dict:
+                    memory=None, prefer_gpu: bool = False) -> dict:
     """Return {text, via, ocr, sources}. Never invents: falls back to OCR text."""
     png = grab_png()
     ocr = ocr_text(png)
     _last_capture.update(hash=screen_hash(png), at=time.time(), ocr=ocr)
-    from .config import companion_settings, custom_endpoint, interaction_settings
+    from .config import companion_settings, primary_gpu_configured, interaction_settings
 
     b64 = base64.b64encode(_vision_png(png)).decode()
     prompt = (
         f"{question} Answer ONLY from what is visibly on screen. "
         "If text is illegible or absent, say so. Quote visible text where relevant."
     )
-    if not companion_settings()["cloud_vision"]:
+    if not companion_settings()["cloud_vision"] or interaction_settings().get("local_only"):
         # Local Ollama vision stays 100% on 127.0.0.1:11434 — safe even with cloud_vision off!
         try:
             from .providers.ollama import call_ollama_vision
@@ -244,17 +244,25 @@ def describe_screen(question: str = "Describe anything important or actionable v
                 "via": "ocr" if ocr else "abstain", "ocr": ocr,
                 "sources": [{"text": ocr, "source": "screen-ocr"}] if ocr else []}
     errors = []
-    # 0) User-preferred Colab GPU vision endpoint (e.g. qwen2.5vl:7b on Colab T4)
-    if interaction_settings().get("prefer_colab") and resolve_key("custom"):
-        ep = custom_endpoint()
-        if ep.get("base_url") and ep.get("model"):
-            try:
-                res = call_direct("custom", prompt, None, image_b64=b64)
-                if res.get("content"):
-                    return {"text": res["content"], "via": res.get("via", "direct-custom"), "ocr": ocr,
-                            "sources": [{"text": ocr[:2000] or res["content"][:2000], "source": "screen-colab"}]}
-            except ProviderError as e:
-                errors.append(f"colab: {e}")
+    from .providers.direct import probe_gpu_endpoint
+    order = []
+    if prefer_gpu and load_settings().get("zeno_mode") not in ("instant","local"):
+        for slot in ("gpu_primary", "gpu_worker"):
+            h = probe_gpu_endpoint(slot)
+            if h.get("ok") and h.get("mode") == "llm" and h.get("vision"):
+                order.append(slot)
+    elif interaction_settings().get("prefer_colab") and not primary_gpu_configured() and resolve_key("custom"):
+        order.append("custom")
+    if resolve_key("gemini"):
+        order.append("gemini")
+    for slot in order:
+        try:
+            res = call_direct(slot, prompt, None, image_b64=b64)
+            if res.get("content"):
+                return {"text":res["content"], "via":res.get("via", slot), "ocr":ocr,
+                        "sources":[{"text":ocr[:2000] or res["content"][:2000], "source":slot}]}
+        except ProviderError:
+            errors.append(slot + ": unavailable")
     # 1) keyless service vision
     no_image_markers = ("no_image", "no image is attached", "no screenshot is attached",
                         "i don't see an image", "i cannot see any image")
@@ -270,7 +278,7 @@ def describe_screen(question: str = "Describe anything important or actionable v
     except ProviderError as e:
         errors.append(f"service-vision: {e}")
     # 2) filled vision-capable direct keys
-    for p in ("gemini", "claude", "openai"):
+    for p in ("claude", "openai"):
         if resolve_key(p):
             try:
                 res = call_direct(p, prompt, None, image_b64=b64)

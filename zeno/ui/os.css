@@ -899,3 +899,54 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .colab-divider{border:0;border-top:1px solid var(--line);margin:18px 0}
 .colab-live-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 .colab-live-head h3{font:650 14.5px/1.2 var(--sans)}
+
+/* Dual-GPU Cloud Cluster Card & Advanced Ollama Disclosure */
+.gpu-mode-strip{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;padding:10px 14px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line);margin-bottom:12px}
+.gpu-mode-label{font:600 10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.gpu-mode-tabs .os-tab{min-height:32px;padding:6px 12px;font-size:12.5px}
+.gpu-mode-hint{font-size:12px;flex:1 1 240px;line-height:1.35}
+.gpu-pair-bar{display:grid;gap:8px;padding:12px 14px;border-radius:12px;background:rgba(92,200,255,.05);border:1px solid rgba(92,200,255,.22);margin-bottom:12px}
+.gpu-pair-copy{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;font-size:12.5px}
+.gpu-pair-copy code{font:600 11px var(--mono);color:var(--teal)}
+.gpu-pair-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gpu-pair-controls input{flex:1 1 240px;min-width:0;min-height:38px;padding:8px 12px;border-radius:10px;border:1px solid var(--line-hi);background:var(--bg);color:var(--ink);font:12.5px var(--mono)}
+.gpu-pair-controls input:focus{border-color:rgba(92,200,255,.6);outline:none}
+.gpu-pair-controls input:disabled{opacity:.55;cursor:not-allowed}
+.gpu-routing-bar{display:flex;flex-wrap:wrap;gap:10px 20px;padding:12px 14px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line);margin-bottom:16px}
+.gpu-routing-bar .os-check small{font-weight:400;margin-left:4px}
+.gpu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px}
+.gpu-slot{display:grid;gap:12px;align-content:start;padding:16px;border-radius:14px;background:var(--bg-2);border:1px solid var(--line);transition:border-color .16s var(--ease)}
+.gpu-slot:hover{border-color:var(--line-hi)}
+.gpu-slot-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.gpu-slot-kicker{font:600 10px/1.2 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--sky);margin-bottom:4px}
+.gpu-slot-kicker code{font:inherit;color:var(--teal);text-transform:none;letter-spacing:0}
+.gpu-slot-head h3{font:650 15px/1.25 var(--sans);letter-spacing:-.015em}
+.gpu-slot-head h3 small{font:500 12px/1.2 var(--sans)}
+.gpu-health-pill{min-width:86px;text-align:center;flex:none}
+.gpu-model-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:24px}
+.gpu-model-badge{font:600 11px/1 var(--mono);padding:5px 9px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid var(--line-hi);color:var(--ink);overflow-wrap:anywhere}
+.gpu-health-meta{font-size:12px;line-height:1.35}
+.gpu-dl-row{padding-bottom:10px;border-bottom:1px solid var(--line)}
+.gpu-status-line{font-size:12px;min-height:16px;line-height:1.4;overflow-wrap:anywhere}
+.gpu-advanced{padding:0;overflow:hidden}
+.gpu-advanced-sum{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px;cursor:pointer;user-select:none;transition:background-color .14s var(--ease)}
+.gpu-advanced-sum::-webkit-details-marker{display:none}
+.gpu-advanced-sum::before{content:"▸";color:var(--muted);font-size:12px;transition:transform .16s var(--ease);flex:none}
+.gpu-advanced[open] .gpu-advanced-sum::before{transform:rotate(90deg);color:var(--accent)}
+.gpu-advanced-sum>span:first-of-type{flex:1;min-width:0}
+.gpu-advanced-sum strong{font:650 14px/1.2 var(--sans)}
+.gpu-advanced-sum small{margin-left:6px;font-size:12px}
+.gpu-advanced-sum:hover{background:rgba(255,255,255,.025)}
+.gpu-advanced-body{padding:0 20px 18px;border-top:1px solid var(--line)}
+.gpu-advanced-body h3{font:650 14px/1.2 var(--sans)}
+
+/* Specialist Tool Belt, Playbook Indicator & Real Tools-Run Chips */
+.spec-playbook-chip{background:rgba(176,141,255,.12);color:var(--violet);border-color:rgba(176,141,255,.32);text-transform:none;letter-spacing:.02em}
+.spec-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding-top:2px}
+.spec-tools-label,.tools-used-label{font:600 9.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-right:2px}
+.tool-belt-chip{font:500 10.5px/1 var(--mono);padding:4px 7px;border-radius:6px;background:rgba(85,234,212,.08);color:var(--teal);border:1px solid rgba(85,234,212,.22);white-space:nowrap}
+.tools-used-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:2px}
+.tools-used-chip{font:550 10px/1 var(--mono);padding:3px 7px;border-radius:999px;background:rgba(61,255,154,.1);color:var(--accent);border:1px solid rgba(61,255,154,.28);white-space:nowrap}
+.tools-used-chip.is-err{background:rgba(255,107,107,.1);color:var(--bad);border-color:rgba(255,107,107,.32)}
+.wr-playbook-tag{color:var(--violet);background:rgba(176,141,255,.1);border:1px solid rgba(176,141,255,.26);text-transform:none;letter-spacing:.02em}
+.bot-row-tools{margin-top:2px}

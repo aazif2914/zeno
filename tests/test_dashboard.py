@@ -43,6 +43,40 @@ class DashboardHTTPTests(unittest.TestCase):
         with response:
             return response.status, response.headers, response.read()
 
+    def test_cloud_gpu_slot_contract(self):
+        from zeno import config
+        from zeno.providers.direct import clear_gpu_cache
+        with patch.object(config,"CONFIG_DIR",Path(self.temp.name)), patch.object(config,"load_settings",return_value={}):
+            for slot,provider in [("gpu_primary","custom"),("gpu_worker","gpu_worker")]:
+                token = "secret-fixture-" + slot
+                fields=dict(provider=provider,slot=slot,base_url="https://demo.test/v1",model="fixture",key=token)
+                code,_,body = self.request("/api/keys", fields)
+                self.assertEqual(code,200,body)
+                self.assertNotIn(token.encode(),body)
+                code,_,body = self.request("/api/keys",token=True)
+                self.assertEqual(json.loads(body)[slot]["model"],"fixture")
+                self.assertNotIn(token.encode(),body)
+                with patch("zeno.providers.direct.probe_gpu_endpoint",return_value={"ok":True,"mode":"llm"}):
+                    code,_,body = self.request("/api/gpu/health?slot="+slot,token=True)
+                    self.assertTrue(json.loads(body)["health"]["ok"])
+                fields.update(key="",base_url="",model="")
+                self.assertEqual(self.request("/api/keys", fields)[0],200)
+                self.assertEqual(config.gpu_endpoint(slot)["base_url"],"")
+                clear_gpu_cache(slot)
+            for notebook in ["ZenO_Kaggle_2xT4_Flagship","ZenO_Colab_GPU_Server","ZenO_Colab_Media_Worker"]:
+                code,_,body = self.request("/api/gpu/notebook?name="+notebook+".ipynb",token=True)
+                self.assertEqual(code,200)
+                self.assertTrue(json.loads(body)["cells"])
+            self.assertEqual(self.request("/api/gpu/notebook?name=../config.json",token=True)[0],404)
+
+    def test_gpu_job_merge(self):
+        with patch("zeno.media_jobs.recent_jobs",return_value=[{"id":"media"}]), patch("zeno.video_build.recent_jobs",return_value=[{"id":"video"}]):
+            for path in ("/api/jobs","/api/content/jobs","/api/events?once=1&token="+self.token):
+                code, _, body = self.request(path,token=True)
+                self.assertEqual(code,200)
+                self.assertIn(b'"media"',body)
+                self.assertIn(b'"video"',body)
+
     def test_space_cleaner_scan_and_exact_delete_with_change_check(self):
         import os
         import time

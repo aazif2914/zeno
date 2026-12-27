@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer orbital ring -->
+    <path
+        android:pathData="M54,23a31,31 0,1 1,-0.01 0"
+        android:strokeWidth="1.6"
+        android:strokeColor="#2CBAD4"
+        android:fillColor="#00000000" />
+    <!-- HUD corner reticle brackets matching assets/mark.svg -->
+    <path
+        android:pathData="M29,37V29H38M70,29H79V37M29,71V79H38M70,79H79V71"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#3DFF9A"
+        android:fillColor="#00000000" />
+    <!-- Crisp geometric Z mark -->
+    <path
+        android:pathData="M39,40H69L40,68H69"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#F2F8F5"
+        android:fillColor="#00000000" />
+    <!-- Accent node dot -->
+    <path
+        android:fillColor="#3DFF9A"
+        android:pathData="M69,40m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+</vector>

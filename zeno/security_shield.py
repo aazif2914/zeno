@@ -218,7 +218,7 @@ def is_secret_path(path: str | object) -> bool:
     """Return True if ``path`` points into a credential directory or secret file."""
     from pathlib import Path
 
-    parts = [p.lower() for p in Path(str(path or "")).parts]
+    parts = [p.lower() for p in Path(str(path or "").replace("\\", "/")).parts]
     if not parts:
         return False
     for idx, part in enumerate(parts):

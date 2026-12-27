@@ -88,7 +88,8 @@ class ModeTests(unittest.TestCase):
 
         school = open_workspace_memory(data_dir=root)
         school_brain = Brain(school)
-        self.assertEqual(school.db_path.parent, root / "profiles" / "school-demo")
+        # Windows runners may expose TEMP via an 8.3 alias.
+        self.assertTrue(school.db_path.parent.samefile(root / "profiles" / "school-demo"))
         self.assertEqual(workspace_profiles(school)["current"], "school-demo")
         self.assertFalse(school.recall("Aster"))
         school.remember("The sample science fair is on Friday.")

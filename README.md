@@ -6,23 +6,25 @@
 
 A local-first desktop AI companion for voice and text conversation, personal memory, laptop control, and everyday work. Original codebase, written from scratch (see `PROVENANCE.md`).
 
-[Download the Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/latest/download/Zeno-Windows-x64.zip)
+[Download Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/download/v1.1.0/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Windows-x64.zip) · [Android Standard APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect-Standard.apk) · [Android Power APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect.apk) · [All Releases](https://github.com/aazif2914/zeno/releases/tag/v1.1.0)
 
-### What's new in 0.5.9
+### What's new in v1.1.0
 
-- **Quicker offline chat** uses Qwen 3.5 0.8B for short questions. Turn on **Prefer Ollama for everyday questions** in System, then install the model with `ollama pull qwen3.5:0.8b`. Zeno preloads the installed model when starting with Ollama preferred.
-- **Persistent memory** keeps your name, projects, preferences and corrections across restarts. Companion uses the latest details in its welcome, and Memory shows where saved facts came from.
-- **Phone pairing** survives a PC app restart. Select **Resume phone access** in Devices to reopen the Wi-Fi listener.
-- **Windows mini sphere** appears when the desktop window loses focus or minimizes. Hover to expand its live status, drag to move, click to return, or right-click for voice privacy.
-- **Your local chat model** — open Voice & Keys → AI Keys → Local chat model. Start Ollama and refresh. Select an installed completion model, click Use model, then Prefer local Ollama to try it first. Embedding models stay separate. Other routes may still run unless local-only mode is enabled.
-- **Optional Colab notebook** — enter a non-sensitive task in AI Keys and save the notebook. Upload it manually in Google Colab, choose an available GPU runtime and run the cells. The notebook downloads Qwen2.5 1.5B Instruct. Review its answer and import the downloaded text locally. The prompt is embedded in the notebook. Free GPU access varies and this does not host a live provider.
-- **[Zeno Connect](docs/ZENO_CONNECT.md)** pairs an optional Android companion for in-app calls, alerts and approvals. On first launch or from the sidebar, scan the download QR with your phone camera, then scan the private pairing QR inside Zeno Connect. Build the Android APK before packaging the Windows preview.
-- **Groups** are shared conversations with people/devices and Zeno agents: create a group, add members, and let agents answer by a speak policy (mentioned, asked directly, or adding value) — Council Mode now deliberates with real parallel members and a moderator.
-- **Workflows and routing** show blocked steps and model fallback reasons. A rate-limited chat provider hands the request to OpenCode in Automatic mode.
-- **School workspace** shows saved circulars and lesson plans, keeps lesson activity times within the chosen duration, and tallies pasted attendance locally. Workspace Profiles shows which workspace is open and which will load after restart. Conversation memory, Second Brain and suite records are stored per workspace. Device settings and provider accounts are app-wide.
-- **Founder, Ecommerce and Trader workspaces** include a CRM with follow-up dates, offline unit-profit and ad budget calculators, and a trade journal and position-size calculator for planning. The WooCommerce snapshot checks a limited sample of processing orders and out-of-stock products after you connect a store.
+- **Dual-GPU Cloud Cluster (0 GB heavy models on your laptop)** — keep everyday voice/chat on fast free cloud APIs while heavy coding, multi-agent workflows, vision loops, and media generation run on free cloud GPUs:
+  - **GPU 1 · Flagship Brain (`deploy/ZenO_Kaggle_2xT4_Flagship.ipynb`)** — Kaggle `2× T4` (`30 GB VRAM`, `--tensor-split 1,1`) serving **`unsloth/Qwen4-35B-A3B-GGUF` (`Q4_K_M` + `mmproj-F16.gguf` Vision)**, or switchable dense `32B` **`Qwen2.5-Coder-32B`** / **`DeepSeek-R1-32B`** (`Q4_K_M`) behind a Bearer-authenticated Cloudflare HTTPS tunnel.
+  - **GPU 2 · Parallel Worker (`deploy/ZenO_Colab_GPU_Server.ipynb`)** — RAM-aware Colab `1× T4` server: unlocks **`UD-IQ2_XXS` + Vision** when `>=24 GB` RAM is available, and uses `qwen2.5vl:7b`, `qwen2.5-coder:14b`, or `gemma3:12b` on free `~12.7 GB` Colab.
+  - **Async Media Worker (`deploy/ZenO_Colab_Media_Worker.ipynb`)** — serialized `/media/jobs` queue supporting **`Wan 2.2 TI2V-5B`**, **`LTX`**, and **`LatentSync 1.6`** (`t2v`, `i2v`, `lipsync`).
+- **One-time `ZP1` GPU Pairing & Mode Presets** — switch cleanly between **`Instant`** (fast cloud APIs), **`Power`** (dual-GPU cluster for heavy workflows + optional chat), and **`Local`** (offline Ollama fallback under `Advanced · Offline emergency fallback`). Download pre-paired notebooks directly from **Voice & Keys → AI Keys → Cloud GPUs** and redeem single-use `ZP1.*` pairing codes with live `/health` status pills.
+- **11 Specialist Agent Playbooks & Real Tool Belts** — dedicated SOP playbooks in `zeno/agent_playbooks/` for `trader`, `marketer`, `sales`, `researcher`, `operator`, `architect`, `builder`, `creator`, `critic`, `guardian`, and `school`, with scoped memory domains, risk caps (`0.5%–1.5%`, min `2:1` R:R for `trader`), approval rules, and verified `Tools run` badges in **Team & Bots** and **War Room**.
+- **Silk-Strata Command Core & Voice-Synced Reaction** — layered translucent silk ribbons, meridian filaments, stardust ring, calibration dial, and bottom-arc vocal EQ meter synced to live speech playback.
+- **Sharper Personal Memory** — cross-thread deduplication, contradiction replacement for single-valued profile slots (`name`, `age`, `location`, `answer_length`), cleaner natural-intro extraction, and top personal facts injected consistently into replies.
+- **[Zeno Connect Android v1.1.0](docs/ZENO_CONNECT.md)** — upgraded adaptive ZenO logo, dark HUD, live status dot, battery/PC telemetry, call timer, quick actions (`Torch`, `Sync Inbox`, `Clear Chat`), and two builds:
+  - **`Zeno-Connect-Standard.apk`** *(Play Protect clean — no Accessibility or Notification Listener permissions)*
+  - **`Zeno-Connect.apk`** *(Power build with full notification/device features)*
+- **School, Shop & Founder Workspaces** — CRM follow-up pipeline, offline unit-profit & ad-budget calculators, trade journal & position sizing, WooCommerce store snapshot, and school circulars, lesson plans & local attendance tallying.
+- **Windows mini sphere** — appears when the desktop window loses focus or minimizes. Hover to expand live status, drag to move, click to return, or right-click for quick actions (`See screen now`, `Stop speaking`, `Private voice`).
 
-See the release page for Windows signing status, SHA-256 checksums and verification results.
+See the [v1.1.0 release page](https://github.com/aazif2914/zeno/releases/tag/v1.1.0) for SHA-256 checksums, Windows signing status, and verification results.
 
 ### Hands-free voice
 

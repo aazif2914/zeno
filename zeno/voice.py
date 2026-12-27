@@ -1039,8 +1039,7 @@ def warm() -> None:
 
 
 def _edge_stream_emit(text: str, profile: dict, emit) -> None:
-    """Stream Edge mp3 chunks, decoding+warping partial segments as they
-    arrive. emit(path) is called per finished segment on this thread."""
+    """Decode each prefetched phrase once to preserve continuous audio."""
     if voice_is_local():
         return
     import edge_tts
@@ -1053,12 +1052,13 @@ def _edge_stream_emit(text: str, profile: dict, emit) -> None:
         kwargs["rate"] = rate
     if pitch:
         kwargs["pitch"] = pitch
-    min_new = int(TARGET_SR * 0.8)
-    state = {"buf": bytearray(), "prev": 0, "last_try": 0}
+    # A sentence is prefetched while the previous one plays. Decoding and
+    # pitch-shifting arbitrary MP3 prefixes caused gaps in the middle of words.
+    audio = bytearray()
 
     def decode_all() -> list[float]:
         decoded = miniaudio.decode(
-            bytes(state["buf"]), output_format=miniaudio.SampleFormat.SIGNED16,
+            bytes(audio), output_format=miniaudio.SampleFormat.SIGNED16,
             nchannels=1, sample_rate=TARGET_SR)
         raw = decoded.samples or b""
         raw_bytes = bytes(raw)
@@ -1087,26 +1087,9 @@ def _edge_stream_emit(text: str, profile: dict, emit) -> None:
         async for chunk in comm.stream():
             if chunk.get("type") != "audio":
                 continue
-            state["buf"] += chunk.get("data") or b""
-            # Decode at most every ~8 KB of new audio: Edge sends ~720-byte
-            # chunks, and re-decoding the whole prefix per chunk would
-            # serialize the stream far behind realtime.
-            if len(state["buf"]) < 16384 or len(state["buf"]) - state["last_try"] < 8192:
-                continue
-            state["last_try"] = len(state["buf"])
-            try:
-                all_samples = decode_all()
-            except Exception:
-                continue
-            if len(all_samples) - state["prev"] >= min_new:
-                emit_segment(all_samples[state["prev"]:])
-                state["prev"] = len(all_samples)
-        try:
-            all_samples = decode_all()
-        except Exception:
-            return
-        if len(all_samples) > state["prev"]:
-            emit_segment(all_samples[state["prev"]:])
+            audio.extend(chunk.get("data") or b"")
+        if audio:
+            emit_segment(decode_all())
 
     asyncio.run(asyncio.wait_for(_run(), timeout=30))
 
@@ -1123,7 +1106,9 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
     if not clean:
         return 0
     if len(clean) > 900:
-        clean = clean[:900]
+        import textwrap
+        return sum(synthesize_stream(part, profile_name, emit) for part in
+                   textwrap.wrap(clean, width=800, break_on_hyphens=False))
     name, profile = get_profile(profile_name or current_profile())
     emitted = 0
 

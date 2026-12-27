@@ -132,13 +132,16 @@ class EarlySpeech:
             if line.lower().rstrip('"”’').endswith(_ABBREVIATIONS):
                 pos = boundary.end()  # "Mr. Smith ..." — keep scanning.
                 continue
-            # Consume this sentence whether spoken or safely dropped, so
-            # later valid sentences can still stream.
+            # Only stream a contiguous prefix. Skipping an unsafe or short
+            # sentence here would cause finish() to replay later sentences.
             self.buffer = self.buffer[boundary.end():]
             pos = 0
             clean_line = _clean_for_stream(line)
             if _feed_speakable(clean_line):
                 self._queue(clean_line)
+            else:
+                self._feed_dead = True
+                return
 
     def _play(self) -> None:
         from . import ears

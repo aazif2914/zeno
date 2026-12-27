@@ -200,6 +200,8 @@ def set_interaction(update: dict) -> dict:
         block.pop("gpu_for_chat",None)
     elif "gpu_for_chat" in update:
         block["prefer_colab"] = False
+        if update["gpu_for_chat"]:
+            block["prefer_ollama"] = False
     cfg["interaction"] = block
     _write_settings(cfg)
     return block
@@ -215,7 +217,7 @@ def select_zeno_mode(mode):
     if mode != "later" and mode != cfg.get("zeno_mode"):
         block = dict(load_settings().get("interaction") or {})
         block.update(local_only=mode=="local", prefer_ollama=False, prefer_colab=False,
-                     gpu_for_heavy=mode=="power", gpu_for_chat=mode=="power")
+                     gpu_for_heavy=mode=="power", gpu_for_chat=False)
         cfg.update(zeno_mode=mode, mode="auto", interaction=block)
     _write_settings(cfg)
     return cfg.get("zeno_mode")

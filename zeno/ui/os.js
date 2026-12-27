@@ -870,7 +870,7 @@
     audioReact.manualBusy = true;
     setState('thinking', 'THINKING…');
     try {
-      const res = await api('/api/chat', { text: clean, thread_id: activeThread }, 90000);
+      const res = await api('/api/chat', { text: clean, thread_id: activeThread }, 210000);
       if (thread === activeThread) {
         if (res.text) appendMsg('user', res.text);
         if (res.open_connect) showConnect(res.reply);
@@ -2306,6 +2306,17 @@
     finally { $('lm-refresh').disabled = false; }
   }
   $('lm-refresh').onclick = loadLocalModels;
+  $('lm-install').onclick = async () => {
+    const button = $('lm-install'), progress = $('lm-progress');
+    button.disabled = true;
+    progress.textContent = 'Downloading with Ollama. This can take several minutes.';
+    try {
+      const result = await api('/api/local-models/install', {}, 930000);
+      progress.textContent = 'Installed and selected ' + result.selected;
+      await loadLocalModels();
+    } catch (error) { progress.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
   $('lm-save').onclick = async () => {
     $('lm-save').disabled = true;
     try {
@@ -2381,7 +2392,10 @@
       btn.setAttribute('aria-pressed', String(on));
     });
     const isPower = activeZenoMode === 'power';
+    $('local-web-toggle').disabled = mode === 'local';
+    if (!isPower) $('gpu-pair-code').value = '';
     const inp = $('gpu-pair-code'), pbtn = $('gpu-pair-btn'), hint = $('zeno-mode-hint');
+    for (const id of ['gpu-for-chat','gpu-for-heavy']) $(id).disabled = !isPower;
     if (inp) inp.disabled = !isPower;
     if (pbtn) pbtn.disabled = !isPower;
     if (hint) {
@@ -2400,6 +2414,7 @@
       try {
         const res = await api('/api/zeno-mode', { mode: chosen });
         renderZenoMode(res.zeno_mode);
+        guideMode(chosen);
         toast(`Mode set to ${chosen[0].toUpperCase() + chosen.slice(1)}.`);
         loadKeys();
       } catch (err) { toast(err.message); }
@@ -2413,21 +2428,14 @@
     const code = (inp?.value || '').trim();
     if (!code) { if (status) status.textContent = 'Paste the ZP1.k / ZP1.c / ZP1.m code from your notebook.'; return; }
     if (btn) btn.disabled = true;
+    if (inp) inp.value = '';
     if (status) status.textContent = 'Redeeming single-use pairing code…';
     try {
-      const res = await api('/api/gpu/pair', { code }, 25000);
-      if (inp) inp.value = '';
+      const res = await api('/api/gpu/pair', { code }, 65000);
       const slotLabel = res.slot === 'gpu_worker' ? 'GPU 2' : 'GPU 1';
       if (status) status.textContent = `Paired ${slotLabel} · ${res.mode || 'online'}${res.model ? ` (${res.model})` : ''}.`;
       toast(`${slotLabel} paired via one-time code.`);
-      await loadKeys();
-      if (res.slot && res.health) {
-        const meta = GPU_SLOTS[res.slot];
-        renderGpuHealth(res.slot, res.health, {
-          base_url: $(`${meta.prefix}-url`)?.value.trim() || 'paired',
-          model: res.model || $(`${meta.prefix}-model`)?.value.trim() || '',
-        });
-      }
+      await loadKeys(res);
     } catch (err) {
       if (status) status.textContent = err.message;
     } finally {
@@ -2444,7 +2452,7 @@
     const info = $(`${meta.prefix}-health-meta`);
     const configured = Boolean(cfg?.base_url);
     if (pill) {
-      let label = 'Offline';
+      let label = !configured ? 'Not set up' : !health ? 'Saved - unchecked' : 'Offline';
       pill.classList.remove('is-warn', 'is-sky', 'is-muted');
       if (health && health.ok) {
         if (health.mode === 'media') {
@@ -2490,7 +2498,7 @@
       cluster.classList.remove('is-muted', 'is-warn');
       if (online === 2) cluster.textContent = '2/2 Online';
       else if (online === 1) cluster.textContent = '1/2 Online';
-      else { cluster.textContent = 'Offline'; cluster.classList.add('is-muted'); }
+      else { cluster.textContent = Object.values(gpuHealthState).some(Boolean) ? 'Offline' : 'Unchecked'; cluster.classList.add('is-muted'); }
     }
   }
 
@@ -2558,6 +2566,7 @@
     const on = Boolean($('gpu-for-chat').checked);
     try {
       await api('/api/system-console/settings', { gpu_for_chat: on });
+      loadKeys();
       toast(on ? 'GPU forced ahead of Cloud APIs for everyday chat.' : 'Everyday chat restored to fast Cloud APIs.');
     } catch (err) { $('gpu-for-chat').checked = !on; toast(err.message); }
   });
@@ -2569,7 +2578,10 @@
     } catch (err) { $('local-web-toggle').checked = !on; toast(err.message); }
   });
 
+  const gpuChecks = new Map();
   async function probeGpuSlot(slotId) {
+    const check = Symbol();
+    gpuChecks.set(slotId, check);
     const meta = GPU_SLOTS[slotId];
     if (!meta) return;
     const status = $(`${meta.prefix}-status`);
@@ -2577,31 +2589,19 @@
     if (btn) btn.disabled = true;
     if (status) status.textContent = `Checking ${meta.label} /health…`;
     try {
-      const res = await api(`/api/gpu/health?slot=${encodeURIComponent(slotId)}`, undefined, 20000);
+      const res = await api(`/api/gpu/health?slot=${encodeURIComponent(slotId)}`, undefined, 50000);
+      if (gpuChecks.get(slotId) !== check) return;
       const health = res.health || res;
       const cfg = { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model: $(`${meta.prefix}-model`)?.value.trim() || '' };
       renderGpuHealth(slotId, health, cfg);
       if (status) status.textContent = health?.ok ? `Healthy · ${health.mode || 'online'}${health.model ? ` (${health.model})` : ''}` : (health?.error || 'Endpoint offline.');
       return;
     } catch (_) {
-      if (slotId === 'gpu_primary') {
-        try {
-          const check = await api('/api/keys/test?provider=custom&scope=models', undefined, 30000);
-          const ok = Boolean(check.ok);
-          const model = $(`${meta.prefix}-model`)?.value.trim() || meta.defaultModel;
-          const cfg = { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model };
-          renderGpuHealth(slotId, ok ? { ok: true, mode: 'llm', vision: false, model } : { ok: false }, cfg);
-          if (status) status.textContent = ok ? `Reachable via /v1/models (${model}).` : (check.report || 'Tunnel offline.');
-          return;
-        } catch (err2) {
-          if (status) status.textContent = err2.message;
-        }
-      } else if (status) {
-        status.textContent = 'Health endpoint offline or not yet enabled.';
-      }
+      if (gpuChecks.get(slotId) !== check) return;
+      if (status) status.textContent = 'Check the notebook session and retry.';
       renderGpuHealth(slotId, { ok: false }, { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model: $(`${meta.prefix}-model`)?.value.trim() || '' });
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn && (!gpuChecks.has(slotId) || gpuChecks.get(slotId) === check)) btn.disabled = false;
     }
   }
 
@@ -2628,7 +2628,7 @@
         if ($(`${meta.prefix}-key`)) $(`${meta.prefix}-key`).value = '';
         await probeGpuSlot(slotId);
         toast(`${meta.label} settings saved.`);
-        loadKeys();
+        loadKeys({slot: slotId, health: gpuHealthState[slotId]});
       } catch (err) {
         renderGpuHealth(slotId, { ok: false }, { base_url: url, model });
         if (status) status.textContent = err.message;
@@ -2653,15 +2653,18 @@
   wireGpuSlot('gpu_primary');
   wireGpuSlot('gpu_worker');
 
-  async function loadKeys() {
+  let keysRevision = 0;
+  async function loadKeys(paired = null) {
+    const revision = ++keysRevision;
     loadLocalModels();
     const box = $('os-keys-list');
     const [kd, sc] = await Promise.allSettled([api('/api/keys'), api('/api/system-console')]);
+    if (revision !== keysRevision) return;
     const settings = sc.value?.interaction;
     renderZenoMode(sc.value?.zeno_mode || '');
-    $('os-inf-chip').textContent = !settings ? 'Unavailable' : settings.local_only ? 'Local only' : settings.prefer_ollama ? 'Prefer Ollama' : 'Prefer API';
+    $('os-inf-chip').textContent = activeZenoMode === 'power' && settings?.gpu_for_chat ? 'Prefer GPU' : !settings ? 'Unavailable' : settings.local_only ? 'Local only' : settings.prefer_ollama ? 'Prefer Ollama' : 'Prefer API';
     document.querySelectorAll('[data-inf-mode]').forEach(c => {
-      c.disabled = !settings || settings.local_only;
+      c.disabled = !settings || settings.local_only || (activeZenoMode === 'power' && settings.gpu_for_chat);
       const active = !c.disabled && (c.dataset.infMode === 'hybrid') === Boolean(settings?.prefer_ollama);
       c.classList.toggle('is-selected', active); c.setAttribute('aria-pressed', String(active));
     });
@@ -2673,11 +2676,17 @@
     const worker = kd.value.gpu_worker || {};
     for (const [slotId, cfg] of [['gpu_primary', primary], ['gpu_worker', worker]]) {
       const meta = GPU_SLOTS[slotId];
-      if ($(`${meta.prefix}-url`) && !$(`${meta.prefix}-url`).value && cfg.base_url) $(`${meta.prefix}-url`).value = cfg.base_url;
+      if ($(`${meta.prefix}-url`) && (paired?.slot === slotId || !$(`${meta.prefix}-url`).value) && cfg.base_url) $(`${meta.prefix}-url`).value = cfg.base_url;
       if ($(`${meta.prefix}-model`) && cfg.model) $(`${meta.prefix}-model`).value = cfg.model;
       const preset = $(`${meta.prefix}-preset`);
       if (preset && cfg.model && Array.from(preset.options).some(o => o.value === cfg.model)) preset.value = cfg.model;
-      renderGpuHealth(slotId, cfg.health || null, cfg);
+      gpuChecks.delete(slotId);
+      const statusLine = $(`${meta.prefix}-status`);
+      if (cfg.base_url && statusLine) statusLine.textContent = '';
+      renderGpuHealth(slotId, paired?.slot === slotId ? paired.health : null, cfg);
+      if (paired?.slot !== slotId && cfg.base_url && activeZenoMode === 'power' && !settings?.local_only) {
+        void probeGpuSlot(slotId);
+      }
     }
     box.replaceChildren(...Object.entries(kd.value.status || {}).filter(([id]) => id !== 'meta')
       .map(([id, masked]) => providerRow(id, masked, kd.value.custom)));
@@ -2808,9 +2817,42 @@
   $('zc-go').onclick = () => { intro.close(); showConnect(); };
   $('zc-later').onclick = () => intro.close();
   intro.onclose = () => api('/api/connect/intro', {}).catch(err => toast(err.message));
-  api('/api/phone-companion').then(({connect}) => {
-    if (connect?.first_launch && !intro.open) intro.showModal();
-  }).catch(() => {});
+  const modeIntro = $('mode-intro');
+  function suggestPhone() {
+    api('/api/phone-companion').then(({connect}) => {
+      if (connect?.first_launch && !intro.open) intro.showModal();
+    }).catch(() => {});
+  }
+  api('/api/zeno-mode').then(state => {
+    if (state.first_launch) modeIntro.showModal();
+    else suggestPhone();
+  }).catch(suggestPhone);
+  modeIntro.addEventListener('cancel', event => {
+    event.preventDefault();
+    modeIntro.querySelector('[data-start-mode="later"]').click();
+  });
+  modeIntro.querySelectorAll('button').forEach(button => {
+    button.onclick = async () => {
+      const mode = button.dataset.startMode;
+      const buttons = modeIntro.querySelectorAll('button');
+      buttons.forEach(b => b.disabled = true);
+      try {
+        await api('/api/zeno-mode', {mode});
+        modeIntro.close();
+        if (mode === 'later') return suggestPhone();
+        openRoom('connect');
+        document.querySelector('[data-conn-tab="keys"]').click();
+        guideMode(mode);
+      } catch (err) { $('mode-error').textContent = err.message; }
+      finally { buttons.forEach(b => b.disabled = false); }
+    };
+  });
+  function guideMode(mode) {
+    const target = $(mode === 'local' ? 'lm-model' : mode === 'instant' ? 'os-keys-list' : 'gpu-pair-form');
+    const section = target.closest('details');
+    if (section) section.open = true;
+    requestAnimationFrame(() => target.scrollIntoView({block:'center'}));
+  }
   let shareTimer;
   function clearDownload(note) {
     clearTimeout(shareTimer);

@@ -966,9 +966,6 @@ def _speak_stream_queue(brain, text_queue, delivery: str, epoch) -> None:
 
 def _speak_reply(brain, text: str, delivery: str = "natural") -> None:
     text = " ".join((text or "").split())
-    if len(text) > 400:  # cut at a sentence boundary so speech never ends mid-word
-        cut = text.rfind(". ", 0, 400)
-        text = text[:cut + 1] if cut > 200 else text[:400]
     if not text or not _should_speak(brain):
         return
     with _reply_lock:
@@ -1682,11 +1679,9 @@ def converse_loop(brain, max_turns: int = 10, listen_fn=None, speak_fn=None) -> 
         if getattr(brain, "voice_on", False):
             try:
                 if speak_fn is not None:
-                    speak_fn(" ".join(reply.split())[:400])
+                    speak_fn(" ".join(reply.split()))
                 else:
-                    from .voice import speak as _speak
-
-                    _speak(" ".join(reply.split())[:400], getattr(brain, "voice_profile", None))
+                    _speak_reply(brain, reply)
             except Exception:
                 pass
     return {"ok": True, "turns": turns, "heard": heard_any}

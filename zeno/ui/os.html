@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#040608">
   <meta name="zeno-token" content="__ZENO_TOKEN__">
-  <title>Zeno OS 1.1.0</title>
+  <title>Zeno OS 1.1.1</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/ibm-plex-mono.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,7 +21,7 @@
           <span class="os-brand-name">ZENO</span>
           <span class="os-brand-sub">COMMAND DECK</span>
         </div>
-        <span class="os-brand-tag">1.1.0</span>
+        <span class="os-brand-tag">1.1.1</span>
       </div>
 
       <div class="os-boss-card" id="os-boss-card">
@@ -515,6 +515,16 @@
           </details>
         </section>
       </section>
+      <dialog id="mode-intro" aria-labelledby="mode-title">
+        <small>ZENO / SETUP</small>
+        <h2 id="mode-title">Where should I think?</h2>
+        <p>Change this anytime in Voice &amp; Keys &rarr; AI Keys.</p>
+        <button class="inf-card" data-start-mode="instant"><strong>Instant</strong><span>Use your API keys or OpenCode. Requests can leave this PC.</span></button>
+        <button class="inf-card" data-start-mode="power"><strong>Power</strong><span>Pair Kaggle or Colab for heavy tasks. Fall back to other providers.</span></button>
+        <button class="inf-card" data-start-mode="local"><strong>Local</strong><span>Run inference on this PC with Ollama. Requires an installed model.</span></button>
+        <button class="os-btn" data-start-mode="later">Keep my current settings</button>
+        <p id="mode-error" role="status"></p>
+      </dialog>
       <dialog id="zc-intro" aria-labelledby="zc-title">
         <small>ZENO CONNECT &nbsp; / &nbsp; ANDROID</small>
         <h2 id="zc-title">Take Zeno with you</h2>
@@ -588,7 +598,7 @@
 
             <div class="gpu-routing-bar">
               <label class="os-check"><input type="checkbox" id="gpu-for-heavy" checked> <span><strong>GPU for heavy work</strong> <small class="muted">(War Room, bots, workflows, coding, batch vision)</small></span></label>
-              <label class="os-check"><input type="checkbox" id="gpu-for-chat"> <span><strong>Force GPU for chat</strong> <small class="muted">(off by default — keeps voice sub-second)</small></span></label>
+              <label class="os-check"><input type="checkbox" id="gpu-for-chat"> <span><strong>Prefer GPU for chat</strong> <small class="muted">(off by default — falls back to APIs if unavailable)</small></span></label>
               <label class="os-check"><input type="checkbox" id="local-web-toggle" checked> <span>Let local Ollama &amp; GPU models pull live web search snippets</span></label>
             </div>
 
@@ -691,7 +701,9 @@
                 </button>
               </div>
               <div class="card-head"><h3>Local chat model (Ollama)</h3><button class="os-btn os-btn-sm" id="lm-refresh" type="button">Refresh</button></div>
-              <p class="muted" style="margin-bottom:10px">Install a tiny model in Ollama only if you need offline fallback. Choose Prefer local Ollama above to try it first.</p>
+              <p class="muted" style="margin-bottom:10px">Start <a href="https://ollama.com/download/windows" target="_blank" rel="noopener noreferrer">Ollama for Windows</a>. Choose an installed model or download the starter model once. The download requires internet and disk space.</p>
+              <button type="button" class="os-btn" id="lm-install">Download &amp; use Qwen 3.5 0.8B</button>
+              <p id="lm-progress" class="muted" role="status"></p>
               <div class="os-actions"><select id="lm-model" aria-label="Installed chat models"></select>
                 <button class="os-btn-primary os-btn-sm" id="lm-save" type="button" disabled>Use model</button></div>
               <p class="muted" id="lm-note" role="status" style="margin-top:8px"></p>

@@ -3,6 +3,13 @@
 All notable changes to ZENO are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [1.1.1]
+
+- Fixed spoken replies cutting off after 400 characters, mid-word audio breaks and repeated endings.
+- Added a first-launch choice of Instant, Power or Local. Existing users can keep their settings.
+- Fixed GPU health refresh, GPU-first chat routing and one-time pairing timeouts.
+- Added a starter model download for running Ollama installations. Local vision and tool proposals require compatible models.
+
 ## [0.6.2]
 
 - Add FlowState project setups with saved folders, apps, tabs, and conversation restoration.

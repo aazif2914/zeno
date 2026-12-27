@@ -380,6 +380,13 @@ def make_handler(brain):
             if u.path == "/api/status":
                 return self._json({"facts": m.fact_count(), "knowledge": m.knowledge_count(),
                                    "pending_approvals": len(m.pending_approvals()), "watchers": m.list_watchers()})
+            if u.path == "/api/zeno-mode":
+                from .config import load_settings
+                if not self._require_token():
+                    return
+                cfg = load_settings()
+                return self._json({"first_launch": not cfg.get("mode_intro_seen"),
+                                   "mode": cfg.get("zeno_mode") or ""})
             if u.path == "/api/local-models":
                 if not self._require_token():
                     return
@@ -959,13 +966,13 @@ def make_handler(brain):
                 if not self._studio_allowed():
                     return self._json({"error": "Open Connections in the local Zeno window."}, 403)
                 from .gpu_pairing import redeem
-                from .providers.direct import probe_gpu_endpoint
 
                 try:
                     paired = redeem(str(body.get("code") or ""))
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
-                return self._json({**paired, "health": probe_gpu_endpoint(paired["slot"])})
+                # redeem already verified /health and the served model.
+                return self._json({**paired, "health": {k: paired.get(k) for k in ("ok","mode","vision","model")}})
             if path == "/api/studio/space-cleaner/delete":
                 if not self._studio_allowed():
                     return self._json({"error": "Open Space Cleaner in the local Zeno dashboard."}, 403)
@@ -1734,6 +1741,14 @@ def make_handler(brain):
             if path == "/api/connect/call":
                 sent = connect_gateway.companion.ring()
                 return self._json({"ok": True} if sent else {"error": "Connect the authorized phone first."}, 200 if sent else 409)
+            if path == "/api/local-models/install":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Zeno on this PC."}, 403)
+                from .providers.ollama import install_default
+                try:
+                    return self._json({"selected": install_default()})
+                except (OSError, ValueError, AttributeError):
+                    return self._json({"error": "Check that Ollama is running and has internet and disk space, then refresh."}, 503)
             if path == "/api/local-models":
                 from .providers.ollama import chat_models
                 from .config import save_ollama_chat_model

@@ -883,11 +883,11 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .zc-row summary{cursor:pointer;color:var(--accent)}
 
 /* Zeno Connect */
-#zc-intro{margin:auto;color:#edf6fa;background:linear-gradient(145deg,#122820,#0e151e 54%);border:1px solid #315547;border-radius:20px;width:min(450px,92vw);padding:28px;box-shadow:0 24px 90px #000b}
-#zc-intro::backdrop{background:#030809ca;backdrop-filter:blur(7px)}
-#zc-intro small,#zc-link,#zc summary{color:var(--accent);cursor:pointer}
-#zc-intro h2{font-size:26px;margin:16px 0}
-#zc-intro p,#zc p{line-height:1.55;margin:12px 0 18px}
+:is(#zc-intro,#mode-intro){margin:auto;color:#edf6fa;background:linear-gradient(145deg,#122820,#0e151e 54%);border:1px solid #315547;border-radius:20px;width:min(450px,92vw);padding:28px;box-shadow:0 24px 90px #000b}
+:is(#zc-intro,#mode-intro)::backdrop{background:#030809ca;backdrop-filter:blur(7px)}
+:is(#zc-intro,#mode-intro) small,#zc-link,#zc summary{color:var(--accent);cursor:pointer}
+:is(#zc-intro,#mode-intro) h2{font-size:26px;margin:16px 0}
+:is(#zc-intro,#mode-intro) p,#zc p{line-height:1.55;margin:12px 0 18px}
 .zc-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr));gap:16px;margin:16px 0 26px}
 .zc-steps article{min-width:0;padding:20px;background:#090f15;border:1px solid var(--line);border-radius:14px}
 .zc-steps h2{font-size:17px}
@@ -950,3 +950,5 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .tools-used-chip.is-err{background:rgba(255,107,107,.1);color:var(--bad);border-color:rgba(255,107,107,.32)}
 .wr-playbook-tag{color:var(--violet);background:rgba(176,141,255,.1);border:1px solid rgba(176,141,255,.26);text-transform:none;letter-spacing:.02em}
 .bot-row-tools{margin-top:2px}
+
+#mode-intro .inf-card{width:100%;margin-bottom:12px;text-align:left} #mode-intro{max-height:90vh;overflow:auto}

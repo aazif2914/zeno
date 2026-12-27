@@ -207,6 +207,12 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         return _try(provider, lambda: call_direct(provider, prompt, system, tools=tools, image_b64=image_b64),
                     _direct_model(provider), reason="Selected explicitly")
     purpose = purpose or routing_purpose(prompt)
+    if mode == "ollama" and (tools or image_b64):
+        from .ollama import call_ollama_vision, call_ollama_tools
+        if tools:
+            return _try("ollama-local", lambda: call_ollama_tools(prompt, system, tools, image_b64),
+                        reason="Local tools")
+        return _try("ollama-local", lambda: call_ollama_vision(prompt, image_b64), reason="Local vision")
     offline_eligible = not tools and not image_b64 and (purpose not in ("complex", "heavy") or cfg.get("zeno_mode")=="local")
     offline_attempted = False
 
@@ -240,7 +246,9 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                 loc_prompt = enrich_prompt_with_web(prompt)
             return _try("ollama-local", lambda: call_ollama(loc_prompt, system), selected_model(), reason=reason)
 
-    if mode == "ollama" or (mode == "auto" and offline_eligible and interaction_settings()["prefer_ollama"]):
+    prefs = interaction_settings()
+    gpu_chat = cfg.get("zeno_mode") == "power" and prefs.get("gpu_for_chat")
+    if mode == "ollama" or (mode == "auto" and offline_eligible and prefs["prefer_ollama"] and not gpu_chat):
         if not offline_eligible:
             raise ProviderError("unavailable", "Ollama is reserved for ordinary text requests.")
         try:
@@ -254,7 +262,6 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     getattr(error, "kind", "unavailable"),
                     "Ollama isn't running locally. Turn off Local-only in Settings or add an API key in Connections.",
                 ) from error
-    prefs = interaction_settings()
     heavy = purpose in ("complex", "heavy")
     attempted_gpu = False
 
@@ -278,7 +285,8 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                 errors.append(f"{slot}: unavailable")
         return None
 
-    if mode in ("auto", "direct") and heavy and prefs.get("gpu_for_heavy", True):
+    force_chat = not heavy and gpu_chat
+    if mode in ("auto", "direct") and (force_chat or (heavy and prefs.get("gpu_for_heavy", True))):
         hit = try_gpu()
         if hit:
             return hit

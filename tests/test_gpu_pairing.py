@@ -226,6 +226,16 @@ class GpuPairingDashboardTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_first_launch(self):
+        def get():
+            return json.loads(self._req("GET", "/api/zeno-mode", token=True)[2])
+        self.assertTrue(get()["first_launch"])
+        self._req("POST", "/api/zeno-mode", {"mode": "later"}, token=True)
+        self.assertEqual(get(), {"first_launch": False, "mode": ""})
+        self._req("POST", "/api/zeno-mode", {"mode": "local"}, token=True)
+        self.assertEqual(get()["mode"], "local")
+        self.assertTrue(config.interaction_settings()["local_only"])
+
     def test_mode_notebook_and_pair_routes(self):
         # Unauthorized mutation blocked
         self.assertEqual(self._req("POST", "/api/zeno-mode", {"mode": "power"}, token=False)[0], 401)

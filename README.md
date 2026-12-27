@@ -6,9 +6,16 @@
 
 A local-first desktop AI companion for voice and text conversation, personal memory, laptop control, and everyday work. Original codebase, written from scratch (see `PROVENANCE.md`).
 
-[Download Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/download/v1.1.0/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Windows-x64.zip) · [Android Standard APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect-Standard.apk) · [Android Power APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect.apk) · [All Releases](https://github.com/aazif2914/zeno/releases/tag/v1.1.0)
+[Download Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/download/v1.1.1/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/download/v1.1.1/Zeno-Windows-x64.zip) · [Android Standard APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect-Standard.apk) · [Android Power APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect.apk) · [All Releases](https://github.com/aazif2914/zeno/releases/tag/v1.1.1)
 
-### What's new in v1.1.0
+### What's new in v1.1.1
+
+- Fixed spoken replies cutting off after 400 characters, mid-word audio breaks and repeated endings.
+- Added a first-launch choice of Instant, Power or Local. Existing users can keep their settings.
+- Fixed GPU health refresh, GPU-first chat routing and one-time pairing timeouts.
+- Added a starter model download for running Ollama installations. Local vision and tool proposals require compatible models.
+
+### Added in v1.1.0
 
 - **Dual-GPU Cloud Cluster (0 GB heavy models on your laptop)** — keep everyday voice/chat on fast free cloud APIs while heavy coding, multi-agent workflows, vision loops, and media generation run on free cloud GPUs:
   - **GPU 1 · Flagship Brain (`deploy/ZenO_Kaggle_2xT4_Flagship.ipynb`)** — Kaggle `2× T4` (`30 GB VRAM`, `--tensor-split 1,1`) serving **`unsloth/Qwen4-35B-A3B-GGUF` (`Q4_K_M` + `mmproj-F16.gguf` Vision)**, or switchable dense `32B` **`Qwen2.5-Coder-32B`** / **`DeepSeek-R1-32B`** (`Q4_K_M`) behind a Bearer-authenticated Cloudflare HTTPS tunnel.
@@ -24,7 +31,7 @@ A local-first desktop AI companion for voice and text conversation, personal mem
 - **School, Shop & Founder Workspaces** — CRM follow-up pipeline, offline unit-profit & ad-budget calculators, trade journal & position sizing, WooCommerce store snapshot, and school circulars, lesson plans & local attendance tallying.
 - **Windows mini sphere** — appears when the desktop window loses focus or minimizes. Hover to expand live status, drag to move, click to return, or right-click for quick actions (`See screen now`, `Stop speaking`, `Private voice`).
 
-See the [v1.1.0 release page](https://github.com/aazif2914/zeno/releases/tag/v1.1.0) for SHA-256 checksums, Windows signing status, and verification results.
+See the [v1.1.1 release page](https://github.com/aazif2914/zeno/releases/tag/v1.1.1) for SHA-256 checksums, Windows signing status, and verification results.
 
 ### Hands-free voice
 

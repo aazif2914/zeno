@@ -14,6 +14,27 @@ KEEP_ALIVE = "20m"
 _preloading = threading.Lock()
 
 
+_installing = threading.Lock()
+
+
+def install_default():
+    """Explicit user action. Only pull the fixed starter model on loopback."""
+    from ..config import save_ollama_chat_model
+    if not _installing.acquire(blocking=False):
+        raise ValueError("A download is already running. Refresh in a moment.")
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.post(URL + "/api/pull", json={"model": MODEL, "stream": False},
+                                    timeout=(3, 900), allow_redirects=False)
+            if response.status_code != 200 or response.json().get("status") != "success" or MODEL not in chat_models():
+                raise ValueError("Ollama could not verify the downloaded model. Refresh and retry.")
+        save_ollama_chat_model(MODEL)
+        return MODEL
+    finally:
+        _installing.release()
+
+
 def selected_model():
     from ..config import load_settings
     return load_settings().get("ollama_chat_model") or MODEL
@@ -136,6 +157,47 @@ def call_ollama_vision(prompt: str, image_b64: str, model: str | None = None) ->
         raise ProviderError("unavailable", "Local Ollama vision unavailable.") from error
 
 
+def call_ollama_tools(prompt, system, tools, image_b64=None):
+    """Return proposals only. The existing dispatcher owns approval and execution."""
+    model = selected_model()
+    if model.endswith(("-cloud", ":cloud")):
+        raise ProviderError("needs_model", "Select an installed local model.")
+    allowed = {t["name"] for t in tools}
+    user = {"role": "user", "content": prompt}
+    if image_b64:
+        user["images"] = [image_b64]
+    payload = {"model": model, "stream": False, "think": False,
+               "messages": [{"role": "system", "content": system}, user],
+               "tools": [{"type": "function", "function": {
+                   "name": t["name"], "description": t.get("description", ""),
+                   "parameters": t.get("parameters") or {"type": "object", "properties": {}}
+               }} for t in tools]}
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            info = session.post(URL + "/api/show", json={"model": model}, timeout=3, allow_redirects=False)
+            meta = info.json()
+            required = {"tools", "vision"} if image_b64 else {"tools"}
+            if info.status_code != 200 or meta.get("remote_host") or not required.issubset(meta.get("capabilities") or []):
+                raise ProviderError("needs_model", "Choose an installed Ollama model supporting " + " and ".join(sorted(required)))
+            response = session.post(URL + "/api/chat", json=payload, timeout=(2, request_timeout(60)), allow_redirects=False)
+            response.raise_for_status()
+            msg = response.json()["message"]
+            calls = []
+            for call in msg.get("tool_calls") or []:
+                fn = call["function"]
+                args = fn.get("arguments", {})
+                if fn["name"] not in allowed or not isinstance(args, dict):
+                    raise ProviderError("bad_reply", "Invalid local tool proposal.")
+                calls.append({"id": call.get("id", ""), "name": fn["name"], "arguments": args})
+            text = (msg.get("content") or "").strip()
+            if not calls and not text:
+                raise ProviderError("bad_reply", "No local reply.")
+            return dict(content=text, tool_calls=calls, model=model, via="ollama-local")
+    except (requests.RequestException, KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ProviderError("unavailable", "Check Ollama and the selected model.") from exc
+
+
 def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
                 brief_text: bool = False,
                 history: list[dict[str, str]] | None = None) -> dict:
@@ -156,7 +218,7 @@ def call_ollama(prompt: str, system: str, *, brief_voice: bool = False,
         {"role": "user", "content": prompt[-4600:]},
     ]
     brief = brief_voice or brief_text
-    tokens = 96 if brief_voice else 128 if brief_text else 224
+    tokens = 192 if brief_voice else 256 if brief_text else 512
     model = selected_model()
     payload = {"model": model, "messages": messages, "stream": True, "think": False,
                "keep_alive": KEEP_ALIVE,

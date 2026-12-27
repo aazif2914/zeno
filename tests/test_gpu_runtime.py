@@ -82,7 +82,7 @@ class GPU(unittest.TestCase):
                     self.assertFalse(direct.probe_gpu_endpoint("gpu_primary")["ok"])
                 self.assertEqual(get.call_count, 1)
 
-    def routes(self, purpose, win, **prefs):
+    def routes(self, purpose, win, preset="", **prefs):
         log = []
 
         def run(name):
@@ -103,7 +103,7 @@ class GPU(unittest.TestCase):
         )
         self.p(router, "_cooldown", {})
         self.p(router, "_service_cooldown", {})
-        self.p(router, "load_settings", lambda: {})
+        self.p(router, "load_settings", lambda: {"zeno_mode": preset})
         self.p(router, "call_direct", lambda n, *a, **kw: run(n))
         self.p(router, "call_service", lambda *a, **kw: run("desktop"))
         self.p(router, "call_local", lambda *a, **kw: run("local"))
@@ -130,6 +130,15 @@ class GPU(unittest.TestCase):
             self.routes("chat", "gpu_worker"), ["gemini", "gpu_primary", "gpu_worker"]
         )
         self.assertEqual(self.routes("chat", "gemini", gpu_for_chat=True), ["gemini"])
+
+    def test_power_chat_preference(self):
+        for target, order in [
+            ("gpu_primary", ["gpu_primary"]),
+            ("gpu_worker", ["gpu_primary", "gpu_worker"]),
+            ("gemini", ["gpu_primary", "gpu_worker", "gemini"]),
+        ]:
+            self.assertEqual(self.routes("chat", target, preset="power", gpu_for_chat=True), order)
+        self.assertEqual(self.routes("chat", "gemini", preset="instant", gpu_for_chat=True), ["gemini"])
 
     def test_vision(self):
         self.p(config, "companion_settings", lambda: dict(cloud_vision=True))

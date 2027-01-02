@@ -229,11 +229,12 @@ def describe_screen(question: str = "Describe anything important or actionable v
         f"{question} Answer ONLY from what is visibly on screen. "
         "If text is illegible or absent, say so. Quote visible text where relevant."
     )
-    if not companion_settings()["cloud_vision"] or interaction_settings().get("local_only"):
+    if (not companion_settings()["cloud_vision"] or interaction_settings().get("local_only")
+            or load_settings().get("zeno_mode") == "local"):
         # Local Ollama vision stays 100% on 127.0.0.1:11434 — safe even with cloud_vision off!
         try:
             from .providers.ollama import call_ollama_vision
-            lv = call_ollama_vision(prompt, b64)
+            lv = _screen_attempt("ollama-local",lambda: call_ollama_vision(prompt,b64))
             if lv.get("content"):
                 return {"text": lv["content"], "via": lv.get("via", "ollama-vision"), "ocr": ocr,
                         "sources": [{"text": ocr[:2000] or lv["content"][:2000], "source": "screen-local"}]}
@@ -257,7 +258,7 @@ def describe_screen(question: str = "Describe anything important or actionable v
         order.append("gemini")
     for slot in order:
         try:
-            res = call_direct(slot, prompt, None, image_b64=b64)
+            res = _screen_attempt(slot, lambda: call_direct(slot, prompt, None, image_b64=b64))
             if res.get("content"):
                 return {"text":res["content"], "via":res.get("via", slot), "ocr":ocr,
                         "sources":[{"text":ocr[:2000] or res["content"][:2000], "source":slot}]}
@@ -267,8 +268,8 @@ def describe_screen(question: str = "Describe anything important or actionable v
     no_image_markers = ("no_image", "no image is attached", "no screenshot is attached",
                         "i don't see an image", "i cannot see any image")
     try:
-        res = call_service(prompt, None, load_settings().get("default_model") or "",
-                           image_b64=b64)
+        res = _screen_attempt("opencode-desktop",lambda: call_service(
+            prompt, None, load_settings().get("default_model") or "",image_b64=b64))
         content = res.get("content") or ""
         if content and not any(mk in content.lower() for mk in no_image_markers):
             return {"text": content, "via": res.get("via"), "ocr": ocr,
@@ -281,7 +282,7 @@ def describe_screen(question: str = "Describe anything important or actionable v
     for p in ("claude", "openai"):
         if resolve_key(p):
             try:
-                res = call_direct(p, prompt, None, image_b64=b64)
+                res = _screen_attempt(p, lambda: call_direct(p, prompt, None, image_b64=b64))
                 if res.get("content"):
                     return {"text": res["content"], "via": res.get("via"), "ocr": ocr,
                             "sources": [{"text": ocr[:2000] or res["content"][:2000],
@@ -291,7 +292,7 @@ def describe_screen(question: str = "Describe anything important or actionable v
     # 2.5) Local Ollama vision model (e.g. moondream / qwen2.5vl:3b) if installed
     try:
         from .providers.ollama import call_ollama_vision
-        lv = call_ollama_vision(prompt, b64)
+        lv = _screen_attempt("ollama-local",lambda: call_ollama_vision(prompt,b64))
         if lv.get("content"):
             return {"text": lv["content"], "via": lv.get("via", "ollama-vision"), "ocr": ocr,
                     "sources": [{"text": ocr[:2000] or lv["content"][:2000], "source": "screen-local"}]}
@@ -306,6 +307,15 @@ def describe_screen(question: str = "Describe anything important or actionable v
                     "and no vision model is available. Fill a Gemini key in the "
                     "Keys Hub (free via AI Studio) or keep the desktop app open.",
             "via": "abstain", "ocr": "", "sources": []}
+
+
+def _screen_attempt(route, call):
+    from .providers import outcomes, router
+    token = outcomes.current.set(outcomes.Request("vision",outcomes.Policy()))
+    try:
+        return router._try(route,call,reason="Screen vision")
+    finally:
+        outcomes.current.reset(token)
 
 
 def _vision_png(png: bytes, max_width: int = 1280) -> bytes:
@@ -353,12 +363,19 @@ def _frame_diff(a, b) -> float:
 
 
 def _watch_loop() -> None:
+    from .config import companion_settings
+
     stop = _watch["stop"]
+    def allowed():
+        return not stop.is_set() and companion_settings().get("screen_watch") is True
+
     prev = None
     last_describe = 0.0
     last_title = ""
     while not stop.wait(_WATCH_INTERVAL_S):
         try:
+            if not allowed():
+                break
             small = _grab_small()
             title = active_window_title()
             if prev is None:
@@ -375,17 +392,19 @@ def _watch_loop() -> None:
                 continue
             text, via = "", ""
             if ocr_available():
+                if not allowed():
+                    break
                 text = ocr_text(grab_png())
                 via = "ocr-watch" if text else ""
-            from .config import companion_settings
-
+            if not allowed():
+                break
             if not text and title != last_title and companion_settings()["cloud_vision"]:
                 scr = describe_screen(
                     "Describe briefly what the user is doing on this screen "
                     "in one or two sentences.")
                 text = scr.get("text") or ""
                 via = str(scr.get("via") or "vision")
-            if text:
+            if text and allowed():
                 _watch.update(last_text=" ".join(text.split())[:400],
                               last_at=now, last_title=title, via=via, error="")
                 if via == "ocr-watch":

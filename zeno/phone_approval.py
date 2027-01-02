@@ -55,6 +55,8 @@ class PhoneApprovals:
         request = self.brain.memory.get_approval(approval_id)
         if not request or request["status"] != "pending":
             return {"ok": False, "detail": "That request is no longer pending."}
+        if request["kind"] in ("tool_draft","tool_install","tool_forget","skill_run","desktop_sequence"):
+            return {"ok": False, "detail": "Review desktop tasks on your PC."}
 
         ticket = secrets.token_urlsafe(24)
         account_sid = os.environ["TWILIO_ACCOUNT_SID"].strip()

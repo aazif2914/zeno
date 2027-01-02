@@ -45,7 +45,7 @@ def gpu_failure(slot):
         _breakers[slot] = time.monotonic() + 60
 
 
-def probe_gpu_endpoint(slot):
+def probe_gpu_endpoint(slot, *, refresh=False):
     if slot not in GPU_SLOTS:
         raise ValueError("Unknown GPU slot")
     with _locks[slot]:
@@ -55,16 +55,25 @@ def probe_gpu_endpoint(slot):
             return {"ok": False, "error": "Set up the tunnel URL and key."}
         now = time.monotonic()
         if _breakers.get(slot, 0) > now:
-            return {"ok": False, "error": "GPU cooling down. Retry in a minute."}
+            left = int(_breakers[slot] - now) + 1
+            return {"ok": False, "retry_after": left,
+                    "error": f"GPU temporarily unavailable. Retry in {left}s. If the notebook stopped, run it and pair again."}
         expiry, saved, report = _cache.get(slot, (0, None, {}))
-        if expiry > now and saved == ep:
+        if not refresh and expiry > now and saved == ep:
             return dict(report)
 
+        failure = "Unexpected GPU response. Check that this is a Zeno notebook endpoint."
         def get(route):
+            nonlocal failure
             r = requests.get(base + route, headers={"Authorization": "Bearer " + ep["api_key"]},
                              timeout=(10, 10), allow_redirects=False)
+            if r.status_code in (401, 403):
+                failure = "GPU access denied. Pair again using a fresh notebook code."
+            elif r.status_code == 429:
+                failure = "GPU busy or rate limited. Other eligible providers can handle the next request."
             if r.status_code == 404 or r.status_code >= 500:
                 gpu_failure(slot)
+                failure = "GPU tunnel or server unavailable. Restart the notebook and pair again if the URL changed."
             if r.status_code != 200:
                 raise ValueError("GPU probe failed")
             return r.json()
@@ -76,10 +85,15 @@ def probe_gpu_endpoint(slot):
                 raise ValueError("Unknown GPU mode")
             model = health.get("model") or ep["model"]
             if mode == "llm":
-                ids = [m["id"] for m in get("/models").get("data", []) if m.get("id")]
+                ids = [m["id"] for m in get("/models").get("data", [])
+                       if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"].strip()]
+                if not ids:
+                    failure = "GPU online, no model loaded. Start a model in the notebook."
+                    raise ValueError("No model")
                 if model not in ids:
                     model = ids[0]
             report = dict(ok=True, mode=mode, model=mask_secrets(str(model))[:160],
+                          tools=mode == "llm" and health.get("tools", True) is True,
                           vision=mode == "llm" and health.get("vision") is True,
                           capabilities=[x for x in ("t2v","i2v","lipsync") if x in (health.get("capabilities") or [])],
                           tier=mask_secrets(str(health.get("tier", "")))[:60],
@@ -88,9 +102,11 @@ def probe_gpu_endpoint(slot):
                 if type(health.get(field)) in (float,int):
                     report[field] = health[field]
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-            if isinstance(exc, requests.Timeout):
+            if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
                 gpu_failure(slot)
-            report = {"ok": False, "error": "Check the GPU runtime, tunnel and key."}
+                failure = "GPU unreachable. Check your network and notebook. Pair again if its URL changed."
+            report = {"ok": False, "error": failure}
+        report["checked_at"] = int(time.time())
         _cache[slot] = (time.monotonic()+60, ep, report)
         return dict(report)
 
@@ -162,12 +178,17 @@ def _openai_compat(provider: str, prompt: str, system: str | None,
             gpu_failure(provider)
         raise ProviderError("timeout", "Model request timed out.") from exc
     except requests.RequestException as exc:
+        if gpu:
+            gpu_failure(provider)
         raise ProviderError("unavailable", "Model connection failed.") from exc
     if gpu and (r.status_code == 404 or r.status_code >= 500):
         gpu_failure(provider)
     _check_status(r, provider)
     try:
-        msg = ((r.json() or {}).get("choices") or [{}])[0].get("message") or {}
+        body = r.json() or {}
+        msg = (body.get("choices") or [{}])[0].get("message") or {}
+        if gpu and isinstance(body.get("model"), str) and body["model"].strip():
+            model = body["model"].strip()
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
         raise ProviderError("bad_reply", "Model sent an invalid reply.") from exc
     tool_calls = []

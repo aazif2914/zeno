@@ -81,6 +81,8 @@ class MainActivity : Activity() {
     private var ttsReady = false
     private var capture: SpeechRecognizer? = null
     private var decision: JSONObject? = null
+    private var decisionGeneration = -1
+    private var decisionAway = false
     private var active = false
     private var epoch = 0
     private var lastInbox = ""
@@ -290,11 +292,41 @@ class MainActivity : Activity() {
         ringBanner.addView(ringBtns)
         page.addView(ringBanner, cardParams())
 
+        val hostSwitch = styledBtn(if (ConnectManager.away) "Return to PC" else "Away chat · separate host")
+        hostSwitch.setOnClickListener {
+            val useAway = !ConnectManager.away
+            AlertDialog.Builder(this)
+                .setTitle(if (useAway) "Switch to Away chat?" else "Return to PC?")
+                .setMessage(if (useAway) "Requires a separate Zeno host on your private VPN. Chat and notes stay on that host. PC actions and approvals are unavailable." else "Switch to your saved desktop connection.")
+                .setPositiveButton("Switch") { _, _ ->
+                    if (!ConnectManager.selectHost(applicationContext, useAway)) {
+                        setStatus("Secure storage unavailable. Kept the current connection.", ConnectManager.connected, false)
+                    } else {
+                        decision = null
+                        decisionGeneration = -1
+                        endCall()
+                        message.text.clear()
+                        link.text.clear()
+                        chatList.removeAllViews()
+                        recreate()
+                    }
+                }.setNegativeButton("Cancel", null).show()
+        }
+        page.addView(hostSwitch, cardParams())
+        page.addView(styledBtn("Offline tasks · this phone").apply {
+            setOnClickListener { pocketTasks() }
+        }, cardParams())
+        if (!ConnectManager.away && ConnectManager.prefs()?.token?.isNotEmpty() == true) {
+            page.addView(styledBtn("Wake my PC over Wi-Fi").apply {
+                setOnClickListener { wakePc() }
+            }, cardParams())
+        }
         // ── 3. Setup / Pairing Card ─────────────────────────────────────
         setupCard = card()
-        setupCard.addView(sectionTitle("PAIR WITH YOUR PC"))
+        setupCard.addView(sectionTitle(if (ConnectManager.away) "PAIR WITH AWAY HOST" else "PAIR WITH YOUR PC"))
         setupCard.addView(muted(
-            "Open Zeno Connect on your PC (same Wi-Fi or private VPN), then scan the one-time QR code."
+            if (ConnectManager.away) "Paste the private pairing link from your always-on Zeno Away host. No PC data is copied."
+            else "Open Zeno Connect on your PC (same Wi-Fi or private VPN), then scan the one-time QR code."
         ))
         val setupBtns = row().apply { setPadding(0, dp(10), 0, dp(10)) }
         scanBtn = styledBtn("Scan QR", primary = true).apply {
@@ -318,7 +350,7 @@ class MainActivity : Activity() {
         setupCard.addView(link, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10) })
-        pairBtn = styledBtn("Pair with PC").apply {
+        pairBtn = styledBtn(if (ConnectManager.away) "Pair with Away host" else "Pair with PC").apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
             )
@@ -455,14 +487,14 @@ class MainActivity : Activity() {
             })
             deviceCard.addView(pRow)
         } else {
-            deviceCard.addView(muted("Standard tier · Play-Protect-clean (no Accessibility or Notification Listener permissions)."))
+            deviceCard.addView(muted("Standard tier · No Accessibility or Notification Listener permissions."))
         }
         val dRow = row().apply { setPadding(0, dp(8), 0, dp(6)) }
         reconnectBtn = styledBtn("Reconnect").apply {
             layoutParams = weightParams(endMargin = 8)
             setOnClickListener {
                 if (ConnectManager.connectSaved(applicationContext)) {
-                    setStatus("Reconnecting to PC…", false, true)
+                    setStatus("Reconnecting to the selected host…", false, true)
                 } else {
                     setStatus("No saved pairing found. Scan a fresh QR.", false, false)
                 }
@@ -472,20 +504,20 @@ class MainActivity : Activity() {
             layoutParams = weightParams()
             setOnClickListener {
                 ConnectManager.disconnect(forget = false)
-                pairedUi(false)
-                setStatus("Disconnected (pairing kept).", false, false)
+                pairedUi(ConnectManager.prefs()?.token?.isNotEmpty() == true)
+                setStatus("Disconnected. Use Reconnect to resume.", false, false)
             }
         }
         dRow.addView(reconnectBtn)
         dRow.addView(disconnectBtn)
         deviceCard.addView(dRow)
-        forgetBtn = styledBtn("Forget this PC", danger = true).apply {
+        forgetBtn = styledBtn("Forget this host", danger = true).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(40)
             ).apply { topMargin = dp(4) }
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Forget this PC?")
+                    .setTitle("Forget this host?")
                     .setMessage("This removes your saved pairing and chat log on this phone.")
                     .setPositiveButton("Forget") { _, _ ->
                         ConnectManager.disconnect(forget = true)
@@ -555,7 +587,7 @@ class MainActivity : Activity() {
                 ConnectManager.connectSaved(applicationContext))
         pairedUi(restored)
         updateMetaLine()
-        if (!restored) setStatus("Scan a Connect QR from Zeno on your PC.", false, false)
+        if (!restored) setStatus(if (ConnectManager.away) "Pair your Away host." else "Scan a Connect QR from Zeno on your PC.", false, false)
     }
 
     private fun startCallFlow() {
@@ -628,7 +660,13 @@ class MainActivity : Activity() {
     }
 
     private fun setStatus(text: String, online: Boolean, busy: Boolean) {
-        state.text = text
+        val host = if (ConnectManager.away) "Away host" else "Desktop"
+        val mode = when {
+            online -> "$host online"
+            !ConnectManager.prefs()?.token.isNullOrEmpty() -> "Phone only · $host paired, offline"
+            else -> "Phone only · offline tasks available"
+        }
+        state.text = "$mode\n$text"
         val color = when {
             online -> getColor(R.color.zeno_accent)
             busy -> getColor(R.color.zeno_cyan)
@@ -642,18 +680,48 @@ class MainActivity : Activity() {
     private fun pairedUi(paired: Boolean) {
         setupCard.visibility = if (paired) View.GONE else View.VISIBLE
         val vis = if (paired) View.VISIBLE else View.GONE
-        quickCard.visibility = vis
-        inboxCard.visibility = vis
+        val desktop = paired && ConnectManager.connected && !ConnectManager.away
+        quickCard.visibility = if (desktop) View.VISIBLE else View.GONE
+        inboxCard.visibility = quickCard.visibility
+        sendBtn.isEnabled = paired && ConnectManager.connected
         chatCard.visibility = vis
         deviceCard.visibility = vis
-        if (!paired) {
+        if (!desktop) {
             reviews.removeAllViews()
             lastInbox = ""
             ringBanner.visibility = View.GONE
         }
     }
 
+    private fun wakePc() {
+        val store = ConnectManager.prefs() ?: return
+        val field = EditText(this).apply {
+            hint = "Ethernet MAC, e.g. 02:11:22:33:44:55"
+            setText(store.wakeAddress)
+        }
+        AlertDialog.Builder(this).setTitle("Wake my PC")
+            .setMessage("Use your home Wi-Fi. Enable Wake-on-LAN on your wired PC first. In Windows, run getmac /v and enter the Ethernet physical address.")
+            .setView(field).setNegativeButton("Cancel", null)
+            .setPositiveButton("Send wake signal") { _, _ ->
+                val address = field.text.toString().trim()
+                Thread {
+                    val answer = try {
+                        WakePc.send(applicationContext, address)
+                        store.wakeAddress = address
+                        "Wake signal sent. Reconnect to check the PC."
+                    } catch (_: Exception) {
+                        "Check the Ethernet MAC and connect to home Wi-Fi."
+                    }
+                    runOnUiThread { android.widget.Toast.makeText(this, answer, android.widget.Toast.LENGTH_LONG).show() }
+                }.start()
+            }.show()
+    }
+
     private fun pairFromLink() {
+        if (ConnectManager.prefs() == null) {
+            setStatus("Secure storage unavailable. Unlock your phone and reopen Zeno.", false, false)
+            return
+        }
         val raw = link.text.toString().trim()
         val parsed = parsePairingLink(raw)
         if (parsed == null || !parsed.wsUrl.startsWith("wss://") || parsed.fingerprint.length != 64) {
@@ -663,8 +731,43 @@ class MainActivity : Activity() {
         pairing = true
         pairBtn.isEnabled = false
         scanBtn.isEnabled = false
-        setStatus("Pairing with PC…", false, true)
+        setStatus(if (ConnectManager.away) "Pairing with Away host…" else "Pairing with PC…", false, true)
         ConnectManager.connectTo(this, parsed)
+    }
+
+    private fun pocketTasks() {
+        fun fail() = Toast.makeText(this, "Could not access secure phone storage.", Toast.LENGTH_LONG).show()
+        try {
+            val store = SecureStore(applicationContext, pocket = true)
+            val items = store.tasks().toMutableList()
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("Phone only · no sync or PC actions")
+                .setMultiChoiceItems(items.map { it.title }.toTypedArray(),
+                    BooleanArray(items.size) { items[it].done }) { view, i, checked ->
+                    if (!PocketTasks.toggle(items, i, checked, store::saveTasks)) {
+                        (view as AlertDialog).listView.setItemChecked(i, items[i].done)
+                        fail()
+                    }
+                }
+                .setPositiveButton("Close", null)
+                .setNegativeButton("Clear done") { _, _ ->
+                    if (!runCatching { store.saveTasks(items.filterNot { it.done }) }.getOrDefault(false)) fail()
+                    else pocketTasks()
+                }
+                .setNeutralButton("Add") { _, _ ->
+                    val field = EditText(this).apply { hint = "New task · 180 characters" }
+                    AlertDialog.Builder(this).setView(field).setTitle("Save on this phone")
+                        .setPositiveButton("Save") { _, _ ->
+                            try {
+                                val next = PocketTasks.add(items, field.text.toString())
+                                if (store.saveTasks(next)) pocketTasks() else fail()
+                            } catch (_: IllegalArgumentException) {
+                                Toast.makeText(this, "Use a unique task, up to 180 characters and 40 tasks.", Toast.LENGTH_LONG).show()
+                            } catch (_: Exception) { fail() }
+                        }.setNegativeButton("Cancel", null).show()
+                }.create()
+            dialog.show()
+        } catch (_: Exception) { fail() }
     }
 
     private fun sendChat() {
@@ -673,16 +776,17 @@ class MainActivity : Activity() {
             setStatus("Enter 1–1500 characters.", ConnectManager.connected, false)
             return
         }
+        val sent = if (talking) ConnectManager.live("voice", JSONObject().put("text", question))
+                   else ConnectManager.sendChat(question)
+        if (!sent) {
+            setStatus("Message not sent. Reconnect or use Offline tasks.", ConnectManager.connected, false)
+            return
+        }
         if (talking) {
             capture?.destroy()
             capture = null
-            appendChat(true, question)
-            ConnectManager.live("voice", JSONObject().put("text", question))
-            message.text.clear()
-            return
         }
         appendChat(true, question)
-        ConnectManager.sendChat(question)
         if (message.text.toString().trim() == question) message.text.clear()
     }
 
@@ -808,7 +912,18 @@ class MainActivity : Activity() {
             .put("id", row.getString("id"))
             .put("ticket", row.getString("ticket"))
             .put("approve", approve)
+        decisionGeneration = ConnectManager.currentGeneration()
+        decisionAway = ConnectManager.away
         startActivityForResult(gate, 91)
+    }
+
+    private fun inboxHasTicket(id: String, ticket: String): Boolean {
+        val rows = ConnectManager.inbox.optJSONArray("requests") ?: return false
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            if (row.optString("id") == id && row.optString("ticket") == ticket) return true
+        }
+        return false
     }
 
     @Deprecated("Android activity result")
@@ -816,9 +931,18 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 91) {
             val pending = decision
+            val gen = decisionGeneration
+            val wasAway = decisionAway
             decision = null
-            if (resultCode == RESULT_OK && pending != null && ConnectManager.connected) {
-                ConnectManager.live("decision", pending)
+            decisionGeneration = -1
+            if (resultCode == RESULT_OK && pending != null
+                && ConnectManager.connected && !ConnectManager.away
+                && ConnectManager.away == wasAway
+                && ConnectManager.currentGeneration() == gen
+                && inboxHasTicket(pending.optString("id"), pending.optString("ticket"))) {
+                if (!ConnectManager.live("decision", pending)) {
+                    setStatus("Decision not sent. Reconnect and review the inbox again.", ConnectManager.connected, false)
+                }
             } else {
                 setStatus("No decision sent.", ConnectManager.connected, false)
             }

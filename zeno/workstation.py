@@ -580,10 +580,15 @@ def open_with_default_player(path: str) -> dict:
 
 # ── reminders & timers ─────────────────────────────────────────────────────
 
-def _load_reminders() -> list[dict]:
+def _reminders_path(data_dir: Path | None = None) -> Path:
+    return Path(data_dir) / "reminders.json" if data_dir is not None else REMINDERS_FILE
+
+
+def _load_reminders(data_dir: Path | None = None) -> list[dict]:
+    path = _reminders_path(data_dir)
     try:
-        items = json.loads(REMINDERS_FILE.read_text(encoding="utf-8")) \
-            if REMINDERS_FILE.exists() else []
+        items = json.loads(path.read_text(encoding="utf-8")) \
+            if path.exists() else []
         for reminder in items:
             if "id" not in reminder:
                 reminder["id"] = uuid.uuid5(uuid.NAMESPACE_OID, json.dumps(reminder, sort_keys=True)).hex
@@ -592,43 +597,44 @@ def _load_reminders() -> list[dict]:
         return []
 
 
-def _save_reminders(items: list[dict]) -> None:
-    REMINDERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    pending = REMINDERS_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
+def _save_reminders(items: list[dict], data_dir: Path | None = None) -> None:
+    path = _reminders_path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pending = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
     try:
         pending.write_text(json.dumps(items, indent=2), encoding="utf-8")
-        pending.replace(REMINDERS_FILE)
+        pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
 
 
-def add_reminder(text: str, due_in_seconds: float) -> dict:
+def add_reminder(text: str, due_in_seconds: float, *, data_dir: Path | None = None) -> dict:
     with _reminder_lock:
-        items = _load_reminders()
+        items = _load_reminders(data_dir)
         item = {"text": text, "id": uuid.uuid4().hex, "due_at": time.time() + max(0, due_in_seconds),
                 "created_at": time.time(), "done": False}
         items.append(item)
-        _save_reminders(items)
+        _save_reminders(items, data_dir)
     return item
 
 
-def due_reminders(now: float | None = None) -> list[dict]:
+def due_reminders(now: float | None = None, *, data_dir: Path | None = None) -> list[dict]:
     now = time.time() if now is None else now
-    return [r for r in _load_reminders() if not r.get("done") and r["due_at"] <= now]
+    return [r for r in _load_reminders(data_dir) if not r.get("done") and r["due_at"] <= now]
 
 
-def mark_reminders_done(items: list[dict]) -> None:
+def mark_reminders_done(items: list[dict], *, data_dir: Path | None = None) -> None:
     ids = {r["id"] for r in items}
     with _reminder_lock:
-        all_items = _load_reminders()
+        all_items = _load_reminders(data_dir)
         for item in all_items:
             if item["id"] in ids:
                 item["done"] = True
-        _save_reminders(all_items)
+        _save_reminders(all_items, data_dir)
 
 
-def list_reminders() -> list[dict]:
-    return sorted(_load_reminders(), key=lambda r: r["due_at"])
+def list_reminders(*, data_dir: Path | None = None) -> list[dict]:
+    return sorted(_load_reminders(data_dir), key=lambda r: r["due_at"])
 
 
 def parse_duration(text: str) -> float | None:
@@ -872,10 +878,11 @@ def add_event(title: str, due_in_seconds: float) -> dict:
     title = (title or "").strip()
     if not title:
         return {"ok": False, "detail": "event title required"}
-    events = _load_calendar()
-    ev = {"title": title, "due_at": time.time() + float(due_in_seconds)}
-    events.append(ev)
-    _save_calendar(events)
+    with _reminder_lock:
+        events = _load_calendar()
+        ev = {"title": title, "due_at": time.time() + float(due_in_seconds)}
+        events.append(ev)
+        _save_calendar(events)
     return {"ok": True, "event": ev}
 
 

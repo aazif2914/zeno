@@ -307,12 +307,12 @@ def _format_report(objective, plan, results, critic=None, proposals=None, guardi
 
 
 def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None = None,
-                  task_ids: dict | None = None) -> str:
+                  task_ids: dict | None = None, prior=()) -> str:
     memory = brain.memory
     pending_before = len(memory.pending_approvals())
     memory.audit("guardian", "check", f"pending approvals before objective: {pending_before}")
-    results: list[dict] = []
-    prior_outputs: list[str] = []
+    results: list[dict] = list(prior)
+    prior_outputs = [f"[{r['agent_id']}] {r['title']}: {r['output'][:400]}" for r in prior]
     blocked_by = ""
 
     def _task_row(task, status, output="", approval_id=0):
@@ -324,6 +324,8 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
     for task in plan:
         if task["kind"] == "internal":
             continue
+        if not blocked_by and memory.automation_paused() is True:
+            blocked_by = "automation was paused"
         if blocked_by:
             note = f"Stopped after {blocked_by}. Review the earlier step before starting this one."
             _task_row(task, "blocked", note)
@@ -406,9 +408,7 @@ def start_objective(brain, objective: str) -> int:
             memory.update_objective(oid, "running")
             try:
                 plan = build_plan(text, brain=brain)
-                task_ids = {id(task): memory.create_objective_task(
-                    oid, task["agent_id"], task["title"], task["command"] or "", task["kind"],
-                    task["approval_kind"] or "") for task in plan}
+                task_ids = memory.save_objective_plan(oid,plan)
                 report = _execute_plan(brain, text, plan, objective_id=oid, task_ids=task_ids)
                 memory.refresh_objective(oid, report)
             except Exception as error:
@@ -417,6 +417,33 @@ def start_objective(brain, objective: str) -> int:
 
     threading.Thread(target=_job, daemon=True, name=f"zeno-objective-{oid}").start()
     return oid
+
+
+def continue_objective(brain, oid):
+    from .mail_conversation import result
+    memory = brain.memory
+    if memory.automation_paused():
+        return result("Resume automation first.", "clarify", operation="workflow.resume")
+    if not _JOB_SEMAPHORE.acquire(blocking=False):
+        return result("Workflows are busy. Try again shortly.", "clarify", operation="workflow.resume")
+    try:
+        claim = memory.claim_remaining_plan(oid)
+        if not claim:
+            return result("No safe continuation. Review pending, failed or uncertain steps in Workflows.",
+                          "clarify", operation="workflow.resume")
+        text, prior, plan = claim
+        try:
+            report = _execute_plan(brain,text,plan,oid,{id(t):t["id"] for t in plan},prior)
+            memory.refresh_objective(oid,report)
+        except Exception:
+            memory.update_objective(oid,"failed","Stopped. Check the last step before starting again.")
+    finally:
+        _JOB_SEMAPHORE.release()
+    obj = memory.get_objective(oid)
+    answer = result(objective_status_text(memory,oid),obj["status"],operation="workflow.resume")
+    answer.approval_id = next((t["approval_id"] for t in obj["tasks"]
+                               if t["status"]=="waiting_approval"),0)
+    return answer
 
 
 def objective_status_text(memory, objective_id: int | None = None) -> str:
@@ -435,6 +462,8 @@ def objective_status_text(memory, objective_id: int | None = None) -> str:
             if t.get("output"):
                 lines.append("  " + t["output"][:320])
 
+    if any(t["status"]=="blocked" for t in obj.get("tasks",[])):
+        lines.append(f"After earlier steps succeed, say “continue workflow {obj['id']}”.")
     return "\n".join(lines)
 
 

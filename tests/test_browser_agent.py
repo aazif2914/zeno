@@ -32,6 +32,8 @@ class _FakePage:
         return SimpleNamespace(status=200)
 
     def evaluate(self, script):
+        if "checkVisibility" in script:
+            return [e["text"] for e in self.screens[self.screen] if e["tag"] in ("h1","output")]
         return self.screens[min(self.screen, len(self.screens) - 1)]
 
     def locator(self, selector):
@@ -53,7 +55,7 @@ class BrowserAgentTests(unittest.TestCase):
     def test_click_then_done(self):
         page = _FakePage([
             [_el("e0", "button", "Menu"), _el("e1", "a", "More information")],
-            [_el("e0", "a", "iana")],
+            [_el("e0", "a", "iana"), _el("e1", "h1", "More information")],
         ])
         answers = iter(['{"action": "click", "ref": "e1"}', '{"action": "done"}'])
         res = run_browser_task("open more information", page=page,
@@ -70,11 +72,30 @@ class BrowserAgentTests(unittest.TestCase):
         self.assertIn("sensitive", res["detail"])
         self.assertIsNone(page.clicked)
         # With confirmation it proceeds.
-        page2 = _FakePage([[_el("e0", "button", "Pay now")], [_el("e0", "div", "paid")]])
+        page2 = _FakePage([[_el("e0", "button", "Pay now")], [_el("e0", "output", "paid")]])
         answers = iter(['{"action": "click", "ref": "e0"}', '{"action": "done"}'])
         res2 = run_browser_task("pay", page=page2, confirm_sensitive=True,
                                 answer_fn=lambda p, **kw: {"content": next(answers)})
         self.assertTrue(res2["ok"])
+
+    def test_duplicate_existing_title_is_not_new(self):
+        title = _el("e1", "h1", "Invoice 17")
+        page = _FakePage([[_el("e0","a","Details"),title,title],[title]])
+        actions = iter(['{"action":"click","ref":"e0"}','{"action":"done"}'])
+        reply = run_browser_task("open Invoice 17", page=page,
+                                 answer_fn=lambda *a, **k: {"content":next(actions)})
+        self.assertFalse(reply["ok"])
+
+    def test_wrong_or_missing_evidence(self):
+        for title in ("Invoice 34", "Invoice 17 is closed", "Invoice 170", ""):
+            page = _FakePage([[_el("e0","a","Open invoice 17")], [_el("e0","h1",title)]])
+            for actions in (['{"action":"done"}'], ['{"action":"extract"}'],
+                            ['{"action":"click","ref":"e0"}','{"action":"done"}']):
+                page.screen = 0
+                script = iter(actions)
+                res = run_browser_task("open invoice 17", page=page,
+                                       answer_fn=lambda *a, **k: {"content": next(script)})
+                self.assertFalse(res["ok"])
 
     def test_password_fill_always_refused(self):
         page = _FakePage([[_el("e0", "input", "", type_="password", password=True)]])

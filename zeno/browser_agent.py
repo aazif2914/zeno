@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 
 from .connect.autopilot import _parse_action
+from .private_text import mask_secrets
+from .verification import normalize, matches, visible_change
 
 _SNAPSHOT_JS = """
 () => {
@@ -26,7 +28,10 @@ _SNAPSHOT_JS = """
       ref: 'e' + n,
       tag: el.tagName.toLowerCase(),
       type: el.getAttribute('type') || '',
-      text: (el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || '').slice(0, 80),
+      text: el.type === 'password' ? '' :
+        (el.tagName === 'INPUT' && ['submit','button','reset'].includes(el.type)
+          ? el.value || el.getAttribute('aria-label') || el.type
+          : el.innerText || el.placeholder || el.getAttribute('aria-label') || '').slice(0, 80),
       id: el.id || '',
       name: el.getAttribute('name') || '',
       href: el.href || '',
@@ -41,7 +46,7 @@ _SNAPSHOT_JS = """
 
 _SENSITIVE_RE = re.compile(
     r"pay|checkout|buy now|place order|delete|remove account|send money|"
-    r"wire|confirm payment|password", re.IGNORECASE)
+    r"wire|confirm payment|password|submit|reset", re.IGNORECASE)
 
 
 def classify_sensitive(element: dict) -> bool:
@@ -60,11 +65,31 @@ def _listing(elements: list[dict]) -> str:
     return "\n".join(lines) or "(no interactable elements)"
 
 
+def page_labels(page):
+    """Only accept visible destination headings and status labels, never link captions."""
+    return page.evaluate("""() => Array.from(document.querySelectorAll(
+        'h1,h2,h3,[role=heading],[role=status],output,main [aria-current=page]'
+    )).filter(el => !el.closest('button,a,[role=button],[role=link],[aria-hidden=true]') &&
+        !el.querySelector('button,a,input,select,textarea,[role=button],[role=link]') &&
+        el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+        el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0
+    ).map(el => el.innerText.trim()).filter(Boolean)""")
+
+
+def _proved(goal, before, after, confirm):
+    if normalize(goal) == "pay" and confirm:
+        return visible_change(before, after, "paid")
+    return matches(goal, before) == 0 and matches(goal, after) == 1
+
+
 def run_browser_task(goal: str, *, start_url: str = "", page=None,
                      answer_fn=None, confirm_sensitive: bool = False,
-                     max_steps: int = 8, headless: bool = True) -> dict:
+                     max_steps: int = 8, headless: bool = True, reviewed=None) -> dict:
+    if reviewed is not None:
+        from .navigation import browser_route
+        return browser_route(reviewed)
     clean_goal = " ".join(str(goal or "").split())
-    if not clean_goal:
+    if not clean_goal or mask_secrets(clean_goal) != clean_goal:
         return {"ok": False, "detail": "Give the browser agent a goal.", "steps": []}
     fn = answer_fn
     if fn is None:
@@ -90,7 +115,8 @@ def run_browser_task(goal: str, *, start_url: str = "", page=None,
                 return {"ok": False, "detail": f"Page returned HTTP {response.status}.",
                         "steps": steps}
 
-        for step_no in range(1, max_steps + 1):
+        initial = page_labels(page)
+        for step_no in range(1, min(max_steps, 8) + 1):
             elements = page.evaluate(_SNAPSHOT_JS) or []
             history = "; ".join(s["action"] for s in steps) or "none yet"
             prompt = (
@@ -104,7 +130,7 @@ def run_browser_task(goal: str, *, start_url: str = "", page=None,
                 "Use refs exactly as listed. Choose done only when the goal is visibly achieved."
             )
             try:
-                res = fn(prompt, system="You drive a web browser step by step. "
+                res = fn(mask_secrets(prompt), system="You drive a web browser step by step. "
                                         "Reply with a single JSON action object only.",
                          purpose="chat")
                 action_data = _parse_action(str((res or {}).get("content") or ""))
@@ -117,12 +143,19 @@ def run_browser_task(goal: str, *, start_url: str = "", page=None,
             action = str(action_data["action"]).lower()
 
             if action == "done":
+                if not steps or not _proved(clean_goal, initial, page_labels(page), confirm_sensitive):
+                    return {"ok": False, "detail": "The browser destination was not verified.", "steps": steps}
+                page.wait_for_timeout(150)
+                if not _proved(clean_goal, initial, page_labels(page), confirm_sensitive):
+                    return {"ok": False, "detail": "The browser result changed.", "steps": steps}
                 from .web_tasks import extract_text
                 got = extract_text(page.content())
                 steps.append({"step": step_no, "action": "done", "success": True})
-                return {"ok": True, "detail": f"Goal achieved: {clean_goal}",
+                return {"ok": True, "detail": "Verified a new matching browser heading or status.",
                         "text": got["text"][:4000], "title": got["title"], "steps": steps}
             if action == "extract":
+                if not re.match(r"^(?:extract|read|summari[sz]e)\b", clean_goal, re.I):
+                    return {"ok": False, "detail": "Reading text cannot verify this action.", "steps": steps}
                 from .web_tasks import extract_text
                 got = extract_text(page.content())
                 steps.append({"step": step_no, "action": "extract", "success": True})
@@ -151,9 +184,12 @@ def run_browser_task(goal: str, *, start_url: str = "", page=None,
                 if action == "click":
                     locator.click(timeout=10000)
                 else:
-                    locator.fill(str(action_data.get("text") or ""), timeout=10000)
+                    value = str(action_data.get("text") or "")
+                    if mask_secrets(value) != value:
+                        return {"ok": False, "detail": "Sensitive input blocked.", "steps": steps}
+                    locator.fill(value, timeout=10000)
             except Exception as error:  # noqa: BLE001
-                return {"ok": False, "detail": f"Browser step {action} failed: {str(error)[:200]}",
+                return {"ok": False, "detail": f"Browser step {action} could not be verified.",
                         "steps": steps}
             steps.append({"step": step_no, "action": action, "ref": ref, "success": True})
             try:

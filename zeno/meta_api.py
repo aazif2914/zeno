@@ -78,8 +78,8 @@ def get_profile() -> dict:
     data = _get(f"/{ig}", {"fields": "username,name,followers_count,media_count"})
     return {"id": data.get("id", ig), "username": data.get("username", ""),
             "name": data.get("name", ""),
-            "followers": data.get("followers_count", 0),
-            "media_count": data.get("media_count", 0)}
+            "followers": data.get("followers_count"),
+            "media_count": data.get("media_count")}
 
 
 def test_instagram_connection() -> dict:
@@ -93,13 +93,24 @@ def list_media(limit: int = 5) -> list[dict]:
         raise RuntimeError("meta.ig_user_id not set in config/config.json")
     data = _get(f"/{ig}/media", {"fields": "id,caption,permalink,media_type,timestamp",
                                   "limit": str(limit)})
+    if not isinstance(data.get("data"), list) or any(not item.get("id") for item in data["data"]):
+        raise ValueError("Instagram didn't return a valid media list.")
     out = []
-    for item in data.get("data") or []:
+    for item in data["data"]:
         out.append({"id": item.get("id", ""), "caption": (item.get("caption") or "")[:120],
                     "permalink": item.get("permalink", ""),
                     "media_type": item.get("media_type", ""),
                     "timestamp": item.get("timestamp", "")})
     return out
+
+
+def engagement() -> list[dict]:
+    data = _get(f"/{_ig_user_id()}/media", {
+        "fields": "id,timestamp,like_count,comments_count", "limit": "5"
+    })
+    if not isinstance(data.get("data"), list):
+        raise ValueError("Instagram engagement unavailable.")
+    return data["data"][:5]
 
 
 def test_token(token: str | None = None) -> bool:

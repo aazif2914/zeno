@@ -27,6 +27,8 @@ class LocalModels(unittest.TestCase):
             self.assertTrue(json.loads(path.read_text())["existing"])
             self.assertEqual(ollama.status()["model"], "demo:1b")
             session.post.side_effect = None
+            session.post.return_value.status_code = 200
+            session.post.return_value.json.return_value = {"capabilities":["completion"]}
             session.post.return_value.__enter__.return_value.iter_lines.return_value = [
                 b'{"message":{"content":"OK"}}']
             reply = ollama.call_ollama("hello", "test")

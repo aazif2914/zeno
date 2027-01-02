@@ -100,9 +100,23 @@ def run_steps(steps: list[dict], headless: bool = True) -> dict:
         with sync_playwright() as pw:
             ctx = _launch(pw, headless=headless)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            for step in steps:
+            from .browser_agent import page_labels
+            from .verification import normalize, visible_change
+            import time
+            checked = False
+            before = None
+            for index, step in enumerate(steps):
                 do = str(step.get("do") or "").lower()
                 try:
+                    if do in ("goto", "click", "fill"):
+                        checked = False
+                        before = page_labels(page) if any(s.get("do")=="verify" for s in steps) else None
+                        if do in ("click", "fill") and before:
+                            upcoming = next((s for s in steps[index+1:]
+                                             if s.get("do") not in ("wait", "extract_text")), {})
+                            if (upcoming.get("do")=="verify" and
+                                    normalize(upcoming.get("label","")) in map(normalize, before)):
+                                raise ValueError("The expected heading already exists. Skipped the action.")
                     if do == "goto":
                         from .studio import website
 
@@ -119,6 +133,21 @@ def run_steps(steps: list[dict], headless: bool = True) -> dict:
                         if not 0 <= seconds <= 15:
                             raise ValueError("Wait must be between 0 and 15 seconds.")
                         page.wait_for_timeout(int(seconds * 1000))
+                    elif do == "verify":
+                        expected = step.get("label", "")
+                        if before is None or not expected:
+                            raise ValueError("Verification needs a preceding action and expected heading.")
+                        deadline = time.monotonic()+4
+                        while time.monotonic() < deadline:
+                            if visible_change(before, page_labels(page), expected):
+                                page.wait_for_timeout(180)
+                                if visible_change(before, page_labels(page), expected):
+                                    checked = True
+                                    break
+                            page.wait_for_timeout(150)
+                        if not checked:
+                            raise ValueError("A new matching heading was not verified.")
+                        before = None
                     elif do == "extract_text":
                         got = extract_text(page.content())
                         results.append({"step": step, "ok": True,
@@ -139,7 +168,7 @@ def run_steps(steps: list[dict], headless: bool = True) -> dict:
     if done != len(steps):
         return {"ok": False, "detail": f"Stopped after {done} of {len(steps)} completed steps.",
                 "completed": done, "results": results}
-    return {"ok": True, "completed": done, "results": results}
+    return {"ok": True, "completed": done, "results": results, "verified": checked}
 
 
 def parse_steps(text: str) -> list[dict]:
@@ -165,6 +194,8 @@ def parse_steps(text: str) -> list[dict]:
                 steps.append({"do": "wait", "seconds": float(s[5:])})
             except ValueError:
                 steps.append({"do": "unknown", "raw": s})
+        elif low.startswith("verify ") and s[7:].strip():
+            steps.append({"do": "verify", "label": s[7:].strip()})
         elif low == "extract" or low.startswith("extract_text"):
             steps.append({"do": "extract_text"})
         else:

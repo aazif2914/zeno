@@ -7,6 +7,7 @@ ZENO itself never edits code silently.
 from __future__ import annotations
 
 import shutil
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -99,6 +100,10 @@ def deploy_staging(path: str = ".", branch: str = "staging") -> dict:
 
 def find_opencode_cli() -> str:
     exe = shutil.which("opencode")
+    if os.name == "nt" and (not exe or Path(exe).suffix.lower() in (".cmd",".bat",".ps1")):
+        native = Path(os.environ.get("APPDATA","")) / "npm/node_modules/opencode-ai/bin/opencode.exe"
+        if native.is_absolute() and native.is_file():
+            return str(native)
     if not exe:
         from .opencode_setup import extracted_cli_path
         tools_bin = extracted_cli_path()
@@ -114,7 +119,11 @@ def find_opencode_cli() -> str:
 
 
 def find_antigravity_cli() -> str:
-    return shutil.which("agy") or ""
+    path = shutil.which("agy")
+    if path:
+        return path
+    native = Path(os.environ.get("LOCALAPPDATA","")) / "agy/bin/agy.exe"
+    return str(native) if native.is_absolute() and native.is_file() else ""
 
 
 def coding_engines_status() -> dict:
@@ -137,6 +146,9 @@ def coding_engines_status() -> dict:
 
 def run_antigravity_task(prompt: str, cwd: str = ".") -> dict:
     """Run Antigravity CLI (`agy -p`) headlessly. Approval-gated by caller."""
+    from .tool_builder import allowed
+    if not allowed():
+        return {"ok": False, "engine": "antigravity", "detail": "Local-only mode blocks external coding agents."}
     exe = find_antigravity_cli()
     if not exe:
         return {
@@ -166,6 +178,9 @@ def run_antigravity_task(prompt: str, cwd: str = ".") -> dict:
 
 def run_dev_task(prompt: str, cwd: str = ".", engine: str = "opencode") -> dict:
     """Run `opencode run` or `agy -p` headlessly. Approval-gated by caller."""
+    from .tool_builder import allowed
+    if not allowed():
+        return {"ok": False, "engine": engine, "detail": "Local-only mode blocks external coding agents."}
     target = (engine or "opencode").strip().lower()
     if target in ("agy", "antigravity"):
         return run_antigravity_task(prompt, cwd=cwd)

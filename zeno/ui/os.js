@@ -177,6 +177,7 @@
   /* ── App Integration Metadata ───────────────────────────────────────── */
   // Use the same setup instructions and field definitions in both dashboards.
   const APP_CATALOG = {
+    workspace: ['Google Workspace', 'Productivity', '#8ab4f8', 'M4 4h16v16H4z M4 10h16 M10 10v10 M8 2v4 M16 2v4'],
     gmail: ['Gmail', 'Messaging', '#ff9085', 'M3 6h18v13H3z M3 6l9 7 9-7'],
     discord: ['Discord', 'Messaging', '#98a7ff', 'M3 4h18v13H9l-6 4z M7 10h2m2 0h2m2 0h2'],
     instagram: ['Instagram', 'Social', '#ff87b6', 'M8 3h8q5 0 5 5v8q0 5-5 5H8q-5 0-5-5V8q0-5 5-5z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 7h.2'],
@@ -702,7 +703,7 @@
   })();
 
   /* ── Navigation ─────────────────────────────────────────────────────── */
-  let activeThread = 0, commandRequest = 0;
+  let activeThread = 0, commandRequest = 0, mailTimer;
   const initialThread = api('/api/threads/active').then(r => {
     if (Number.isSafeInteger(r.id)) activeThread = r.id;
   }).catch(() => toast('Could not restore the active conversation.'));
@@ -715,7 +716,10 @@
     if ($('orb-state')) $('orb-state').textContent = label || st.toUpperCase();
   }
   function openRoom(room) {
+    if (room === 'extensions') loadExtensions();
+    else if (document.body.dataset.room === 'extensions') leaveExtensions();
     if (document.body.dataset.room !== room) document.querySelector('.os-main').scrollTop = 0;
+    if (room !== 'command') hideMail();
     if (room !== 'connect') $('os-keys-list').querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
     document.body.dataset.room = room;
     $('compact-nav').value = room;
@@ -726,7 +730,7 @@
       else b.removeAttribute('aria-current');
     });
     if (room === 'warroom') loadWarRoom();
-    if (room === 'inbox') loadInbox();
+    if (room === 'inbox') { loadInbox(); refreshMail(); refreshWatch(); refreshOpsRisks(); }
     if (room === 'apps') loadApps();
     if (room === 'team') loadTeam();
     if (room === 'flows') { renderN8n(); loadFlows(); }
@@ -747,7 +751,7 @@
     if (show) {
       $('cmd-messages').scrollTop = $('cmd-messages').scrollHeight;
       if (matchMedia('(max-width:820px)').matches) $('cmd-feed').scrollIntoView({block:'nearest'});
-    } else $('cmd-toggle-stream').focus({preventScroll:true});
+    } else { hideMail(); $('cmd-toggle-stream').focus({preventScroll:true}); }
   }
   $('cmd-toggle-stream').addEventListener('click', () => showConversation(document.body.classList.contains('stream-collapsed')));
   $('reply-peek').addEventListener('click', () => showConversation(true));
@@ -771,6 +775,68 @@
   });
 
   /* ── Command Room ───────────────────────────────────────────────────── */
+
+  function hideMail() {
+    clearTimeout(mailTimer);
+    $('cmd-retry-checks').hidden=true;
+    $('cmd-private').hidden = true;
+    $('cmd-private-text').textContent = '';
+  }
+  $('cmd-dismiss').onclick = hideMail;
+  $('cmd-retry-checks').onclick = async () => {
+    const btn=$('cmd-retry-checks');
+    btn.disabled=true;
+    try { await sendChat('Retry failed checks'); }
+    finally {btn.disabled=false;}
+  };
+  function presentTurn(turn) {
+    if (turn.trace?.operation === 'apps.watch' || turn.trace?.operation?.startsWith('agents.')) refreshWatch();
+    hideMail();
+    const trace = turn.trace;
+    $('cmd-trace').hidden = !trace;
+    const attempts = trace?.routes || [];
+    const last = attempts[attempts.length - 1];
+    const source = $('cmd-answer-source');
+    source.textContent = 'How Zeno handled this';
+    if (last && ['answered','partial'].includes(last.status)) {
+      const fallback = attempts.slice(0,-1).some(x => !['answered','partial'].includes(x.status));
+      const label = last.status === 'partial' ? 'Partial reply' : fallback ? 'Fallback' : 'Model';
+      source.textContent = label + ' · ' + (last.model || last.route) + (last.model ? ' via ' + last.route : '');
+    }
+    if (trace) {
+      const lines = [`${turn.status || 'returned'} in ${turn.brain_ms} ms`,
+        ...(trace.routes || []).map(x => `Model: ${x.route}${x.model ? ' · ' + x.model : ''} / ${x.status} (${x.ms} ms)`),
+        ...(trace.tools || []).map(x => `Tool: ${x.name} / ${x.status} (${x.ms} ms)`)];
+      if (trace.specialist) lines.push('Specialist: ' + trace.specialist);
+      if (Array.isArray(trace.checks)) {
+        for(const check of trace.checks) lines.push(check.operation+' · '+check.status+' · '+check.items+' results');
+      } else if (trace.operation) lines.push(`${trace.operation} / ${trace.items} results`);
+      if (!trace.routes?.length) lines.push('No model route recorded');
+      if (turn.turn_id) lines.push('Turn ' + turn.turn_id.slice(0, 10));
+      if (trace.last_success) lines.push('Last successful check ' + new Date(trace.last_success*1000).toLocaleString());
+      if (turn.status === 'partial') lines.push('Check the provider before retrying. Some work may have finished.');
+      if (turn.status === 'failed') lines.push('Check the failed step and its permissions before retrying.');
+      $('trace-download').onclick = () => {
+        // Export only fixed fields. No free text, IDs, user prompts, paths or service responses.
+        const entry = (x) => ({ms:Number(x.ms),status:/^[a-z_]{1,30}$/.test(x.status) ? x.status : 'unknown'});
+        const summary = {...entry({ms:turn.brain_ms,status:turn.status}),
+          operation:/^[a-z_]{1,32}\.[a-z_]{1,40}$/.test(trace.operation) ? trace.operation : 'conversation',
+          last_success:Number(trace.last_success)||null, attempts:(trace.routes||[]).map(entry), tools:(trace.tools||[]).map(entry)};
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(summary,null,2)],{type:'application/json'}));
+        a.download = 'zeno-diagnostic.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href),3000);
+      };
+      $('cmd-trace-info').textContent = lines.join('\n');
+    }
+    if (!turn.private_result) return false;
+    $('cmd-retry-checks').hidden=!(Array.isArray(trace?.checks) && trace.checks.some(c=>c.status!=='done'));
+    $('cmd-private-text').textContent = turn.reply;
+    $('cmd-private').hidden = false;
+    $('cmd-private').scrollTop = 0;
+    showConversation(true);
+    mailTimer = setTimeout(hideMail, 120000);
+    return true;
+  }
   function appendMsg(role, text) {
     const box = $('cmd-messages');
     if (!box) return;
@@ -860,18 +926,26 @@
       }
     }
   }
-  async function sendChat(text) {
+  const pendingChats = new Set();
+  async function sendChat(text, attachments = []) {
     const clean = (text || '').trim();
     if (!clean) return;
     await initialThread;
+    const pendingKey = JSON.stringify([activeThread, clean]);
+    if (pendingChats.has(pendingKey)) return;
+    const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, '0')).join('');
+    pendingChats.add(pendingKey);
     stopSpeechSilent(); // Instant auto barge-in on message send!
     $('cmd-error').hidden = true;
     const thread = activeThread;
     audioReact.manualBusy = true;
     setState('thinking', 'THINKING…');
     try {
-      const res = await api('/api/chat', { text: clean, thread_id: activeThread }, 210000);
+      const res = await api('/api/chat', { text: clean, thread_id: thread, request_id, attachments }, 210000);
       if (thread === activeThread) {
+        if (res.trace?.operation === 'mail.alerts') refreshMail();
+        if (presentTurn(res)) return;
         if (res.text) appendMsg('user', res.text);
         if (res.open_connect) showConnect(res.reply);
         appendMsg('zeno', res.reply || 'No reply returned.');
@@ -881,10 +955,32 @@
       $('cmd-error').textContent = err.message || 'Could not reach Zeno.';
       $('cmd-error').hidden = false;
     } finally {
-      audioReact.manualBusy = false;
-      if (audioReact.phase === 'idle') setState('idle', 'READY');
+      pendingChats.delete(pendingKey);
+      audioReact.manualBusy = pendingChats.size > 0;
+      if (!audioReact.manualBusy && audioReact.phase === 'idle') setState('idle', 'READY');
     }
   }
+  $('cmd-compare').onclick = () => $('cmd-documents').click();
+  $('cmd-documents').onchange = async ev => {
+    const files = Array.from(ev.target.files);
+    ev.target.value = '';
+    if (!files.length) return;
+    const thread = activeThread;
+    $('cmd-compare').disabled = true;
+    try {
+      if (files.length !== 2 || files[0].size + files[1].size > 48000) throw Error();
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      const docs = await Promise.all(files.map(async file => ({
+        name:file.name, text:decoder.decode(await file.arrayBuffer())
+      })));
+      if (activeThread === thread) await sendChat('Compare documents', docs);
+    } catch {
+      $('cmd-error').textContent = 'Choose two UTF-8 files up to 48 KB combined. TXT, MD, CSV, JSON and LOG are supported.';
+      $('cmd-error').hidden = false;
+    } finally {
+      $('cmd-compare').disabled = false;
+    }
+  };
   $('cmd-form')?.addEventListener('submit', ev => {
     ev.preventDefault();
     const inp = $('cmd-input');
@@ -914,12 +1010,43 @@
       const r = await api('/api/threads/new', {});
       await api('/api/threads/active', {id:r.thread.id});
       ++commandRequest;
+      hideMail();
+      $('cmd-trace').hidden = true;
       activeThread = r.thread.id;
       $('reply-peek').hidden = true;
       $('cmd-messages').replaceChildren(el('div', 'os-empty', 'Fresh thread ready.'));
       toast('Started new conversation.');
     } catch (err) { toast(err.message); }
   });
+  const micPower = $('cmd-mic-power');
+  let micRequest = 0;
+  async function syncMic(toggle = false) {
+    if (!micPower || micPower.disabled) return;
+    const ticket = ++micRequest;
+    if (toggle) micPower.disabled = true;
+    try {
+      let state = await api('/api/mic/status');
+      if (ticket !== micRequest || typeof state.mic_enabled !== 'boolean') return;
+      if (toggle) state = (await api('/api/mic/set', {enabled: !state.mic_enabled})).settings;
+      const enabled = state.mic_enabled === true;
+      micPower.textContent = enabled ? 'Mic on · F4' : 'Mic off · F4';
+      micPower.setAttribute('aria-pressed', String(enabled));
+      if (toggle) toast(enabled ? 'Microphone enabled.' : 'Microphone off. Typing and playback are available.');
+    } catch (err) {
+      micPower.textContent = 'Check mic · F4';
+      if (toggle) toast(err.message);
+    } finally {
+      if (ticket === micRequest) micPower.disabled = false;
+    }
+  }
+  micPower?.addEventListener('click', () => syncMic(true));
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'F4' || ev.repeat || ev.altKey || ev.ctrlKey || ev.shiftKey || ev.metaKey) return;
+    ev.preventDefault();
+    syncMic(true);
+  });
+  syncMic();
+  window.addEventListener('focus', () => syncMic());
   $('cmd-mic')?.addEventListener('click', async () => {
     stopSpeechSilent(); // Instant auto barge-in on mic tap!
     const mic = $('cmd-mic');
@@ -933,6 +1060,8 @@
       // The listen endpoint runs this turn and returns its redacted transcript.
       const r = await api('/api/listen', {execute:true, thread_id:thread}, 90000);
       if (thread !== activeThread) return;
+      if (r.trace?.operation === 'mail.alerts') refreshMail();
+      if (presentTurn(r)) return;
       if (r.text) appendMsg('user', r.text);
       if (r.open_connect) showConnect(r.reply);
       if (r.reply) appendMsg('zeno', r.reply);
@@ -1059,8 +1188,44 @@
     out.hidden = !message; out.textContent = message;
     const guideBox = $('app-guide'), steps = el('ol');
     guideBox.replaceChildren(el('strong', '', 'Setup guide'), steps);
+    const samples = [...(appsStatuses[id]?.examples || [])];
+    if (samples.length) samples.push('How do I set up ' + $('app-drawer-title').textContent + '?');
+    if (samples.length) {
+      const choices = el('div', 'os-actions');
+      for (const phrase of samples) {
+        choices.append(actionButton(phrase, () => {
+          if (session.dirty || session.busy) {
+            out.hidden = false;
+            out.textContent = 'Finish saving or testing before leaving setup.';
+            return;
+          }
+          const input = $('cmd-input');
+          if (input.value.trim()) {
+            out.hidden = false;
+            out.textContent = 'You have a draft in Command. Finish it first.';
+            return;
+          }
+          closeDrawer();
+          openRoom('command');
+          input.value = phrase;
+          input.focus();
+        }, 'os-btn os-btn-sm'));
+      }
+      guideBox.prepend(el('strong', '', 'Say it or try it in chat'), choices,
+        el('p', 'muted', 'Choose a phrase to edit in Command. Press Enter to run it.'));
+    }
     guide.steps.forEach(step => steps.append(el('li', '', step)));
     if (guide.link) guideBox.append(guideLink(...guide.link));
+    if (id === 'instagram') {
+      guideBox.append(el('p', '', 'For messages, use a Page access token linked to this Instagram professional account with messaging permissions. Profile access alone is insufficient.'));
+      guideBox.append(el('p', '', 'Try “Show Instagram conversations”, then “Read Instagram conversation 1”. To prepare a reply say “Reply to Instagram 1 saying Thanks for asking”. Check the recipient and approve in Inbox.'));
+    }
+    if (id === 'gmail') {
+      const alerts = el('button','os-btn','Manage inbox alerts');
+      alerts.type = 'button';
+      alerts.onclick = () => { closeDrawer(); openRoom('inbox'); };
+      guideBox.append(alerts);
+    }
     if (guide.note) guideBox.append(el('p', 'muted', guide.note));
     box.replaceChildren();
     $('app-drawer-backdrop').hidden = false;
@@ -1130,6 +1295,10 @@
   $('app-bot-start').addEventListener('click', () => drawerAction('start'));
   $('app-drawer-clear').addEventListener('click', () => drawerAction('clear'));
   $('apps-refresh').addEventListener('click', loadApps);
+  $('apps-briefing').addEventListener('click', () => {
+    openRoom('command');
+    sendChat('Give me my daily briefing');
+  });
   $('apps-search').addEventListener('input', renderApps);
   document.querySelectorAll('[data-apps-filter]').forEach(b => b.addEventListener('click', () => setFilter(b.dataset.appsFilter)));
   $('apps-add-webhook').addEventListener('click', async () => {
@@ -1602,10 +1771,25 @@
       for (const a of aList) {
         const row = el('div', 'os-item'), main = el('div', 'os-item-main');
         row.dataset.approvalId = a.id;
-        main.append(el('strong', '', `#${a.id} · ${a.action || a.kind || 'Approval'}`), el('p', '', a.summary || a.detail || ''));
+        const toolTitle = {tool_draft:'Send to coding agent', tool_install:'Install personal tool', tool_forget:'Remove personal tool'}[a.kind];
+        main.append(el('strong', '', `#${a.id} · ${toolTitle || a.action || a.kind || 'Approval'}`), el('p', '', a.summary || a.detail || ''));
         const acts = el('div', 'os-actions');
-        const ok = el('button', 'os-btn-primary', 'Approve'); ok.type = 'button'; ok.addEventListener('click', async () => { await sendChat(`approve ${a.id}`); loadInbox(); });
-        const no = el('button', 'os-btn', 'Deny'); no.type = 'button'; no.addEventListener('click', async () => { await sendChat(`deny ${a.id}`); loadInbox(); });
+        async function decide(choice) {
+          ok.disabled = no.disabled = call.disabled = true;
+          try {
+            const desktop = a.kind === 'desktop_sequence' && choice === 'approve';
+            if (desktop) toast('Switch to the approved window now and keep it in front.');
+            const timeout = desktop ? 130000 : a.kind === 'tool_draft' ? 100000 : 45000;
+            const r = await api('/api/' + choice, {id:a.id}, timeout);
+            toast(r.detail || r.status);
+          } catch (error) {
+            toast('Decision unconfirmed. Check activity before retrying.');
+          } finally {
+            await Promise.all([loadInbox(), refreshWatch()]);
+          }
+        }
+        const ok = actionButton('Approve', () => decide('approve'), 'os-btn-primary');
+        const no = actionButton('Deny', () => decide('deny'));
         const call = el('button', 'os-btn', 'Call me'); call.type = 'button';
         call.addEventListener('click', async () => {
           call.disabled = true;
@@ -1616,7 +1800,9 @@
           } catch (err) { toast(err.message); }
           finally { call.disabled = false; }
         });
-        acts.append(ok, no, call); row.append(main, acts); aBox.append(row);
+        acts.append(ok, no);
+        if(!['navigation_task','desktop_sequence','invoice_sheet','tool_draft','tool_install','tool_forget','skill_run'].includes(a.kind))acts.append(call);
+        row.append(main, acts); aBox.append(row);
       }
       const rBox = $('inbox-reminders'), rList = rem.status === 'fulfilled' ? (rem.value.reminders || []) : [];
       $('inbox-rem-count').textContent = String(rList.length); rBox.replaceChildren();
@@ -1637,7 +1823,367 @@
       await refreshPhoneApprovalActivity();
     } catch (err) { toast(err.message); }
   }
-  $('inbox-refresh')?.addEventListener('click', loadInbox);
+  let monitor = null, monitorBusy = false, lastNotice = '';
+  function selectedSources() {
+    return Array.from($('watch-sources').querySelectorAll('input:checked:not(:disabled)'), n => n.value);
+  }
+  function showMonitor(data) {
+    $('watch-freeze').disabled = false;
+    $('watch-freeze').textContent = data.paused ? 'Resume scheduled work and approvals' : 'Pause scheduled work and approvals';
+    const history = $('agent-activity');
+    const expanded = new Set([...history.querySelectorAll('details[open]')].map(node => node.dataset.id));
+    history.replaceChildren();
+    for (const job of data.assignments || []) {
+      const node = el('details','agent-receipt');
+      node.dataset.id = String(job.approval_id);
+      node.open = expanded.has(node.dataset.id);
+      const status = job.closed_at ? 'closed' : job.status;
+      const label = job.tool?.replaceAll('_',' ') || {task:'Inbox task',google:'Google task',report:'Engagement report',retry:'App check',hold:'Order hold',draft:'Gmail draft'}[job.operation];
+      node.append(el('summary','', '#' + job.approval_id + ' · ' + job.role + ' · ' + label + ' · ' + status));
+      node.append(el('small','muted',new Date(job.created_at*1000).toLocaleString()));
+      if (job.output) node.append(el('p','',job.output));
+      if (job.artifact) node.append(el('p','',job.artifact));
+      if (job.operation === 'task' && job.artifact && !job.closed_at) {
+        node.append(actionButton('Close task',async () => {
+          try { await api('/api/app-watch',{action:'close_task',id:job.approval_id}); await refreshWatch(); }
+          catch (error) { toast(error.message); }
+        },'os-btn os-btn-sm'));
+      }
+      history.append(node);
+    }
+    if (!history.childElementCount) history.append(el('p','muted','No agent actions requested yet.'));
+    const labels = Object.fromEntries(data.sources.map(s => [s.id, s]));
+    const selected = new Set(selectedSources());
+    const changes = Object.fromEntries(data.pending.map(row => [row.source, row]));
+    const active = data.enabled;
+    const stamp = t => new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    const stampFull = t => {
+      const d = new Date(t*1000), now = new Date();
+      return d.toDateString() === now.toDateString() ? stamp(t) : d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    };
+    const overdue = active && data.next && Date.now()/1000 > data.next + 120;
+    const badge = $('watch-badge');
+    const issues = new Set([...Object.keys(changes), ...data.failed]).size;
+    badge.hidden = !issues;
+    badge.textContent = String(issues);
+    $('watch-state').textContent = data.paused ? 'Scheduler paused' : data.issue ? 'Paused' : !active ? 'Off' : data.busy ? 'Checking'
+      : data.failed.length ? 'Needs attention' : overdue ? 'Check overdue' : 'Monitoring';
+    $('watch-report').textContent = [data.issue, data.checked && 'Last cycle ' + stamp(data.checked),
+      active && (data.prepare ? 'Task proposals on' : data.agents ? 'Local reviews on' : 'Local reviews off'),
+      active && (data.quiet ? 'Quiet hours' : data.nights ? 'Night mute on' : 'Popups on'),
+      overdue && 'Check that the desktop scheduler is running.',
+      data.failed.length ? 'Could not check ' + data.failed.map(k => labels[k].label).join(', ') + '. Test access in Apps.' : ''
+    ].filter(Boolean).join(' · ');
+    $('watch-setup').hidden = active;
+    $('watch-enable').hidden = active;
+    $('watch-check').hidden = $('watch-pause').hidden = !active;
+    $('watch-ack').hidden = !data.pending.length;
+    const items = $('watch-events'), reviews = $('watch-reviews');
+    items.replaceChildren();
+    reviews.replaceChildren();
+    if (!active) {
+      const options = $('watch-sources');
+      options.replaceChildren();
+      for (const source of data.sources) {
+        const row = el('label','watch-item watch-opt'), input = el('input');
+        input.type = 'checkbox'; input.value = source.id;
+        input.disabled = !source.available;
+        input.checked = source.available && selected.has(source.id);
+        row.append(input, el('span','', source.label + (source.available ? '' : ' · Needs setup')));
+        options.append(row);
+      }
+      return;
+    }
+    function inspect(phrase) {
+      openRoom('command');
+      sendChat(phrase);
+    }
+    for (const k of data.selected) {
+      const row = changes[k], value = data.counts[k], source = labels[k];
+      const snoozeUntil = data.snoozed?.[k];
+      const isSnoozed = typeof snoozeUntil === 'number' && snoozeUntil > Date.now()/1000;
+      const card = el('div','watch-item' + (row ? (isSnoozed ? ' is-snoozed' : ' is-new') : ''));
+      const note = data.failed.includes(k) ? 'Unavailable' : !value ? 'Awaiting baseline' :
+        (row ? row.before + ' → ' : '') + value.value + (value.more ? ' · limited sample' : '');
+      card.append(el('strong','', source.label), el('span','',note));
+      if (value?.skipped) card.append(el('small','',value.skipped + ' unusable addresses'));
+      if (row) card.append(el('small','',row.changes + ' change(s) · ' + stamp(row.at) + (isSnoozed ? ' · Snoozed until ' + stampFull(snoozeUntil) : '')));
+      const acts = el('div','os-actions watch-item-actions');
+      const viewBtn = actionButton('View details', () => inspect(source.command), 'os-btn os-btn-sm');
+      viewBtn.setAttribute('aria-label', 'View details for ' + source.label);
+      acts.append(viewBtn);
+      if (row) {
+        const dismissBtn = actionButton('Dismiss', () => alertAction('dismiss', k, null, dismissBtn), 'os-btn os-btn-sm');
+        dismissBtn.setAttribute('aria-label', 'Dismiss ' + source.label + ' alert');
+        acts.append(dismissBtn);
+        if (isSnoozed) {
+          const wakeBtn = actionButton('Unsnooze', () => alertAction('unsnooze', k, null, wakeBtn), 'os-btn os-btn-sm');
+          wakeBtn.setAttribute('aria-label', 'Unsnooze ' + source.label + ' alert');
+          acts.append(wakeBtn);
+        } else {
+          const snoozeBtn = actionButton('Snooze 1h', () => alertAction('snooze', k, 60, snoozeBtn), 'os-btn os-btn-sm');
+          snoozeBtn.setAttribute('aria-label', 'Snooze ' + source.label + ' alert for 1 hour');
+          acts.append(snoozeBtn);
+        }
+      }
+      card.append(acts);
+      items.append(card);
+    }
+    for (const review of data.reviews) {
+      const card = el('article','watch-review');
+      card.append(el('small','',review.agent.toUpperCase() + ' · LOCAL REVIEW'),
+        el('strong','',review.title),el('span','',review.action),
+        el('small','',review.evidence.join(' / ')));
+      const buttons = el('div','os-actions');
+      if (review.command) buttons.append(actionButton('Check details', () => inspect(review.command), 'os-btn os-btn-sm'));
+      for (const action of review.actions || []) {
+        const btn = actionButton('Review · ' + action.label, async () => {
+          btn.disabled = true;
+          try {
+            const receipt = await api('/api/app-watch',{action:'assign',revision:data.revision,role:review.agent,operation:action.id});
+            toast(receipt.detail);
+            await Promise.all([refreshWatch(),loadInbox()]);
+            const target = document.querySelector('[data-approval-id="' + receipt.id + '"]') || $('agent-activity');
+            target.scrollIntoView({block:'center'});
+          } catch (error) { toast(error.message); }
+          finally { btn.disabled = false; }
+        },'os-btn os-btn-sm');
+        btn.dataset.operation = action.id;
+        buttons.append(btn);
+      }
+      card.append(buttons);
+      reviews.append(card);
+    }
+    if (data.notice && !data.quiet) {
+      try { lastNotice = localStorage.getItem('zeno.appNotice') || lastNotice; } catch {}
+      if (lastNotice !== data.notice) {
+        toast('Zeno has app updates. Open Inbox to review.');
+        lastNotice = data.notice;
+        try { localStorage.setItem('zeno.appNotice',lastNotice); } catch {}
+      }
+    }
+  }
+  async function alertAction(action, source, minutes, btn) {
+    if (monitorBusy || !monitor) {
+      toast('Wait for the current monitoring check to finish, then try again.');
+      return;
+    }
+    monitorBusy = true;
+    const controls = ['enable','check','ack','pause','freeze'].map(k => $('watch-' + k)).filter(Boolean);
+    const alertButtons = Array.from(document.querySelectorAll('.watch-item-actions button'));
+    controls.forEach(b => { b.disabled = true; });
+    alertButtons.forEach(b => { b.disabled = true; });
+    const orig = btn.textContent;
+    btn.setAttribute('aria-busy', 'true');
+    btn.textContent = action === 'dismiss' ? 'Dismissing…' : action === 'snooze' ? 'Snoozing…' : 'Waking…';
+    let needsRefresh = false;
+    try {
+      const payload = {action, revision: monitor.revision, source};
+      if (minutes != null) payload.minutes = minutes;
+      const data = await api('/api/app-watch', payload);
+      monitor = data;
+      showMonitor(data);
+      toast(action === 'dismiss' ? 'Alert dismissed.' : action === 'snooze' ? 'Alert snoozed for 1 hour.' : 'Alert restored.');
+    } catch (err) {
+      toast(err.message);
+      needsRefresh = true;
+      btn.textContent = orig;
+      btn.removeAttribute('aria-busy');
+    } finally {
+      monitorBusy = false;
+      controls.forEach(b => { b.disabled = !monitor; });
+      if ($('watch-enable')) $('watch-enable').disabled = !selectedSources().length;
+      if ($('watch-check')) $('watch-check').disabled = $('watch-ack').disabled = !monitor || monitor.busy;
+      alertButtons.forEach(b => { if (b.isConnected) b.disabled = false; });
+    }
+    if (needsRefresh) refreshWatch();
+  }
+  let opsRiskReq = 0;
+  async function refreshOpsRisks() {
+    const seq = ++opsRiskReq, state = $('ops-risks-state'), summary = $('ops-risks-summary'), list = $('ops-risks-list'), btn = $('ops-risks-refresh');
+    if (!state || !summary || !list) return;
+    state.textContent = 'Checking…';
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    list.setAttribute('aria-busy', 'true');
+    try {
+      const data = await api('/api/ops-risks');
+      if (seq !== opsRiskReq) return;
+      const valid = data && (data.status === 'ok' || data.status === 'partial') && Array.isArray(data.items);
+      if (!valid) {
+        state.textContent = 'Unavailable';
+        state.classList.add('is-warn');
+        summary.textContent = 'Risk status unavailable. Refresh to try again.';
+        list.replaceChildren();
+        return;
+      }
+      const count = data.items.length;
+      const unavail = Array.isArray(data.unavailable) ? data.unavailable : [];
+      const truncated = data.truncated === true;
+      const partial = data.status === 'partial' || unavail.length > 0 || truncated;
+      state.textContent = partial
+        ? (count ? count + ' risk(s) · partial' : (truncated && !unavail.length ? 'Partial (200 POs)' : 'Unavailable'))
+        : (count ? count + ' risk(s)' : 'Clear');
+      state.classList.toggle('is-warn', partial || count > 0);
+      summary.textContent = (typeof data.summary === 'string' && data.summary) || (partial ? 'Some checks are unavailable.' : count ? count + ' local risk(s) need review.' : 'No urgent local risks detected.');
+      list.replaceChildren();
+      const allowedKinds = new Set(['fact', 'estimate', 'rule']);
+      for (const item of data.items) {
+        const card = el('article', 'watch-item' + (item.priority <= 2 ? ' is-new' : ''));
+        const head = el('div', 'ops-risk-head');
+        const kind = allowedKinds.has(item.kind) ? item.kind : 'rule';
+        head.append(el('span', 'os-chip ops-kind-' + kind, kind.toUpperCase()),
+          el('strong', '', item.record_id || item.category || 'Item'));
+        card.append(head, el('span', '', item.why || ''));
+        if (item.uncertainty) card.append(el('small', '', item.uncertainty));
+        if (item.next_step) card.append(el('small', 'muted', 'Next: ' + item.next_step));
+        list.append(card);
+      }
+      if (unavail.length) {
+        const warn = el('article', 'watch-item is-warn');
+        warn.append(el('strong', '', 'Unavailable sources'), el('small', '', unavail.join(', ')));
+        list.append(warn);
+      }
+    } catch (err) {
+      if (seq === opsRiskReq) {
+        state.textContent = 'Refresh needed';
+        state.classList.add('is-warn');
+        summary.textContent = err.message || 'Could not load ops risks.';
+        list.replaceChildren();
+      }
+    } finally {
+      if (seq === opsRiskReq) {
+        if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+        list.removeAttribute('aria-busy');
+      }
+    }
+  }
+  $('ops-risks-refresh')?.addEventListener('click', refreshOpsRisks);
+  $('invoice-compare')?.addEventListener('click', async () => {
+    const input=$('invoice-source'), file=input.files[0], out=$('invoice-result'), button=$('invoice-compare');
+    if (!file || !/\.(txt|pdf)$/i.test(file.name) || file.size > 2097152) {
+      out.textContent='Choose a TXT or PDF file up to 2 MiB.'; return;
+    }
+    input.disabled=button.disabled=true;
+    out.textContent='Checking local purchase orders…';
+    try {
+      let body;
+      if (/\.pdf$/i.test(file.name)) {
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        let binary='';
+        for(let i=0;i<bytes.length;i+=8192) binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        body={pdf:btoa(binary)};
+      } else body={text:await file.text()};
+      const report=await api('/api/invoice-compare',body);
+      out.textContent=[report.summary,...report.issues].join('\n');
+    } catch(error) { out.textContent=error.message || 'Could not compare this invoice.'; }
+    finally { input.disabled=button.disabled=false; input.value=''; }
+  });
+  async function refreshWatch(action) {
+    if (monitorBusy) {
+      if (action) toast('Wait for the current monitoring action to finish, then try again.');
+      return;
+    }
+    monitorBusy = true;
+    const controls = ['enable','check','ack','pause','freeze'].map(k => $('watch-' + k));
+    const alertButtons = Array.from(document.querySelectorAll('.watch-item-actions button'));
+    controls.forEach(b => b.disabled = true);
+    alertButtons.forEach(b => b.disabled = true);
+    try {
+      const payload = action ? {action, revision:monitor?.revision} : undefined;
+      if (action === 'enable') Object.assign(payload, {sources:selectedSources(), nights:$('watch-nights').checked, agents:$('watch-agents').checked, prepare:$('watch-prepare').checked});
+      if (action === 'check' || action === 'enable') $('watch-state').textContent = 'Checking…';
+      const data = await api('/api/app-watch',payload);
+      if (!Array.isArray(data.sources)) throw new Error('Monitoring status unavailable.');
+      monitor = data;
+      showMonitor(data);
+      if (action || (!$('room-inbox').hidden && data.prepare)) loadInbox();
+    } catch (err) {
+      $('watch-state').textContent = 'Refresh needed';
+      $('watch-report').textContent = err.message;
+    } finally {
+      monitorBusy = false;
+      controls.forEach(b => b.disabled = !monitor);
+      $('watch-enable').disabled = !selectedSources().length;
+      $('watch-check').disabled = $('watch-ack').disabled = !monitor || monitor.busy;
+      alertButtons.forEach(b => { if (b.isConnected) b.disabled = false; });
+    }
+  }
+  $('watch-sources').onchange = () => { $('watch-enable').disabled = monitorBusy || !selectedSources().length; };
+  $('watch-freeze').onclick = async () => {
+    const resume = monitor?.paused;
+    const description = resume ? 'Overdue scheduled work may run on the next check. Approvals will be available again.' :
+      'Pause future scheduler checks, rules, jobs and approval execution in this workspace. Running work may finish. Reminders remain visible.';
+    if (await confirmChange(description, resume ? 'Resume' : 'Pause')) refreshWatch(resume ? 'resume' : 'freeze');
+  };
+  document.querySelectorAll('[data-business]').forEach(button => {
+    button.onclick = () => {
+      const input = $('cmd-input');
+      openRoom('command');
+      if (input.value.trim()) toast('Your existing draft is still in Command. Finish it before loading an example.');
+      else input.value = button.dataset.business;
+      input.focus();
+    };
+  });
+  $('watch-agents').onchange = () => {
+    $('watch-prepare').disabled = !$('watch-agents').checked;
+    if ($('watch-prepare').disabled) $('watch-prepare').checked = false;
+  };
+  $('watch-enable').onclick = () => refreshWatch('enable');
+  $('watch-check').onclick = () => refreshWatch('check');
+  $('watch-ack').onclick = () => refreshWatch('ack');
+  $('watch-pause').onclick = async () => {
+    if (await confirmChange('Stop checks and clear app updates and local reviews? Gmail alerts are separate.', 'Pause monitoring')) refreshWatch('pause');
+  };
+  refreshWatch();
+  window.setInterval(() => { if (!document.hidden) refreshWatch(); }, 30000);
+
+  let watchState = null, mailBusy = false;
+  async function refreshMail(action) {
+    if (mailBusy) return;
+    mailBusy = true;
+    const toggle = $('mail-toggle'), ack = $('mail-ack'), report = $('mail-report');
+    const nights = $('mail-nights');
+    toggle.disabled = ack.disabled = nights.disabled = true;
+    try {
+      const data = await api('/api/mail-watch', action ? {action, revision:watchState?.revision} : undefined);
+      const count = Number(data.pending || 0);
+      if (count && !data.quiet) {
+        let seen = watchState?.announced;
+        try { seen = localStorage.getItem('zeno.lastMailAlert') || seen; } catch {}
+        const id = data.alert || 'legacy-' + count;
+        if (seen !== id) {
+          toast(count + ' new in Gmail. Open Inbox to review.');
+          try { localStorage.setItem('zeno.lastMailAlert', id); } catch {}
+        }
+        data.announced = id;
+      } else if (count) data.announced = watchState?.announced;
+      watchState = data;
+      const stale = data.enabled && (!data.checked || Date.now()/1000 - data.checked > data.interval + 120);
+      $('mail-state').textContent = data.issue ? 'Needs attention' : stale ? 'Check overdue' : data.enabled ? 'Enabled' : 'Off';
+      $('mail-badge').hidden = count === 0;
+      $('mail-badge').textContent = String(count);
+      toggle.textContent = data.enabled ? 'Pause alerts' : 'Enable alerts';
+      ack.hidden = !count;
+      nights.hidden = !data.enabled;
+      nights.setAttribute('aria-pressed', String(Boolean(data.nights)));
+      nights.textContent = data.nights ? 'Allow night popups' : 'Mute popups 10 PM – 8 AM';
+      report.textContent = [data.issue, count ? count + ' new messages' : '',
+        data.checked ? 'Last checked ' + new Date(data.checked*1000).toLocaleString() : ''].filter(Boolean).join(' / ');
+    } catch (err) {
+      report.textContent = err.message;
+      $('mail-state').textContent = 'Check settings';
+    } finally {
+      toggle.disabled = ack.disabled = nights.disabled = !watchState;
+      mailBusy = false;
+    }
+  }
+  $('mail-toggle').onclick = () => refreshMail(watchState.enabled ? 'pause' : 'enable');
+  $('mail-ack').onclick = () => refreshMail('ack');
+  $('mail-nights').onclick = () => refreshMail(watchState.nights ? 'anytime' : 'nights');
+  $('mail-read').onclick = () => { openRoom('command'); sendChat('check IMAP inbox'); };
+  $('inbox-refresh')?.addEventListener('click', () => { loadInbox(); refreshMail(); refreshWatch(); refreshOpsRisks(); });
+  refreshMail();
+  window.setInterval(() => { if (!document.hidden) refreshMail(); }, 30000);
   window.setInterval(() => {
     if (document.body.dataset.room === 'inbox' && !document.hidden) refreshPhoneApprovalActivity();
   }, 2500);
@@ -2037,6 +2583,12 @@
             }
             loadTeam();
           });
+          if (!a.custom && ['operator','sales','marketer','guardian'].includes(a.id)) {
+            acts.append(actionButton('App reviews', () => {
+              openRoom('inbox');
+              $('watch-state').scrollIntoView({block:'center'});
+            }, 'os-btn os-btn-sm'));
+          }
           acts.append(deployBtn, toggle);
           head.append(titleWrap, acts);
           card.append(head, el('p', 'muted', a.mission || a.role || ''));
@@ -2081,21 +2633,23 @@
               const bChip = el('span', b.status === 'failed' ? 'os-chip is-warn' : b.status === 'stopped' ? 'os-chip is-muted' : 'os-chip is-sky', `${b.status || 'idle'}${b.runs_count ? ` · ${b.runs_count}x` : ''}`);
               top.append(nm, bChip);
               row.append(top, el('p', 'bot-task-preview', b.task_prompt));
-              if (b.last_output) row.append(el('div', 'bot-output', (b.last_error ? 'Previous result: ' : '') + b.last_output));
+              if (b.last_output && b.last_output !== b.last_error) row.append(el('div', 'bot-output', (b.last_error ? 'Previous result: ' : '') + b.last_output));
               const botTools = buildToolsUsedRow(b.tools_used || b.last_tools_used, 'bot-row-tools');
               if (botTools) row.append(botTools);
               if (b.last_error) row.append(el('div', 'bot-output', `Error: ${b.last_error}`));
               const bActs = el('div', 'bot-actions');
-              const runBtn = el('button', 'os-btn-primary os-btn-sm', '▶ Run'); runBtn.type = 'button'; runBtn.disabled = !a.enabled || ['stopped','running'].includes(b.status);
+              const waiting = b.status === 'waiting_approval';
+              const runBtn = el('button', 'os-btn-primary os-btn-sm', waiting ? 'Review in Inbox' : '▶ Run'); runBtn.type = 'button'; runBtn.disabled = !a.enabled || ['stopped','running'].includes(b.status);
               const input = el('textarea','bot-input'); input.rows = 2; input.maxLength = 1200;
               input.placeholder = 'Optional context for this run'; input.setAttribute('aria-label', 'Context for ' + b.name);
               row.append(input);
               runBtn.addEventListener('click', async () => {
+                if (waiting) return openRoom('inbox');
                 runBtn.disabled = true; runBtn.textContent = 'Running…';
                 try {
                   const r = await api('/api/bots', { action: 'run', id: b.id, input:input.value.trim() }, 60000);
                   if (r.summary) { botCache = r.summary; updateBotBadges(); }
-                  toast(r.ok ? `${b.name} finished.` : (r.error || 'Bot run failed.'));
+                  toast(r.ok ? (r.bot?.status === 'waiting_approval' ? 'Waiting for your approval in Inbox.' : b.name + ' · ' + (r.bot?.status || 'Check result')) : (r.error || 'Bot run failed.'));
                   loadTeam();
                 } catch (err) { toast(err.message); runBtn.disabled = false; runBtn.textContent = '▶ Run'; }
               });
@@ -2177,8 +2731,13 @@
       const v = await api('/api/voice');
       const voices = v.kokoro_voices || [], curProf = v.current || 'zeno', kokoroOverride = v.kokoro_override || '';
       const curId = v.kokoro_voice || 'am_michael', curSpeed = Number(v.kokoro_speed || 1.04);
-      const ready = Boolean(v.kokoro_ready), usingStudio = !kokoroOverride;
-      $('os-voice-engine-chip').textContent = usingStudio ? 'Studio HD (Edge)' : (ready ? 'Kokoro offline' : 'Checking…');
+      const ready = Boolean(v.kokoro_ready), local = Boolean(v.voice_is_local), usingStudio = !kokoroOverride && !local;
+      $('os-private-voice').checked = !!v.private_voice;
+      $('os-private-voice').disabled = false;
+      $('os-voice-policy').textContent = local
+        ? (v.private_voice ? 'Online voices are off. This setting affects speech only.' : 'Local-only mode also disables online voices.')
+        : 'Online speech is allowed. A configured cloud voice may take priority over your selection.';
+      $('os-voice-engine-chip').textContent = usingStudio ? 'Studio preferred' : (ready ? 'Kokoro preferred' : 'Kokoro unavailable');
       $('os-voice-engine-chip').classList.toggle('is-warn', !usingStudio && !ready);
       $('os-speed-range').value = String(curSpeed); $('os-speed-val').textContent = `${curSpeed.toFixed(2)}×`;
       const studioDefs = [
@@ -2191,6 +2750,7 @@
         sGrid.replaceChildren();
         for (const p of studioDefs) {
           const btn = el('button', 'voice-card' + (usingStudio && curProf === p.id ? ' is-selected' : '')); btn.type = 'button';
+          btn.disabled = local;
           btn.append(el('strong', '', p.label), el('span', '', p.style));
           btn.addEventListener('click', async () => { try { await api('/api/voice/set', { profile: p.id }); toast(`Switched to ${p.label}`); loadVoice(); } catch (err) { toast(err.message); } });
           sGrid.append(btn);
@@ -2201,12 +2761,20 @@
       const grid = $('os-kokoro-grid'); grid.replaceChildren();
       for (const k of voices) {
         const btn = el('button', 'voice-card' + (!usingStudio && k.id === curId ? ' is-selected' : '')); btn.type = 'button';
+        btn.disabled = !ready;
         btn.append(el('strong', '', k.label || k.id), el('span', '', k.style || k.lang || ''));
-        btn.addEventListener('click', async () => { try { await api('/api/voice/settings', { voice: k.id }); toast(`Switched to offline ${k.label}.`); loadVoice(); } catch (err) { toast(err.message); } });
+        btn.addEventListener('click', async () => { try { await api('/api/voice/settings', { voice: k.id }); toast(`Selected ${k.label}.`); loadVoice(); } catch (err) { toast(err.message); } });
         grid.append(btn);
       }
     } catch (err) { $('os-voice-status').textContent = err.message; }
   }
+  $('os-private-voice').addEventListener('change', async ev => {
+    const box = ev.target;
+    box.disabled = true;
+    try { await api('/api/voice/settings', {private:box.checked}); }
+    catch (err) { box.checked = !box.checked; toast(err.message); }
+    await loadVoice();
+  });
   $('os-speed-range')?.addEventListener('input', () => { $('os-speed-val').textContent = `${Number($('os-speed-range').value).toFixed(2)}×`; });
   $('os-speed-range')?.addEventListener('change', async () => {
     try { await api('/api/voice/settings', { speed: Number($('os-speed-range').value) }); toast(`Speed set to ${Number($('os-speed-range').value).toFixed(2)}×`); } catch (err) { toast(err.message); }
@@ -2305,7 +2873,41 @@
     } catch (err) { note.textContent = err.message; }
     finally { $('lm-refresh').disabled = false; }
   }
-  $('lm-refresh').onclick = loadLocalModels;
+  let localTimer, localRevision = 0;
+  function renderLocalStatus(info) {
+    clearTimeout(localTimer);
+    const revision = ++localRevision;
+    const state = info?.preparation;
+    const labels = {checking:'Checking local model…',starting:'Starting Ollama…',
+      loading:'Loading model into memory…',low_memory:'Low memory. Skipped background loading.',
+      offline:'Ollama is not running on this PC.',
+      unsupported:'Choose an installed local chat model.',missing:'Selected model is missing.',
+      unavailable:'Preparation failed. Refresh to check again.'};
+    $('lm-state').textContent = info?.ready ? info.model + ' · Ready in memory'
+      : labels[state] || (info?.installed ? 'Installed · loads on first request' : 'Ollama or model unavailable');
+    if (['starting','loading','checking'].includes(state)) {
+      localTimer = setTimeout(async () => {
+        if (!$('lm-state').isConnected || $('lm-state').getClientRects().length === 0) return;
+        const info = await api('/api/local-models/status').catch(() => null);
+        if (revision === localRevision) {
+          renderLocalStatus(info);
+          if (info?.ready) loadLocalModels();
+        }
+      }, 2500);
+    }
+  }
+  $('lm-refresh').onclick = () => loadKeys();
+  $('lm-warm').onchange = async event => {
+    const control = event.target;
+    control.disabled = true;
+    try {
+      await api('/api/system-console/settings', {warm_fallback:control.checked});
+      await loadKeys();
+    } catch (error) {
+      control.checked = !control.checked;
+      $('lm-state').textContent = error.message;
+    } finally { control.disabled = false; }
+  };
   $('lm-install').onclick = async () => {
     const button = $('lm-install'), progress = $('lm-progress');
     button.disabled = true;
@@ -2313,7 +2915,7 @@
     try {
       const result = await api('/api/local-models/install', {}, 930000);
       progress.textContent = 'Installed and selected ' + result.selected;
-      await loadLocalModels();
+      await loadKeys();
     } catch (error) { progress.textContent = error.message; }
     finally { button.disabled = false; }
   };
@@ -2321,6 +2923,7 @@
     $('lm-save').disabled = true;
     try {
       const data = await api('/api/local-models',{model:$('lm-model').value});
+      renderLocalStatus(await api('/api/local-models/status').catch(() => null));
       $('lm-note').textContent = 'Saved for local chat · ' + data.selected;
     } catch (err) { $('lm-note').textContent = err.message; }
     finally { $('lm-save').disabled = false; }
@@ -2371,7 +2974,7 @@
       provider: 'custom',
       defaultModel: 'qwen4-35b-a3b-q4_k_m',
       metaFallback: 'Qwen4-35B-A3B Q4_K_M + Vision or dense 32B',
-      label: 'GPU 1 · Flagship Brain',
+      label: 'GPU 1 · Primary model',
     },
     gpu_worker: {
       prefix: 'gpu-worker',
@@ -2382,6 +2985,7 @@
     },
   };
   const gpuHealthState = { gpu_primary: null, gpu_worker: null };
+  const savedGpu = {};
   let activeZenoMode = '';
 
   function renderZenoMode(mode) {
@@ -2400,10 +3004,10 @@
     if (pbtn) pbtn.disabled = !isPower;
     if (hint) {
       hint.textContent = isPower
-        ? 'Power active · Cloud GPUs enabled and notebook downloads include a single-use ZP1 code.'
+        ? 'Power · Saved GPUs are checked about once a minute here. If the tunnel changes, run the notebook and pair again. Other eligible providers can take over.'
         : activeZenoMode === 'local'
           ? 'Local active · All inference stays offline on this laptop.'
-          : 'Switch to Power to unlock Cloud GPUs and single-use ZP1 notebook pairing.';
+          : 'Instant · GPU routing is off. Select Power to use a saved GPU or pair a new notebook.';
     }
   }
 
@@ -2471,7 +3075,8 @@
       pill.textContent = label;
     }
     if (badge) {
-      badge.textContent = health?.model || cfg?.model || 'No model';
+      badge.textContent = health?.ok && health.model ? 'Live · ' + health.model
+        : cfg?.model ? 'Saved · ' + cfg.model : 'No model detected';
       const parts = [];
       if (health?.tier) parts.push(health.tier);
       if (health?.vram_gb) parts.push(`${health.vram_gb} GB VRAM`);
@@ -2480,14 +3085,14 @@
     }
     if (info) {
       if (health?.ok && health.mode === 'media') {
-        const caps = Array.isArray(health.capabilities) && health.capabilities.length ? health.capabilities.join(', ') : 't2v, i2v, lipsync';
+        const caps = Array.isArray(health.capabilities) && health.capabilities.length ? health.capabilities.join(', ') : 'capabilities unknown';
         const q = Number.isFinite(health.queue_depth) ? ` · queue ${health.queue_depth}` : '';
         info.textContent = `Async /media/jobs (${caps})${q}`;
       } else if (health?.ok && health.mode === 'llm') {
         const tier = health.tier ? `${health.tier} · ` : '';
-        info.textContent = `${tier}${health.vision ? 'Vision + tool calling ready' : 'Text + tool calling ready'}`;
+        info.textContent = tier + (health.vision ? 'Text + vision' : 'Text') + (health.tools ? ' + tools' : '');
       } else if (configured) {
-        info.textContent = 'Saved · click Check /health to verify tunnel';
+        info.textContent = activeZenoMode === 'power' ? 'Saved connection · waiting for a successful check' : 'GPU routing off · select Power';
       } else {
         info.textContent = meta.metaFallback;
       }
@@ -2499,6 +3104,7 @@
       if (online === 2) cluster.textContent = '2/2 Online';
       else if (online === 1) cluster.textContent = '1/2 Online';
       else { cluster.textContent = Object.values(gpuHealthState).some(Boolean) ? 'Offline' : 'Unchecked'; cluster.classList.add('is-muted'); }
+      if (activeZenoMode !== 'power') cluster.textContent = 'Routing off';
     }
   }
 
@@ -2579,7 +3185,7 @@
   });
 
   const gpuChecks = new Map();
-  async function probeGpuSlot(slotId) {
+  async function probeGpuSlot(slotId, automatic = false) {
     const check = Symbol();
     gpuChecks.set(slotId, check);
     const meta = GPU_SLOTS[slotId];
@@ -2589,19 +3195,23 @@
     if (btn) btn.disabled = true;
     if (status) status.textContent = `Checking ${meta.label} /health…`;
     try {
-      const res = await api(`/api/gpu/health?slot=${encodeURIComponent(slotId)}`, undefined, 50000);
+      const res = await api(`/api/gpu/health?slot=${encodeURIComponent(slotId)}&${automatic ? 'watch=1' : 'refresh=1'}`, undefined, 50000);
       if (gpuChecks.get(slotId) !== check) return;
       const health = res.health || res;
-      const cfg = { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model: $(`${meta.prefix}-model`)?.value.trim() || '' };
+      const cfg = savedGpu[slotId] || {};
       renderGpuHealth(slotId, health, cfg);
-      if (status) status.textContent = health?.ok ? `Healthy · ${health.mode || 'online'}${health.model ? ` (${health.model})` : ''}` : (health?.error || 'Endpoint offline.');
+      const stamp = health.checked_at ? new Date(health.checked_at * 1000).toLocaleTimeString() : '';
+      if (status) status.textContent = health?.ok ? 'Verified' + (stamp ? ' at ' + stamp : '') : (health?.error || 'Endpoint offline.');
       return;
     } catch (_) {
       if (gpuChecks.get(slotId) !== check) return;
       if (status) status.textContent = 'Check the notebook session and retry.';
-      renderGpuHealth(slotId, { ok: false }, { base_url: $(`${meta.prefix}-url`)?.value.trim() || '', model: $(`${meta.prefix}-model`)?.value.trim() || '' });
+      renderGpuHealth(slotId, { ok: false }, savedGpu[slotId] || {});
     } finally {
-      if (btn && (!gpuChecks.has(slotId) || gpuChecks.get(slotId) === check)) btn.disabled = false;
+      if (gpuChecks.get(slotId) === check) {
+        gpuChecks.delete(slotId);
+        if (btn) btn.disabled = activeZenoMode === 'local';
+      }
     }
   }
 
@@ -2625,6 +3235,7 @@
         const payload = { provider: meta.provider, slot: slotId, base_url: url, model };
         if (key) payload.key = key;
         await api('/api/keys', payload);
+        savedGpu[slotId] = {base_url:url, model};
         if ($(`${meta.prefix}-key`)) $(`${meta.prefix}-key`).value = '';
         await probeGpuSlot(slotId);
         toast(`${meta.label} settings saved.`);
@@ -2639,6 +3250,9 @@
     $(`${meta.prefix}-disconnect`)?.addEventListener('click', async () => {
       try {
         await api('/api/keys', { provider: meta.provider, slot: slotId, base_url: '', model: '', key: '' });
+        gpuChecks.delete(slotId);
+        delete savedGpu[slotId];
+        $(`${meta.prefix}-model`).value = '';
         if ($(`${meta.prefix}-url`)) $(`${meta.prefix}-url`).value = '';
         if ($(`${meta.prefix}-key`)) $(`${meta.prefix}-key`).value = '';
         renderGpuHealth(slotId, null, {});
@@ -2652,6 +3266,13 @@
   }
   wireGpuSlot('gpu_primary');
   wireGpuSlot('gpu_worker');
+  setInterval(() => {
+    if (document.hidden || activeZenoMode !== 'power' || $('room-connect').hidden ||
+        document.querySelector('[data-conn-pane="keys"]')?.hidden !== false) return;
+    for (const [slot, cfg] of Object.entries(savedGpu)) {
+      if (cfg?.base_url && !gpuChecks.has(slot)) void probeGpuSlot(slot, true);
+    }
+  }, 65000);
 
   let keysRevision = 0;
   async function loadKeys(paired = null) {
@@ -2661,6 +3282,9 @@
     const [kd, sc] = await Promise.allSettled([api('/api/keys'), api('/api/system-console')]);
     if (revision !== keysRevision) return;
     const settings = sc.value?.interaction;
+    $('lm-warm').disabled = !settings;
+    $('lm-warm').checked = Boolean(settings?.warm_fallback);
+    renderLocalStatus(sc.value?.ollama);
     renderZenoMode(sc.value?.zeno_mode || '');
     $('os-inf-chip').textContent = activeZenoMode === 'power' && settings?.gpu_for_chat ? 'Prefer GPU' : !settings ? 'Unavailable' : settings.local_only ? 'Local only' : settings.prefer_ollama ? 'Prefer Ollama' : 'Prefer API';
     document.querySelectorAll('[data-inf-mode]').forEach(c => {
@@ -2675,17 +3299,19 @@
     const primary = kd.value.gpu_primary || kd.value.custom || {};
     const worker = kd.value.gpu_worker || {};
     for (const [slotId, cfg] of [['gpu_primary', primary], ['gpu_worker', worker]]) {
+      savedGpu[slotId] = cfg;
       const meta = GPU_SLOTS[slotId];
       if ($(`${meta.prefix}-url`) && (paired?.slot === slotId || !$(`${meta.prefix}-url`).value) && cfg.base_url) $(`${meta.prefix}-url`).value = cfg.base_url;
       if ($(`${meta.prefix}-model`) && cfg.model) $(`${meta.prefix}-model`).value = cfg.model;
       const preset = $(`${meta.prefix}-preset`);
       if (preset && cfg.model && Array.from(preset.options).some(o => o.value === cfg.model)) preset.value = cfg.model;
       gpuChecks.delete(slotId);
+      $(`${meta.prefix}-health-btn`).disabled = activeZenoMode === 'local' || Boolean(settings?.local_only);
       const statusLine = $(`${meta.prefix}-status`);
       if (cfg.base_url && statusLine) statusLine.textContent = '';
       renderGpuHealth(slotId, paired?.slot === slotId ? paired.health : null, cfg);
       if (paired?.slot !== slotId && cfg.base_url && activeZenoMode === 'power' && !settings?.local_only) {
-        void probeGpuSlot(slotId);
+        void probeGpuSlot(slotId, true);
       }
     }
     box.replaceChildren(...Object.entries(kd.value.status || {}).filter(([id]) => id !== 'meta')
@@ -3007,8 +3633,81 @@
   }
 
   let ownerOriginal = '';
+  const personaForm = $('persona-form'), choice = $('persona-choice');
+  let identity = null, identityRequest = 0;
+  function lockIdentity(locked) {
+    for (const field of personaForm.elements) if (field.id !== 'persona-voices') field.disabled = locked;
+  }
+  function showPersona() {
+    const p = identity.profiles[choice.value], jarvis = choice.value === 'jarvis';
+    $('persona-name').value = p.name;
+    $('persona-name').placeholder = jarvis ? 'Jarvis' : 'Zeno';
+    $('persona-address').value = p.address;
+    $('persona-length').value = p.length;
+    $('persona-description').textContent = jarvis
+      ? 'Calm British phrasing, risks first, occasional dry wit. Try George in Offline voices.'
+      : 'Warm, direct and conversational. Each preset remembers its own preferences.';
+    personaPreview();
+  }
+  function personaPreview() {
+    const p = identity.profiles[choice.value], jarvis = choice.value === 'jarvis';
+    p.name = $('persona-name').value.trim();
+    p.address = $('persona-address').value.trim();
+    p.length = $('persona-length').value;
+    const name = p.name || (jarvis ? 'Jarvis' : 'Zeno');
+    $('persona-preview').textContent = "I'm " + name + (p.address ? ', ' + p.address : '') + '.'
+      + (p.length === 'brief' ? '' : jarvis ? ' I’ll bring the important decisions to you and spare you the running commentary.'
+        : ' I’m here to help you plan your day and get things done.');
+  }
+  function displayIdentity(data) {
+    identity = data;
+    choice.value = data.active;
+    $('persona-active').textContent = (data.active === 'jarvis' ? 'Jarvis' : 'Zeno') + ' active';
+    showPersona();
+    lockIdentity(false);
+  }
+  async function loadIdentity() {
+    const id = ++identityRequest;
+    lockIdentity(true);
+    $('persona-status').textContent = '';
+    try {
+      const data = await api('/api/assistant-identity');
+      if (id === identityRequest) displayIdentity(data);
+    } catch (err) {
+      if (id === identityRequest) $('persona-status').textContent = err.message;
+    }
+  }
+  choice.addEventListener('change', showPersona);
+  personaForm.addEventListener('input', ev => {
+    if (ev.target !== choice) personaPreview();
+    $('persona-status').textContent = 'Unsaved changes';
+  });
+  $('persona-reset').onclick = () => {
+    identity.profiles[choice.value] = {name:'', address:'', length:'auto'};
+    showPersona();
+    $('persona-status').textContent = 'Save to apply the reset.';
+  };
+  personaForm.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    if (!identity || choice.disabled) return;
+    const id = ++identityRequest;
+    personaPreview();
+    lockIdentity(true);
+    try {
+      const data = await api('/api/assistant-identity', {...identity, active:choice.value});
+      if (id !== identityRequest) return;
+      displayIdentity(data);
+      $('persona-status').textContent = 'Saved. Ask “Who are you?”';
+    } catch (err) {
+      if (id === identityRequest) { lockIdentity(false); $('persona-status').textContent = err.message; }
+    }
+  });
+  $('persona-voices').onclick = () => {
+    openRoom('connect');
+    document.querySelector('[data-conn-tab="voice"]')?.click();
+  };
   async function loadSettings() {
-    refreshSystem(); loadTools();
+    refreshSystem(); loadTools(); loadIdentity();
     try { const d = await api('/api/owner'), o = d.owner || {}; ownerOriginal = o.name || ''; $('os-owner-name').value = ownerOriginal; $('os-owner-goals').value = o.goals || ''; $('os-owner-role').value = o.role || ''; $('os-owner-tone').value = o.tone || ''; }
     catch (err) { toast(err.message); }
   }
@@ -3090,6 +3789,781 @@
   }
 
   /* ── Boot ───────────────────────────────────────────────────────────── */
+
+  // Navigation translations are confined to static labels. Never translate personal data.
+  const navLabels = {
+    ta:['முகப்பு','ஆலோசனை','குழு மற்றும் போட்கள்','உள்வரவு','செயலிகள்','பணியோட்டம்','Zeno இணைப்பு','குரல் மற்றும் சாவிகள்','நினைவகம்','நீட்டிப்புகள்','அமைப்புகள்'],
+    en:['Command','War Room','Team & Bots','Inbox','Apps','Workflows','Zeno Connect','Voice & Keys','Memory','Extensions','Settings'],
+    ml:['കമാൻഡ്','യോഗമുറി','ടീമും ബോട്ടുകളും','ഇൻബോക്സ്','ആപ്പുകൾ','പ്രവാഹങ്ങൾ','Zeno Connect','ശബ്ദവും കീകളും','ഓർമ്മ','വിപുലീകരണങ്ങൾ','ക്രമീകരണങ്ങൾ'],
+    hi:['कमांड','बैठक','टीम और बॉट','इनबॉक्स','ऐप्स','कार्यप्रवाह','Zeno Connect','आवाज़ और कुंजियाँ','यादें','एक्सटेंशन','सेटिंग्स'],
+    es:['Inicio','Reunión','Equipo y bots','Bandeja','Aplicaciones','Flujos','Zeno Connect','Voz y claves','Memoria','Extensiones','Ajustes']
+  };
+  function navLanguage(lang) {
+    if (!Object.hasOwn(navLabels,lang)) lang='en';
+    $('ext-language').value=lang;
+    const ta=lang==='ta';
+    $('cmd-input').placeholder=ta?'ஜீனோவிடம் கேளுங்கள்…':'Ask Zeno anything…';
+    $('cmd-input').lang=lang;
+    $('cmd-compare').textContent=ta?'ஒப்பிடு':'Compare';
+    $('cmd-stop-speech').textContent=ta?'நிறுத்து':'Stop';
+    $('home-add-agent').textContent=ta?'+ முகவர்':'+ Add agent';
+    $('home-add-bot').textContent=ta?'+ போட்':'+ Create bot';
+    $('ta-info').textContent=ta?'தமிழில் பேசலாம். “என் நினைவூட்டல்களைக் காட்டு” என்று கேளுங்கள். ஆங்கிலத்திற்கு எப்போது வேண்டுமானாலும் மாறலாம்.':'Offline voice and recognition. Your original English recognition settings are kept.';
+    document.querySelectorAll('.os-nav-btn[data-room]').forEach((b,i)=>{
+      const label=navLabels[lang][i];
+      if (!label) return;
+      const span=b.querySelector('span');
+      span.lang=lang; span.textContent=label;
+      $('compact-nav').options[i].textContent=label;
+      const title=$('room-'+b.dataset.room)?.querySelector('.room-head h1:not([id])');
+      if (title) {
+        if (!title.dataset.original) title.dataset.original=title.textContent;
+        title.textContent=lang==='en'?title.dataset.original:label;
+        title.lang=lang;
+      }
+    });
+  }
+  try {navLanguage(localStorage.getItem('zeno-nav-language'));} catch {}
+  $('ext-language').onchange=e=>{
+    navLanguage(e.target.value);
+    try {localStorage.setItem('zeno-nav-language',e.target.value);} catch {}
+    if(!$('room-extensions').hidden){cameraStop?.();loadExtensions();}
+  };
+
+  let extSession=0, cameraStop=null;
+  let reviewedRoutine='';
+  const clearReview=()=>{reviewedRoutine='';$('routine-import').hidden=true;$('routine-status').textContent='';};
+  $('routine-json').oninput=clearReview;
+  $('routine-preview').onclick=async()=>{
+    clearReview();
+    const manifest=$('routine-json').value;
+    try{
+      const r=await extPost('routine-preview',{manifest});
+      if(manifest!==$('routine-json').value)return;
+      $('routine-status').textContent=r.name+' · '+r.steps.join(' · ');
+      reviewedRoutine=manifest;$('routine-import').hidden=false;
+    }catch(e){$('routine-status').textContent=e.message;}
+  };
+  $('routine-import').onclick=async()=>{
+    if(!reviewedRoutine||reviewedRoutine!==$('routine-json').value)return;
+    const manifest=reviewedRoutine;
+    clearReview();
+    try{
+      const r=await extPost('routine-import',{manifest});
+      $('routine-status').textContent=r.message;
+      await loadLibrary();
+    }catch(e){$('routine-status').textContent=e.message;}
+  };
+  async function loadLibrary(){
+    const list=$('routine-cards');
+    try{
+      const r=await extPost('routine-list');
+      list.replaceChildren(...r.items.map(item=>{
+        const card=el('article','os-card');
+        card.append(el('h3','',item.name),el('p','muted',item.steps.join(' · ')));
+        const change=actionButton(item.conflict?'Name taken':item.installed?'Remove':'Install',async()=>{
+          change.disabled=true;
+          try{
+            const res=await extPost(item.installed?'routine-remove':'routine-install',{name:item.name});
+            toast(res.message);await loadLibrary();
+          }catch(e){toast(e.message);change.disabled=false;}
+        });
+        change.disabled=item.conflict;
+        card.append(change,actionButton('Show JSON',()=>{
+          clearReview();$('routine-json').value=JSON.stringify({name:item.name,reads:item.reads});
+          $('routine-json').focus();$('routine-json').select();
+        }));
+        return card;
+      }));
+    }catch(e){list.textContent=e.message;}
+  }
+  $('routine-store').ontoggle=()=>{if($('routine-store').open)loadLibrary();};
+  const extPost=(action,body={})=>api('/api/extensions',{action,...body},action==='tamil-install'?1200000:120000);
+  function tamilControls(data){
+    const ta=$('ext-language').value==='ta',active=data.tamil_speech;
+    $('ta-install').hidden=data.tamil;
+    $('ta-toggle').hidden=!data.tamil&&!active;
+    $('ta-toggle').textContent=active?(ta?'முந்தைய மொழிக்கு மாறு':'Restore previous language'):(ta?'தமிழில் பேசு':'Use Tamil speech');
+    $('ta-status').textContent=active&&data.tamil?'தமிழ் இயக்கத்தில் உள்ளது · Tamil active':data.tamil?'தமிழ் தயார் · Ready offline':'Speech pack required · குரல் தொகுப்பு தேவை';
+    async function update(install){
+      $('ta-install').disabled=$('ta-toggle').disabled=true;
+      $('ta-status').textContent=install?'Downloading and verifying the Tamil models…':'Loading…';
+      try{
+        await extPost(install?'tamil-install':'tamil-select',{enabled:!active});
+        tamilControls(await extPost('catalog'));
+      }catch(e){$('ta-status').textContent=e.message;}
+      finally{$('ta-install').disabled=$('ta-toggle').disabled=false;}
+    }
+    $('ta-install').onclick=()=>update(true);
+    $('ta-toggle').onclick=()=>update(false);
+  }
+  $('ta-try').onclick=()=>{openRoom('command');$('cmd-input').value='வணக்கம்';$('cmd-input').focus();};
+  function leaveExtensions(){
+    $('desk-results').textContent='';
+    $('daily-output').textContent='';
+    ++dailyRequest;
+    clearReview();$('routine-json').value='';$('routine-store').open=false;
+    ++extSession;
+    cameraStop?.();
+    $('ext-list').replaceChildren();
+  }
+  window.addEventListener('pagehide',()=>cameraStop?.());
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)cameraStop?.();});
+  function extensionCamera(hand,box,buttons,report,run){
+    const area=el('div','ext-camera'),video=el('video'),dot=el('i'),canvas=el('canvas');
+    area.hidden=dot.hidden=true; video.muted=true; video.playsInline=true;
+    area.append(video,dot); box.append(area);
+    const bridge=window.pywebview?.api;
+    let moving=false, ticket=0, timer=0;
+    function stop(){
+      ++ticket;
+      clearTimeout(timer);
+      if (moving) bridge?.enable_cursor(false);
+      moving=false;
+      video.srcObject?.getTracks().forEach(t=>t.stop());
+      video.srcObject=null;
+      canvas.width=canvas.height=0;
+      area.hidden=dot.hidden=stopBtn.hidden=move.hidden=true;
+      start.disabled=false;
+      if(cameraStop===stop) cameraStop=null;
+    }
+    function frame(){
+      if(!video.videoWidth || !video.srcObject) throw Error('Start the camera preview first.');
+      const scale=Math.min(1,(hand?480:800)/Math.max(video.videoWidth,video.videoHeight));
+      canvas.width=Math.round(video.videoWidth*scale); canvas.height=Math.round(video.videoHeight*scale);
+      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+      return canvas.toDataURL('image/jpeg',hand ? .62 : .83).split(',')[1];
+    }
+    async function track(id){
+      if(ticket!==id)return;
+      try{
+        const p=await api('/api/gesture/detect',{frame:frame()});
+        if(ticket!==id)return;
+        dot.hidden=!p.hand;
+        if(p.hand){
+          dot.style.left=(100*(1-p.x))+'%'; dot.style.top=(100*p.y)+'%';
+          if(moving&&!p.pinch&&!await bridge.move_cursor(1-p.x,p.y)) moving=false;
+        }
+        if(ticket!==id)return;
+        move.textContent=moving?'Release cursor':'Control cursor';
+        report(!p.hand?'Point your index finger.':p.pinch?'Pinch detected · movement paused':moving?'Cursor active · F8 to release':'Tracking in preview only');
+        timer=setTimeout(()=>track(id),55);
+      }catch(e){if(ticket===id){stop();report(e.message,true);}}
+    }
+    const start=actionButton('Start preview',async()=>{
+      cameraStop?.(); cameraStop=stop;
+      const id=++ticket;
+      start.disabled=true;stopBtn.hidden=false;
+      try{
+        const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:800}},audio:false});
+        if(id!==ticket){stream.getTracks().forEach(t=>t.stop());return;}
+        video.srcObject=stream;area.hidden=false;
+        stream.getVideoTracks()[0].onended=()=>{if(ticket===id){stop();report('Camera disconnected.',true);}};
+        await video.play();
+        if(ticket!==id)return;
+        if(hand){move.hidden=!bridge?.move_cursor;track(id);}
+        else report('Preview is local. Capture one frame to enroll or match.');
+      }catch(e){if(ticket===id){stop();report('Camera unavailable. Check access and close other camera apps.',true);}}
+    });
+    const stopBtn=actionButton('Stop camera',()=>{stop();report('Camera released.');});
+    const move=actionButton('Control cursor',async()=>{
+      const id=ticket;
+      move.disabled=true;
+      try{
+        moving=!!await bridge.enable_cursor(!moving);
+        if(ticket!==id){moving=false;await bridge.enable_cursor(false);}
+      }catch(e){stop();report('Cursor control is unavailable. Open the Windows app.',true);}
+      finally{move.disabled=false;}
+    });
+    stopBtn.hidden=move.hidden=true;
+    buttons.append(start,stopBtn,move);
+    if(!hand) for(const op of ['enroll','match']){
+      run(op==='enroll'?'Enroll face':'Match face',async()=>{
+        const jpeg=frame(); stop();
+        return extPost('face-'+op,{frame:jpeg});
+      });
+    }
+  }
+
+  function extensionCard(item,data){
+    const {id,name,enabled}=item;
+    const ta=$('ext-language').value==='ta';
+    const titles={local:'உள்ளூர் செயற்கை நுண்ணறிவு',disk:'சேமிப்பக வரைபடம்',games:'விளையாட்டுப் புதுப்பிப்புகள்',printer:'3D அச்சுப்பொறி',sync:'பகிர்ந்த குறிப்புகள்',face:'முகம் அறிதல்',gesture:'கை அசைவு',updates:'பாதுகாப்பான புதுப்பிப்புகள்',plugins:'உள்ளூர் செருகுநிரல்கள்'};
+    const card=el('article','os-card'),head=el('div','card-head'),box=el('div','os-form');
+    const buttons=el('div','ext-controls'),out=el('output'),info=el('p','muted');
+    card.id='ext-'+id;card.dataset.on=String(enabled);out.setAttribute('aria-live','polite');
+    head.append(el('h2','',ta?titles[id]||name:name));
+    card.append(head,info,box,buttons,out);
+    const report=(text,err=false)=>{out.dataset.error=String(err);out.textContent=text;};
+    function run(label,fn,parent=buttons,style='os-btn'){
+      const btn=actionButton(label,async()=>{
+        btn.disabled=true;report('Working…');
+        try{
+          const r=await fn();
+          if(r)report(r.message||r.detail||'Check the result.',r.status==='failed');
+        }catch(e){report(e.message,true);}
+        finally{btn.disabled=false;}
+      },style);
+      parent.append(btn);
+    }
+    function field(label,options=null,secret=false){
+      const l=el('label','',label),input=el(options?'select':'input');
+      if(options)options.forEach(v=>input.add(new Option(v,v)));
+      else{input.type=secret?'password':'text';input.autocomplete='off';input.spellcheck=false;}
+      l.append(input);box.append(l);return input;
+    }
+    info.textContent={
+      local:'Run a short test with the selected Ollama model. Local-only mode also switches off web search.',
+      plugins:'Register a trusted local Python file. Runs require Inbox approval and can access your Windows account. Inspect the file before approving.',
+      disk:'Compare folder sizes without deleting anything. Try “What’s taking up space in Downloads?”',
+      printer:'Connect OctoPrint over HTTPS. Ask “Check my 3D printer” or “Pause my print”. A pause needs approval.',
+      games:'Check an installed WinGet game. Review the exact upgrade in Inbox within five minutes.',
+      sync:'Use the same synced folder and passphrase on both PCs. Say “Share note Buy milk” or “Show shared notes”.',
+      face:'Single-frame recognition for greetings only. Install the local models once. A face match cannot authorize actions.',
+      gesture:'Point to steer. Pinch to hold still. Cursor control requires the Windows app and expires after two minutes. F8 releases it.',
+      updates:'Check daily for signed Windows installers. Verify the publisher and checksum before Inbox review.'
+    }[id];
+    if(id!=='local' && id!=='plugins'){
+      run(enabled?(ta?'நிறுத்து':'Disable'):(ta?'இயக்கு':'Enable'),async()=>{
+        const r=await extPost('toggle',{key:id,enabled:!enabled});
+        if(card.isConnected){cameraStop?.();await loadExtensions();toast(r.message);}
+      },head,enabled?'os-btn':'os-btn-primary');
+      if(!enabled){box.remove();buttons.remove();return card;}
+    }
+    if(id==='local'){
+      run('Test local AI',()=>extPost('local-test'));
+      run('Test & use local only',()=>extPost('local-use'));
+      buttons.append(actionButton('Choose model',()=>openRoom('connect')),guideLink('Get Ollama','https://ollama.com/download'));
+    }
+    if(id==='plugins'){
+      const nameField=field('Plugin name'), path=field('Full path to .py file');
+      async function change(action,params){
+        const r=await extPost(action,params);
+        if(card.isConnected){cameraStop?.();await loadExtensions();toast(r.message);}
+      }
+      run('Register',()=>change('plugin-register',{name:nameField.value.trim(),path:path.value.trim()}));
+      if(data.plugins.length){
+        const select=field('Registered plugins',[]);
+        data.plugins.forEach(v=>select.add(new Option(v.name,v.id)));
+        run('Request run',()=>extPost('plugin-request',{id:select.value}));
+        run('Unregister',()=>change('plugin-remove',{id:select.value}));
+      }
+    }
+    if(id==='disk'){
+      const area=field('Folder',data.areas),bars=el('div','ext-bars');
+      card.append(bars);
+      const size=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GiB':n>=1048576?(n/1048576).toFixed(1)+' MiB':n.toLocaleString()+' bytes';
+      area.onchange=()=>{bars.replaceChildren();report('');};
+      run('Scan folder',async()=>{
+        bars.replaceChildren(); area.disabled=true;
+        try{
+          const r=await extPost('disk',{area:area.value});
+          r.rows.forEach(row=>{
+            const line=el('label','',row.name+' · '+size(row.size)),bar=el('progress');
+            bar.max=r.total||1;bar.value=row.size;line.append(bar);bars.append(line);
+          });
+          return {message:r.area+' · '+size(r.total)+' across '+r.count+' files'+(r.partial?' · partial scan, '+r.skipped+' skipped':'')};
+        }finally{area.disabled=false;}
+      });
+    }
+    if(id==='printer'||id==='sync'){
+      const sync=id==='sync',loc=field(sync?'Existing sync folder':'OctoPrint server URL'),secret=field(sync?'Sync passphrase · 12+ characters':'Application API key',null,true);
+      if(data[id]) report('Settings saved. Use the check below to confirm access.');
+      run(sync?'Connect folder':'Save printer',()=>{
+        const input={secret:secret.value,[sync?'folder':'url']:loc.value.trim()};secret.value='';
+        return extPost(sync?'sync-connect':'printer-save',input);
+      });
+      run(sync?'Show shared notes':'Check printer',()=>extPost(sync?'sync-list':'printer-check'));
+      if(!sync)run('Request pause',()=>extPost('printer-request'));
+      run('Disconnect',()=>extPost(sync?'sync-disconnect':'printer-forget'));
+    }
+    if(id==='games'){
+      const game=field('Installed game',data.games);
+      run('Check version',()=>extPost('games-check',{game:game.value}));
+      run('Request upgrade',()=>extPost('games-request',{game:game.value}));
+    }
+    if(id==='gesture'||id==='face'){
+      run('Install models',()=>id==='face'?extPost('face-install'):api('/api/gesture/install',{},120000));
+      extensionCamera(id==='gesture',box,buttons,report,run);
+      if(id==='face'){
+        if(data.face)report('A face is enrolled on this PC.');
+        run('Forget face',()=>extPost('face-forget'));
+      }
+    }
+    if(id==='updates'){
+      report(data.last_check||'');
+      run('Check now',()=>extPost('updates-check'));
+    }
+    return card;
+  }
+  const steps = $('desk-steps');
+  const surface=$('desk-surface');
+  const taskModes={
+    windows:['Button','Use the exact window title, button and new status text. Keep the window visible.'],
+    browser:['Link','Enter a public HTTPS page. Zeno checks links on that site in a temporary browser without logins or scripts. Use the exact link and destination heading.'],
+    phone:['Control','Open the target app. In Zeno Connect select Advanced controls and Allow reviews & calls for your paired phone. Android accessibility must be enabled.']
+  };
+  surface.onchange=()=>{
+    const phone=surface.value==='phone', web=surface.value==='browser';
+    $('desk-recovery').hidden=phone||web;
+    $('desk-hint').textContent=taskModes[surface.value][1];
+    $('desk-caption').textContent=web?'Starting page':'Window title';
+    $('desk-target').hidden=phone;
+    const target=$('desk-window');
+    target.disabled=phone;
+    target.value='';
+    target.type=web?'url':'text';
+    target.maxLength=web?400:120;
+    target.placeholder=web?'https://example.org':'Dispatch demo';
+    steps.replaceChildren();
+    editSteps(true);
+  };
+  function editSteps(add) {
+    const limit = surface.value === 'windows' ? 6 : 3;
+    if (add && steps.childElementCount < limit) {
+      const row = el('div');
+      const index = steps.childElementCount + 1;
+      for (const title of [index + '. '+taskModes[surface.value][0], 'Verify new text']) {
+        const label = el('label','',title), input = el('input');
+        input.maxLength = 120;
+        input.required = true;
+        label.append(input);
+        row.append(label);
+      }
+      steps.append(row);
+    } else if (!add && steps.childElementCount > 1) steps.lastElementChild.remove();
+    $('desk-add').disabled = steps.childElementCount >= limit;
+    $('desk-remove').hidden = steps.childElementCount < 2;
+  }
+  editSteps(true);
+  $('desk-refresh').onclick=async()=>{
+    const out=$('desk-results');
+    out.textContent='Checking…';
+    try{
+      const r=await extPost('desktop-receipts');
+      if(!$('room-extensions').hidden)out.textContent=r.items.map(i=>'#'+i.id+' · '+i.status+(i.output?'\n'+i.output:'')).join('\n\n')||'No desktop tasks yet.';
+    }catch(e){out.textContent=e.message;}
+  };
+  $('desk-add').onclick=()=>editSteps(true);
+  $('desk-remove').onclick=()=>editSteps(false);
+  $('desk-plan').onsubmit=e=>{
+    e.preventDefault();
+    const values = Array.from(e.target.querySelectorAll('input:enabled'), i=>i.value.trim());
+    if(values.some(v=>!v || /[;|<>]|\bthen\b| and (?:verify|press|click)/i.test(v))){
+      toast('Use simple window and control names without extra instructions.');
+      return;
+    }
+    const desktop=surface.value==='windows';
+    const name=surface.value==='phone'?'my phone':values.shift(), actions=[];
+    if(surface.value==='browser' && !/^https:\/\/[^\s,?#@]+$/i.test(name)){
+      toast('Choose a public HTTPS address without query or login details.');return;
+    }
+    while(values.length) actions.push((desktop?'press ':'open ')+values.shift()+' and verify '+values.shift());
+    openRoom('command');
+    $('cmd-input').value=(desktop?'In ':'On ')+name+', '+actions.join(', then ');
+    $('cmd-input').focus();
+  };
+  let dailyRequest=0;
+  async function daily(action,body={}){
+    const seq=++dailyRequest, out=$('daily-output'), form=$('daily-plan');
+    for(const field of form.elements) field.disabled=true;
+    out.dataset.error='false';
+    out.textContent=action==='run'?'Checking saved sources…':'Reading schedule…';
+    try{
+      const data=await extPost('brief-'+action,body);
+      if(seq!==dailyRequest)return;
+      const s=data.schedule, active=!!s.at;
+      $('daily-state').textContent=active?(data.paused?'Paused':s.at+' · '+(s.status||'Scheduled')):'Off';
+      $('daily-time').value=s.at||'08:00';
+      $('daily-alerts').checked=s.alerts===true;
+      $('daily-options').replaceChildren(...Object.entries(data.options).map(([key,title])=>{
+        const label=el('label'), box=el('input');
+        box.type='checkbox';box.value=key;box.checked=s.sources?.includes(key)||false;
+        label.append(box,title);return label;
+      }));
+      $('daily-run').hidden=!active||data.paused||s.status==='running';
+      $('daily-run').textContent=['partial','failed','interrupted'].includes(s.status)?'Retry unfinished':'Check now';
+      $('daily-stop').hidden=!active;
+      out.textContent=(data.paused?'Automation paused. ':'')+data.message+(s.notice_pending?'\nPhone notice pending.':'');
+      out.dataset.error=String(['failed','partial','interrupted'].includes(s.status));
+    }catch(e){
+      if(seq===dailyRequest){out.dataset.error='true';out.textContent=e.message;}
+    }finally{
+      if(seq===dailyRequest){
+        for(const field of form.elements) field.disabled=false;
+        $('daily-save').disabled=!$('daily-options').childElementCount;
+      }
+    }
+  }
+  $('daily-plan').onsubmit=e=>{
+    e.preventDefault();
+    daily('save',{at:$('daily-time').value,alerts:$('daily-alerts').checked,
+      sources:Array.from($('daily-options').querySelectorAll(':checked'),b=>b.value)});
+  };
+  $('daily-run').onclick=()=>daily('run');
+  $('daily-stop').onclick=()=>daily('off');
+  $('daily-refresh').onclick=()=>daily('status');
+  let checkRevision=0;
+  async function setupChecks(){
+    const revision=++checkRevision, out=$('setup-check-list');
+    out.textContent='Checking this workspace…';
+    try{
+      const {checks}=await extPost('readiness');
+      if(revision!==checkRevision)return;
+      out.replaceChildren(...checks.map(item=>{
+        const row=el('div','setup-check-row');
+        const link=el('button','os-btn',({apps:'Apps',connect:'Voice & Keys',inbox:'Inbox',command:'Command'})[item.room]);
+        link.type='button';
+        link.onclick=()=>openRoom(item.room);
+        row.append(el('strong','',item.name),link,el('small','',item.state),el('p','muted',item.hint));
+        return row;
+      }));
+    }catch(e){if(revision===checkRevision)out.textContent='Could not read setup. Try Refresh.';}
+  }
+  $('setup-check-refresh').onclick=setupChecks;
+  $('setup-checks').ontoggle=()=>{if($('setup-checks').open)setupChecks();};
+  let fixReq=0;
+  function renderFixes(items){
+    const list=$('learned-fixes-list'), state=$('learned-fixes-state'), statusOut=$('learned-fixes-status');
+    if(!list||!state)return;
+    const rows=Array.isArray(items)?items:[];
+    state.textContent=rows.length?rows.length+' saved':'None';
+    list.replaceChildren();
+    if(!rows.length){
+      if(statusOut)statusOut.textContent='No verified fixes saved in this workspace yet.';
+      list.append(el('p','muted','No verified fixes saved in this workspace yet.'));
+      return;
+    }
+    if(statusOut)statusOut.textContent='';
+    for(const item of rows){
+      const card=el('article','watch-item'+(item.enabled?'':' is-snoozed'));
+      const steps=(item.steps||[]).map(s=>s.join(' → ')).join(' · ');
+      const conf=(typeof item.confidence==='number'&&Number.isFinite(item.confidence))?' · conf '+Math.round(item.confidence*100)+'%':'';
+      card.append(
+        el('strong','', '#' + item.id + ' · ' + item.task_type + ' · v:' + item.app_version),
+        el('small','', (item.enabled?'Enabled':'Disabled') + ' · ' + item.successes + ' verified' + conf + ' · approval #' + item.last_approval),
+        el('span','', 'After ' + item.prior_label + ', if ' + item.failed_button + ' is unavailable: ' + steps + (item.report?' + '+item.report:'')),
+      );
+      const acts=el('div','os-actions');
+      const toggleLabel=item.enabled?'Disable':'Enable';
+      const toggleBtn=actionButton(toggleLabel,async()=>{
+        const seq=++fixReq;
+        const refreshBtn=$('learned-fixes-refresh');
+        if(refreshBtn){refreshBtn.disabled=true;refreshBtn.setAttribute('aria-busy','true');}
+        toggleBtn.disabled=forgetBtn.disabled=true;
+        toggleBtn.setAttribute('aria-busy','true');
+        list.setAttribute('aria-busy','true');
+        try{
+          const r=await api('/api/procedures',{action:item.enabled?'disable':'enable',id:item.id});
+          if(seq!==fixReq)return;
+          if(!Array.isArray(r.items))throw new Error('Unexpected procedures response.');
+          renderFixes(r.items);
+          if(statusOut)statusOut.textContent='Fix #' + item.id + ' ' + (item.enabled?'disabled.':'enabled.');
+          toast('Fix #' + item.id + ' ' + (item.enabled?'disabled.':'enabled.'));
+        }catch(e){
+          if(seq===fixReq){
+            toast(e.message);
+            if(statusOut)statusOut.textContent=e.message||'Could not update fix.';
+            toggleBtn.disabled=forgetBtn.disabled=false;
+            toggleBtn.removeAttribute('aria-busy');
+          }
+        }finally{
+          if(seq===fixReq){
+            if(refreshBtn){refreshBtn.disabled=false;refreshBtn.removeAttribute('aria-busy');}
+            list.removeAttribute('aria-busy');
+          }
+        }
+      },'os-btn os-btn-sm');
+      toggleBtn.setAttribute('aria-label',toggleLabel + ' fix #' + item.id);
+      const forgetBtn=actionButton('Forget fix #' + item.id,async()=>{
+        if(!await confirmChange('Permanently forget learned fix #' + item.id + ' from this workspace? Pending approvals using it will be invalidated.','Forget fix #' + item.id))return;
+        const seq=++fixReq;
+        const refreshBtn=$('learned-fixes-refresh');
+        if(refreshBtn){refreshBtn.disabled=true;refreshBtn.setAttribute('aria-busy','true');}
+        toggleBtn.disabled=forgetBtn.disabled=true;
+        forgetBtn.setAttribute('aria-busy','true');
+        list.setAttribute('aria-busy','true');
+        try{
+          const r=await api('/api/procedures',{action:'forget',id:item.id});
+          if(seq!==fixReq)return;
+          if(!Array.isArray(r.items))throw new Error('Unexpected procedures response.');
+          renderFixes(r.items);
+          if(statusOut)statusOut.textContent='Fix #' + item.id + ' forgotten.';
+          toast('Fix #' + item.id + ' forgotten.');
+        }catch(e){
+          if(seq===fixReq){
+            toast(e.message);
+            if(statusOut)statusOut.textContent=e.message||'Could not forget fix.';
+            toggleBtn.disabled=forgetBtn.disabled=false;
+            forgetBtn.removeAttribute('aria-busy');
+          }
+        }finally{
+          if(seq===fixReq){
+            if(refreshBtn){refreshBtn.disabled=false;refreshBtn.removeAttribute('aria-busy');}
+            list.removeAttribute('aria-busy');
+          }
+        }
+      },'os-btn os-btn-sm os-btn-danger');
+      acts.append(toggleBtn,forgetBtn);
+      card.append(acts);
+      list.append(card);
+    }
+  }
+  async function loadFixes(){
+    const seq=++fixReq, list=$('learned-fixes-list'), state=$('learned-fixes-state'), statusOut=$('learned-fixes-status'), btn=$('learned-fixes-refresh');
+    if(!list)return;
+    if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');}
+    if(statusOut)statusOut.textContent='Loading…';
+    list.setAttribute('aria-busy','true');
+    try{
+      const r=await api('/api/procedures');
+      if(seq!==fixReq)return;
+      if(!r||!Array.isArray(r.items))throw new Error('Learned fixes unavailable.');
+      renderFixes(r.items);
+    }catch(e){
+      if(seq===fixReq){
+        if(state)state.textContent='Unavailable';
+        if(statusOut)statusOut.textContent=e.message||'Could not load learned fixes.';
+        list.replaceChildren();
+      }
+    }finally{
+      if(seq===fixReq){
+        if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');}
+        list.removeAttribute('aria-busy');
+      }
+    }
+  }
+  $('learned-fixes-refresh')?.addEventListener('click',loadFixes);
+  $('learned-fixes')?.addEventListener('toggle',()=>{if($('learned-fixes').open)loadFixes();});
+  let policyReq=0;
+  function unlockPolicyForm(){
+    const form=$('auto-policy-form'), btn=$('auto-policy-save'), rBtn=$('auto-policy-refresh');
+    if(form){for(const c of Array.from(form.elements)){c.disabled=false;c.removeAttribute('aria-busy');}}
+    if(btn)btn.textContent='Save limits';
+    if(rBtn){rBtn.disabled=false;rBtn.removeAttribute('aria-busy');}
+    document.querySelectorAll('#auto-policy-log button').forEach(b=>{b.disabled=false;b.removeAttribute('aria-busy');});
+  }
+  function renderPolicyLog(data){
+    const state=$('auto-policy-state'), log=$('auto-policy-log');
+    if(!state||!log)return;
+    state.textContent=data.paused?'Paused':data.enabled?(data.today_used+'/'+data.max_per_day+' today'):'Off';
+    log.replaceChildren();
+    const rows=Array.isArray(data.log)?data.log:[];
+    if(!rows.length){log.append(el('p','muted','No auto-approved actions recorded yet.'));return;}
+    for(const row of rows){
+      const card=el('article','watch-item'+(row.status==='undone'?' is-snoozed':''));
+      const actLabel=String(row.action||'action').replaceAll('_',' ');
+      card.append(
+        el('strong','', actLabel + (row.reference?' · '+row.reference:'') + ' · ' + String(row.status||'unknown')),
+        el('small','', String(row.currency||'') + ' ' + String(row.order_value||'') + (row.summary?' · '+row.summary:'')),
+      );
+      if(row.undoable && row.undo_token){
+        const uBtn=actionButton('Undo',async()=>{
+          const seq=++policyReq;
+          uBtn.disabled=true;
+          uBtn.setAttribute('aria-busy','true');
+          try{
+            const res=await api('/api/auto-policy',{action:'undo',undo_token:row.undo_token});
+            if(seq!==policyReq)return;
+            if(!res||!Number.isFinite(res.today_used)||!Number.isFinite(res.remaining))throw new Error('Unexpected undo response.');
+            row.status='undone';row.undoable=false;row.undo_token='';
+            renderPolicyLog({...data,today_used:res.today_used,remaining:res.remaining,log:rows});
+            toast('Action undone and quota restored.');
+          }catch(e){
+            if(seq===policyReq){
+              toast(e.message);
+              if(uBtn.isConnected){uBtn.disabled=false;uBtn.removeAttribute('aria-busy');}
+            }
+          }finally{
+            if(seq===policyReq)unlockPolicyForm();
+          }
+        },'os-btn os-btn-sm');
+        uBtn.setAttribute('aria-label','Undo ' + actLabel + (row.reference?' ' + row.reference:''));
+        card.append(uBtn);
+      }
+      log.append(card);
+    }
+  }
+  function renderPolicy(data){
+    const box=$('auto-policy-actions');
+    if(!box)return;
+    $('auto-policy-enabled').checked=data.enabled===true;
+    $('auto-policy-cap').value=String(data.max_per_day ?? 5);
+    $('auto-policy-value').value=String(data.max_order_value ?? '100.00');
+    $('auto-policy-currency').value=String(data.currency ?? 'USD');
+    const chosen=new Set(data.actions||[]);
+    box.replaceChildren(...(data.allowed_actions||[]).map(item=>{
+      const lbl=el('label','watch-item watch-opt'), inp=el('input');
+      inp.type='checkbox';inp.name='policy_action';inp.value=item.id;inp.checked=chosen.has(item.id);
+      lbl.append(inp,el('span','',item.label));
+      return lbl;
+    }));
+    renderPolicyLog(data);
+  }
+  async function loadAutoPolicy(){
+    const seq=++policyReq, out=$('auto-policy-status'), state=$('auto-policy-state'), btn=$('auto-policy-refresh');
+    if(!out)return;
+    if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');}
+    out.dataset.error='false';
+    out.textContent='Loading…';
+    try{
+      const data=await api('/api/auto-policy');
+      if(seq!==policyReq)return;
+      if(!data||typeof data.enabled!=='boolean'||!Array.isArray(data.allowed_actions))throw new Error('Auto-approve settings unavailable.');
+      renderPolicy(data);
+      out.textContent=data.paused?'Workspace automation is paused. Auto-approve stays blocked until resumed.':'';
+    }catch(e){
+      if(seq===policyReq){
+        if(state)state.textContent='Unavailable';
+        out.dataset.error='true';
+        out.textContent=e.message||'Could not load auto-approve limits.';
+      }
+    }finally{
+      if(seq===policyReq)unlockPolicyForm();
+    }
+  }
+  $('auto-policy-form')?.addEventListener('submit',async e=>{
+    e.preventDefault();
+    const form=$('auto-policy-form'), out=$('auto-policy-status'), btn=$('auto-policy-save');
+    const rawCap=$('auto-policy-cap').value.trim();
+    const rawVal=$('auto-policy-value').value.trim();
+    const rawCcy=$('auto-policy-currency').value.trim().toUpperCase();
+    if(!/^\d+$/.test(rawCap)){out.dataset.error='true';out.textContent='Enter a whole number from 0 to 50 for Max per day.';$('auto-policy-cap').focus();return;}
+    if(!/^\d+(?:\.\d{1,2})?$/.test(rawVal)){out.dataset.error='true';out.textContent='Enter a non-negative Max order value (up to 500.00).';$('auto-policy-value').focus();return;}
+    if(!/^[A-Z]{3}$/.test(rawCcy)){out.dataset.error='true';out.textContent='Enter a 3-letter ISO currency code (for example USD).';$('auto-policy-currency').focus();return;}
+    const seq=++policyReq;
+    const controls=Array.from(form.elements);
+    controls.forEach(c=>{c.disabled=true;});
+    document.querySelectorAll('#auto-policy-log button').forEach(b=>{b.disabled=true;});
+    btn.setAttribute('aria-busy','true');btn.textContent='Saving…';out.dataset.error='false';out.textContent='';
+    try{
+      const payload={
+        action:'save',
+        enabled:$('auto-policy-enabled').checked,
+        actions:Array.from($('auto-policy-actions').querySelectorAll('input:checked'),n=>n.value),
+        max_per_day:Number(rawCap),
+        max_order_value:rawVal,
+        currency:rawCcy,
+      };
+      const data=await api('/api/auto-policy',payload);
+      if(seq!==policyReq)return;
+      if(!data||typeof data.enabled!=='boolean'||!Array.isArray(data.actions)||!Array.isArray(data.allowed_actions))throw new Error('Auto-approve settings unavailable.');
+      renderPolicy(data);
+      if(data.paused)out.textContent='Saved, but workspace automation is paused. Auto-approve stays blocked until resumed.';
+      else if(data.enabled&&!data.actions.length)out.textContent='Limits saved, but no actions are checked so nothing will auto-approve.';
+      else out.textContent=data.enabled?'Limits saved. Auto-approve applies only within these caps.':'Saved. Auto-approve is off.';
+    }catch(err){
+      if(seq===policyReq){
+        out.dataset.error='true';
+        out.textContent=err.message||'Could not save limits.';
+      }
+    }finally{
+      if(seq===policyReq)unlockPolicyForm();
+    }
+  });
+  let diagReq=0;
+  function renderDiagnostics(data){
+    const grid=$('diagnostics-grid'), state=$('diagnostics-state'), out=$('diagnostics-output');
+    if(!grid||!state)return;
+    if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('Unexpected diagnostics response.');
+    const cards=[];
+    const mem=data.memory;
+    const memCard=el('article','watch-item');
+    if(mem&&typeof mem==='object'&&Number.isFinite(mem.total_bytes)&&Number.isFinite(mem.available_bytes)&&Number.isFinite(mem.load_pct)){
+      const availMb=Math.round(mem.available_bytes/1048576);
+      const totalMb=Math.round(mem.total_bytes/1048576);
+      memCard.append(el('strong','','PC Memory'),el('small','',availMb+' / '+totalMb+'\u00a0MiB free ('+mem.load_pct+'% used)'));
+      state.textContent=mem.load_pct+'% RAM';
+    }else{
+      memCard.append(el('strong','','PC Memory'),el('small','','Unavailable on this platform.'));
+      state.textContent='Loaded';
+    }
+    cards.push(memCard);
+    const routing=(data.routing&&typeof data.routing==='object'&&!Array.isArray(data.routing))?data.routing:{};
+    const routeCard=el('article','watch-item');
+    routeCard.append(el('strong','','Routing Telemetry'));
+    let routeLines=0;
+    for(const [task,rows] of Object.entries(routing).slice(0,4)){
+      if(!Array.isArray(rows))continue;
+      for(const r of rows.slice(0,2)){
+        if(!r||typeof r!=='object'||typeof r.route!=='string'||!r.route.trim())continue;
+        const wins=Number.isFinite(r.wins)?r.wins:0;
+        const losses=Number.isFinite(r.losses)?r.losses:0;
+        const tps=Number.isFinite(r.median_tok_per_sec)?(' · '+r.median_tok_per_sec+'\u00a0tok/s'):'';
+        routeCard.append(el('small','',task+' · '+r.route+' · '+wins+'W/'+losses+'L'+tps));
+        routeLines++;
+      }
+    }
+    if(!routeLines)routeCard.append(el('small','','No route samples recorded yet.'));
+    cards.push(routeCard);
+    const exps=Array.isArray(data.procedures_export)?data.procedures_export.filter(x=>x&&typeof x==='object'&&Number.isFinite(x.confidence)):[];
+    const expCard=el('article','watch-item');
+    expCard.append(el('strong','','Sanitized Fixes'));
+    if(!exps.length){
+      expCard.append(el('small','','No exported repair signatures yet.'));
+    }else{
+      const avg=Math.round(exps.reduce((s,x)=>s+x.confidence,0)/exps.length*100);
+      expCard.append(el('small','',exps.length+' '+(exps.length===1?'signature':'signatures')+' · avg confidence '+avg+'%'));
+    }
+    cards.push(expCard);
+    grid.replaceChildren(...cards);
+    if(out){out.dataset.error='false';out.textContent='';}
+  }
+  $('learned-fixes-export').addEventListener('click', async ev => {
+    const button = ev.currentTarget, output = $('fix-export-status');
+    button.disabled = true;
+    output.textContent = 'Saving…';
+    try {
+      const saved = await api('/api/procedures', {action:'export'});
+      output.textContent = 'Saved and verified ' + saved.count + ' fixes at ' + saved.path;
+    } catch (err) { output.textContent = err.message; }
+    finally { button.disabled = false; }
+  });
+  async function loadDiagnostics(){
+    const seq=++diagReq, out=$('diagnostics-output'), state=$('diagnostics-state'), grid=$('diagnostics-grid'), btn=$('diagnostics-refresh');
+    if(!out||!grid||!state)return;
+    if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');}
+    grid.setAttribute('aria-busy','true');
+    out.dataset.error='false';
+    out.textContent='Loading…';
+    try{
+      const data=await api('/api/diagnostics');
+      if(seq!==diagReq)return;
+      renderDiagnostics(data);
+    }catch(e){
+      if(seq===diagReq){
+        grid.replaceChildren();
+        state.textContent='Unavailable';
+        out.dataset.error='true';
+        out.textContent=e.message||'Could not load diagnostics.';
+      }
+    }finally{
+      if(seq===diagReq){
+        grid.removeAttribute('aria-busy');
+        if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');}
+      }
+    }
+  }
+  $('diagnostics-refresh')?.addEventListener('click',loadDiagnostics);
+  $('diagnostics-card')?.addEventListener('toggle',()=>{if($('diagnostics-card').open)loadDiagnostics();});
+  $('auto-policy-refresh')?.addEventListener('click',loadAutoPolicy);
+  $('auto-policy-card')?.addEventListener('toggle',()=>{if($('auto-policy-card').open)loadAutoPolicy();});
+  async function loadExtensions(){
+    if($('setup-checks').open)setupChecks();
+    if($('learned-fixes')?.open)loadFixes();
+    if($('auto-policy-card')?.open)loadAutoPolicy();
+    if($('diagnostics-card')?.open)loadDiagnostics();
+    daily('status');
+    const id=++extSession, list=$('ext-list');
+    list.textContent='Loading extensions…';
+    try{
+      const data=await extPost('catalog');
+      if(id===extSession)tamilControls(data);
+      if(id===extSession) list.replaceChildren(...[{id:'local',name:'Local AI',enabled:true},...data.items,
+        {id:'plugins',name:'Local plugins',enabled:true}].map(i=>extensionCard(i,data)));
+    }catch(e){if(id===extSession)list.textContent=e.message;}
+  }
+
   loadCommandMeta();
   loadVoice();
   startLiveTelemetry();

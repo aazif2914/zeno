@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -303,7 +304,7 @@ class ToolsAndDashboardApiTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 400)
         self.assertEqual(self.brain.handle("profit -20 40").status, "failed")
         with mock.patch("zeno.broker.broker_status", return_value={"configured": False}), \
-             mock.patch("zeno.market.fetch_quote", return_value={"ok": True, "price": 100}), \
+             mock.patch("zeno.market.fetch_quote", return_value={"ok": True, "price": 100, "as_of": time.time()}), \
              mock.patch("zeno.commerce2.paper_trade", return_value={"ok": False, "detail": "insufficient paper cash"}):
             reply = self.brain.handle("trade buy ACME 150")
         self.assertEqual(reply.status, "failed")

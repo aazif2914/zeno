@@ -48,19 +48,39 @@ def set_token(value: str) -> None:
             os.unlink(path)
 
 
-def _request(method: str, url: str, **kwargs) -> dict:
-    token=_token()
+class ResponseTooLarge(ValueError):
+    """A bounded read exceeded the allowed response size."""
+
+
+def _request(method: str, url: str, *, access_token=None, if_match=None, response_limit=None, **kwargs) -> dict:
+    token=_token() if access_token is None else access_token
     if not token:
         raise ValueError("Add a Google Workspace OAuth access token first.")
     with requests.Session() as session:
         session.trust_env=False
-        reply=session.request(method,url,headers={"Authorization":"Bearer "+token},
+        headers={"Authorization":"Bearer "+token}
+        if if_match is not None:
+            headers["If-Match"]=if_match
+        if response_limit is not None:
+            kwargs["stream"]=True
+        reply=session.request(method,url,headers=headers,
                               timeout=(4,10),allow_redirects=False,**kwargs)
-    if reply.status_code in (401,403):
-        raise ValueError("Google rejected the token or scope. Check the account permissions and refresh the token.")
-    if not 200 <= reply.status_code < 300:
-        raise ValueError("Google Workspace returned HTTP "+str(reply.status_code)+".")
-    return reply.json()
+        try:
+            if reply.status_code in (401,403):
+                raise ValueError("Google rejected the token or scope. Check the account permissions and refresh the token.")
+            if not 200 <= reply.status_code < 300:
+                raise ValueError("Google Workspace returned HTTP "+str(reply.status_code)+".")
+            if response_limit is None:
+                return reply.json()
+            data = bytearray()
+            for chunk in reply.iter_content(chunk_size=8192):
+                if len(data) + len(chunk) > response_limit:
+                    raise ResponseTooLarge()
+                data.extend(chunk)
+            return json.loads(data)
+        finally:
+            if response_limit is not None:
+                reply.close()
 
 
 def list_items(service: str) -> dict:
@@ -111,14 +131,38 @@ def checked_draft(body: dict) -> dict:
     return {"to":recipient,"subject":subject.strip(),"message":message.strip()}
 
 
+class DraftUnconfirmed(Exception):
+    """A write was attempted without a usable receipt."""
+
+
+def bind_draft(body: dict) -> dict:
+    from .app_changes import _stamp
+
+    draft = checked_draft(body)
+    token = _token()
+    if not token:
+        raise ValueError("Add a Google Workspace OAuth access token first.")
+    return dict(draft, review=_stamp(token, draft))
+
+
 def create_draft(body: dict) -> str:
+    from .app_changes import _stamp
+
     value=checked_draft(body)
+    token = _token()
+    if not token or body.get("review") != _stamp(token, value):
+        raise ValueError("Google access or draft content changed. Request a fresh review.")
     mail=EmailMessage()
     mail["To"],mail["Subject"]=value["to"],value["subject"]
     mail.set_content(value["message"])
     raw=base64.urlsafe_b64encode(mail.as_bytes()).decode("ascii")
-    response=_request("POST",_DRAFTS,json={"message":{"raw":raw}})
-    if not response.get("id"):
-        raise ValueError("Google did not confirm draft creation.")
+    try:
+        response = _request("POST", _DRAFTS, access_token=token, json={"message": {"raw": raw}})
+    except ValueError as exc:
+        if str(exc).startswith("Google rejected"):
+            raise
+        raise DraftUnconfirmed from None
+    if not isinstance(response, dict) or not isinstance(response.get("id"), str) or not response["id"].strip():
+        raise DraftUnconfirmed
     return "Gmail draft created. Open Drafts in Gmail to review it."
 

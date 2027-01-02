@@ -77,9 +77,9 @@ object CommandHandler {
                 "ui_type" -> uiType(params)
                 "capture_screen" -> captureScreen()
                 "take_photo" -> fail("unsupported",
-                    "camera capture arrives with the camera phase")
+                    "Open Camera on your phone and take the photo there.")
                 "close_app" -> fail("unsupported",
-                    "Android does not allow force-stopping other apps")
+                    "Open Recents on your phone and swipe the app away. Zeno cannot force-stop it.")
                 else -> fail("unknown_command", "unknown command: $action")
             }
         } catch (e: Exception) {
@@ -207,6 +207,10 @@ object CommandHandler {
         val x = params.optInt("x", -1)
         val y = params.optInt("y", -1)
         if (x < 0 || y < 0) return fail("invalid_params", "x and y are required")
+        if (params.has("label")) {
+            return if (service.clickReviewed(params)) ok(JSONObject().put("reviewed", true))
+            else fail("target_changed", "Reviewed control is unavailable. Check the phone screen.")
+        }
         return if (service.tap(x, y)) ok(JSONObject().put("x", x).put("y", y))
         else fail("error", "tap dispatch failed")
     }

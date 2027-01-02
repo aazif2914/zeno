@@ -1,0 +1,1133 @@
+{
+  "scope": "Zeno offline fixtures and component tests",
+  "total": 100,
+  "attempted": 100,
+  "verified": 100,
+  "partial": 0,
+  "failed": 0,
+  "unsupported": 0,
+  "untested": 0,
+  "coverage": 1.0,
+  "median_ms": 476.59,
+  "p95_ms": 1343.06,
+  "competitors": {
+    "torvis": {
+      "status": "component_trials",
+      "verified": 5,
+      "zeno_verified": 5,
+      "attempted": 5,
+      "inconclusive": 0,
+      "trials": [
+        {
+          "reference": "torvis",
+          "repeat": 1,
+          "case": "plain text",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 1,
+          "case": "Tamil",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 1,
+          "case": "literal markup",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 1,
+          "case": "line break",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 1,
+          "case": "long reply",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 2,
+          "case": "plain text",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 2,
+          "case": "Tamil",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 2,
+          "case": "literal markup",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 2,
+          "case": "line break",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "torvis",
+          "repeat": 2,
+          "case": "long reply",
+          "zeno": true,
+          "other": true
+        }
+      ]
+    },
+    "openjarvis": {
+      "status": "component_trials",
+      "verified": 4,
+      "zeno_verified": 5,
+      "attempted": 5,
+      "inconclusive": 0,
+      "trials": [
+        {
+          "reference": "openjarvis",
+          "repeat": 1,
+          "case": "cart",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 1,
+          "case": "discount",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 1,
+          "case": "negative",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 1,
+          "case": "precedence",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 1,
+          "case": "reject zero denominator",
+          "zeno": true,
+          "other": false
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 2,
+          "case": "cart",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 2,
+          "case": "discount",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 2,
+          "case": "negative",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 2,
+          "case": "precedence",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "openjarvis",
+          "repeat": 2,
+          "case": "reject zero denominator",
+          "zeno": true,
+          "other": false
+        }
+      ]
+    },
+    "brahma_evo": {
+      "status": "component_trials",
+      "verified": 3,
+      "zeno_verified": 5,
+      "attempted": 5,
+      "inconclusive": 0,
+      "trials": [
+        {
+          "reference": "brahma_evo",
+          "repeat": 1,
+          "case": "two tabs",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 1,
+          "case": "Unicode workspace",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 1,
+          "case": "eight tabs",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 1,
+          "case": "nine tabs",
+          "zeno": true,
+          "other": false
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 1,
+          "case": "browser refused",
+          "zeno": true,
+          "other": false
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 2,
+          "case": "two tabs",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 2,
+          "case": "Unicode workspace",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 2,
+          "case": "eight tabs",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 2,
+          "case": "nine tabs",
+          "zeno": true,
+          "other": false
+        },
+        {
+          "reference": "brahma_evo",
+          "repeat": 2,
+          "case": "browser refused",
+          "zeno": true,
+          "other": false
+        }
+      ]
+    },
+    "leon": {
+      "status": "component_trials",
+      "verified": 5,
+      "zeno_verified": 5,
+      "attempted": 5,
+      "inconclusive": 0,
+      "trials": [
+        {
+          "reference": "leon",
+          "repeat": 1,
+          "case": "reload both records",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 1,
+          "case": "new tasks pending",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 1,
+          "case": "complete only first",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 1,
+          "case": "repeat completion",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 1,
+          "case": "completion after reload",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 2,
+          "case": "reload both records",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 2,
+          "case": "new tasks pending",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 2,
+          "case": "complete only first",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 2,
+          "case": "repeat completion",
+          "zeno": true,
+          "other": true
+        },
+        {
+          "reference": "leon",
+          "repeat": 2,
+          "case": "completion after reload",
+          "zeno": true,
+          "other": true
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "001",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "export_receipt",
+      "outcome": "verified",
+      "ms": 347.17
+    },
+    {
+      "id": "002",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_pause_guard",
+      "outcome": "verified",
+      "ms": 321.96
+    },
+    {
+      "id": "003",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_discover",
+      "outcome": "verified",
+      "ms": 4.74
+    },
+    {
+      "id": "004",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.goal",
+      "outcome": "verified",
+      "ms": 1510.23
+    },
+    {
+      "id": "005",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.wrong_missing_unchanged_and_malformed_are_partial",
+      "outcome": "verified",
+      "ms": 1289.96
+    },
+    {
+      "id": "006",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.changed_job_with_same_size_and_timestamp",
+      "outcome": "verified",
+      "ms": 566.25
+    },
+    {
+      "id": "007",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.replaced_folder_invalidates_review",
+      "outcome": "verified",
+      "ms": 518.78
+    },
+    {
+      "id": "008",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.version_two_only_after_positive_identification",
+      "outcome": "verified",
+      "ms": 466.5
+    },
+    {
+      "id": "009",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.post_write_crash_shows_full_receipt_without_replay",
+      "outcome": "verified",
+      "ms": 1822.75
+    },
+    {
+      "id": "010",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "report_export.ReportExport.executing_timeout_and_failure_modes_produce_full_export_receipts",
+      "outcome": "verified",
+      "ms": 787.98
+    },
+    {
+      "id": "011",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_recovery.Recovery.dialog_then_replacement_and_rename",
+      "outcome": "verified",
+      "ms": 789.32
+    },
+    {
+      "id": "012",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_recovery.Recovery.crash_after_verified_step_requires_new_review",
+      "outcome": "verified",
+      "ms": 1343.06
+    },
+    {
+      "id": "013",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_recovery.Recovery.replaced_target_and_wrong_workspace_do_not_receive_clicks",
+      "outcome": "verified",
+      "ms": 535.5
+    },
+    {
+      "id": "014",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_recovery.Recovery.live_owner_and_uncertain_outcome",
+      "outcome": "verified",
+      "ms": 482.96
+    },
+    {
+      "id": "015",
+      "category": "desktop",
+      "status": "frozen",
+      "scenario": "desktop_recovery.Recovery.no_resume_after_last_press_without_receipt",
+      "outcome": "verified",
+      "ms": 457.94
+    },
+    {
+      "id": "016",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "learning_demotion",
+      "outcome": "verified",
+      "ms": 133.6
+    },
+    {
+      "id": "017",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "learning_confidence",
+      "outcome": "verified",
+      "ms": 128.63
+    },
+    {
+      "id": "018",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "learning_reteach",
+      "outcome": "verified",
+      "ms": 130.02
+    },
+    {
+      "id": "019",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "procedures.Procedures.learn_and_reuse",
+      "outcome": "verified",
+      "ms": 761.29
+    },
+    {
+      "id": "020",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "procedures.Procedures.replace_and_forget_survive_restart",
+      "outcome": "verified",
+      "ms": 2134.98
+    },
+    {
+      "id": "021",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "procedures.Procedures.forgotten_fix_cannot_be_recreated_by_pending_teaching",
+      "outcome": "verified",
+      "ms": 567.17
+    },
+    {
+      "id": "022",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "procedures.Procedures.forget_corrections_preserves_other_workspace",
+      "outcome": "verified",
+      "ms": 686.81
+    },
+    {
+      "id": "023",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "procedures.Procedures.partial_receipt_without_block_cannot_teach",
+      "outcome": "verified",
+      "ms": 562.29
+    },
+    {
+      "id": "024",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "procedures.Procedures.version_workspace_and_account",
+      "outcome": "verified",
+      "ms": 1047.37
+    },
+    {
+      "id": "025",
+      "category": "learning",
+      "status": "frozen",
+      "scenario": "comparison_fixes.FixExport.empty_and_collision",
+      "outcome": "verified",
+      "ms": 157.41
+    },
+    {
+      "id": "026",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "capability_gap",
+      "outcome": "verified",
+      "ms": 1.79
+    },
+    {
+      "id": "027",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_versioning",
+      "outcome": "verified",
+      "ms": 164.85
+    },
+    {
+      "id": "028",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_verify_cases",
+      "outcome": "verified",
+      "ms": 5.77
+    },
+    {
+      "id": "029",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.local_formula_duplicate_voice_restart_forget",
+      "outcome": "verified",
+      "ms": 640.49
+    },
+    {
+      "id": "030",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.clear_refusal_only_owner_words_and_no_automatic_agent",
+      "outcome": "verified",
+      "ms": 468.4
+    },
+    {
+      "id": "031",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.extra_source_request_never_executes_or_overwrites",
+      "outcome": "verified",
+      "ms": 662.44
+    },
+    {
+      "id": "032",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.unsafe_drafts_never_run",
+      "outcome": "verified",
+      "ms": 599.79
+    },
+    {
+      "id": "033",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.workspace_and_local_mode",
+      "outcome": "verified",
+      "ms": 546.5
+    },
+    {
+      "id": "034",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.missing_simple_tool_and_secret_rejection",
+      "outcome": "verified",
+      "ms": 494.02
+    },
+    {
+      "id": "035",
+      "category": "capability",
+      "status": "frozen",
+      "scenario": "tool_builder.PersonalTools.missing_named_tool_does_not_share_its_input",
+      "outcome": "verified",
+      "ms": 416.37
+    },
+    {
+      "id": "036",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "routing_summary",
+      "outcome": "verified",
+      "ms": 0.16
+    },
+    {
+      "id": "037",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "routing_complexity",
+      "outcome": "verified",
+      "ms": 1.63
+    },
+    {
+      "id": "038",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "system_memory",
+      "outcome": "verified",
+      "ms": 0.17
+    },
+    {
+      "id": "039",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "comparison_fixes.WebsiteRouting.site_intent",
+      "outcome": "verified",
+      "ms": 1.1
+    },
+    {
+      "id": "040",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "comparison_fixes.WebsiteRouting.near_misses",
+      "outcome": "verified",
+      "ms": 0.94
+    },
+    {
+      "id": "041",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "roadmap_phases.Phase4RoutingTests.summary_warm_flag_clear_and_safe_persistence",
+      "outcome": "verified",
+      "ms": 59.62
+    },
+    {
+      "id": "042",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "outcome_routes.OutcomeRoutes.budget_permissions_unknown_and_local",
+      "outcome": "verified",
+      "ms": 12.73
+    },
+    {
+      "id": "043",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "outcome_routes.OutcomeRoutes.slow_verified_beats_fast_failure_by_task",
+      "outcome": "verified",
+      "ms": 13.96
+    },
+    {
+      "id": "044",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "outcome_routes.OutcomeRoutes.429_and_partial_stream_no_replay",
+      "outcome": "verified",
+      "ms": 7.39
+    },
+    {
+      "id": "045",
+      "category": "routing",
+      "status": "frozen",
+      "scenario": "routing_and_speech.SmartRoutingTests.complex_task_falls_back_to_api_key_when_opencode_unavailable",
+      "outcome": "verified",
+      "ms": 10.72
+    },
+    {
+      "id": "046",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "invoice_math",
+      "outcome": "verified",
+      "ms": 3.43
+    },
+    {
+      "id": "047",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "auto_policy",
+      "outcome": "verified",
+      "ms": 128.81
+    },
+    {
+      "id": "048",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "invoice_discount",
+      "outcome": "verified",
+      "ms": 1.99
+    },
+    {
+      "id": "049",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.calendar_separate_confirmation_and_etag",
+      "outcome": "verified",
+      "ms": 489.68
+    },
+    {
+      "id": "050",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.calendar_ambiguous_and_changed_event",
+      "outcome": "verified",
+      "ms": 477.48
+    },
+    {
+      "id": "051",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.reconcile_partial_delivery_and_bill_after_restart",
+      "outcome": "verified",
+      "ms": 688.29
+    },
+    {
+      "id": "052",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.supplier_review_stale_and_wrong_currency",
+      "outcome": "verified",
+      "ms": 655.84
+    },
+    {
+      "id": "053",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.purchase_order_paths_and_followup",
+      "outcome": "verified",
+      "ms": 619.85
+    },
+    {
+      "id": "054",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.private_incoming_and_approved_reply",
+      "outcome": "verified",
+      "ms": 581.36
+    },
+    {
+      "id": "055",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.uncertain_reply_no_resend",
+      "outcome": "verified",
+      "ms": 444.34
+    },
+    {
+      "id": "056",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.correction_updates_instagram_reply_but_never_sends_it",
+      "outcome": "verified",
+      "ms": 551.22
+    },
+    {
+      "id": "057",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "business_operations.Operations.revised_instagram_post_rejects_account_change",
+      "outcome": "verified",
+      "ms": 548.99
+    },
+    {
+      "id": "058",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "supplier_comparison.SupplierComparison.conflicting_multipart_requires_manual_review",
+      "outcome": "verified",
+      "ms": 534.76
+    },
+    {
+      "id": "059",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "supplier_comparison.SupplierComparison.wrong_and_missing_order",
+      "outcome": "verified",
+      "ms": 530.07
+    },
+    {
+      "id": "060",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.crm_executes_once_and_worker_receives_the_result",
+      "outcome": "verified",
+      "ms": 610.67
+    },
+    {
+      "id": "061",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.order_hold_only_when_match_is_still_current",
+      "outcome": "verified",
+      "ms": 596.69
+    },
+    {
+      "id": "062",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.gmail_draft_no_send_and_no_leak",
+      "outcome": "verified",
+      "ms": 542.58
+    },
+    {
+      "id": "063",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "tradebook.ImportDedupeTests.reimport_is_noop",
+      "outcome": "verified",
+      "ms": 12.05
+    },
+    {
+      "id": "064",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "autotrader.AutoTraderTests.daily_loss_kill_switch_disarms",
+      "outcome": "verified",
+      "ms": 4.3
+    },
+    {
+      "id": "065",
+      "category": "business",
+      "status": "frozen",
+      "scenario": "autotrader.AutoTraderTests.max_positions_blocks_buy",
+      "outcome": "verified",
+      "ms": 0.87
+    },
+    {
+      "id": "066",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "voice_abbrev",
+      "outcome": "verified",
+      "ms": 0.14
+    },
+    {
+      "id": "067",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "companion_continuity.CompanionContinuityTests.voice_and_named_conversation_continue_after_reopen",
+      "outcome": "verified",
+      "ms": 515.93
+    },
+    {
+      "id": "068",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "companion_continuity.CompanionContinuityTests.welcome_reads_saved_profile_after_restart",
+      "outcome": "verified",
+      "ms": 552.03
+    },
+    {
+      "id": "069",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "assistant_identity.AssistantIdentity.switch_and_reopen",
+      "outcome": "verified",
+      "ms": 567.85
+    },
+    {
+      "id": "070",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "voice_continuity.VoiceContinuityTests.tamil_clock_voice_speaks_time_not_no_records",
+      "outcome": "verified",
+      "ms": 440.74
+    },
+    {
+      "id": "071",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "voice_continuity.VoiceContinuityTests.tamil_combining_marks_and_tamil_halt",
+      "outcome": "verified",
+      "ms": 194.34
+    },
+    {
+      "id": "072",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "manual_talk.TalkInterruption.mute_during_stop_invalidates_request",
+      "outcome": "verified",
+      "ms": 3.18
+    },
+    {
+      "id": "073",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "manual_talk.TalkInterruption.playback_releases_before_capture",
+      "outcome": "verified",
+      "ms": 1.53
+    },
+    {
+      "id": "074",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "operator_foundation.Foundation.ten_turns_through_stream_and_playback_queue",
+      "outcome": "verified",
+      "ms": 489.57
+    },
+    {
+      "id": "075",
+      "category": "voice",
+      "status": "frozen",
+      "scenario": "operator_foundation.Foundation.stopped_reply_waiting_for_audio_lock_stays_silent",
+      "outcome": "verified",
+      "ms": 485.54
+    },
+    {
+      "id": "076",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "phone_policy",
+      "outcome": "verified",
+      "ms": 0.03
+    },
+    {
+      "id": "077",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "phone_companion.PhoneCompanionTests.saved_pairing_survives_listener_recreation_and_forgetting",
+      "outcome": "verified",
+      "ms": 1118.83
+    },
+    {
+      "id": "078",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "connect_gateway.PairingTests.single_use_and_attempt_burn",
+      "outcome": "verified",
+      "ms": 12.99
+    },
+    {
+      "id": "079",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "connect_gateway.PairingTests.expiry_and_consume",
+      "outcome": "verified",
+      "ms": 3.54
+    },
+    {
+      "id": "080",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "connect_gateway.RegistryPolicyTests.token_never_stored_and_expiry",
+      "outcome": "verified",
+      "ms": 45.24
+    },
+    {
+      "id": "081",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "phone_pa.TestPhoneApprovalWebhook.pressing_one_executes_exact_pending_request_once",
+      "outcome": "verified",
+      "ms": 1647.19
+    },
+    {
+      "id": "082",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "phone_pa.TestPhoneApprovalWebhook.pressing_two_and_stale_calls_leave_request_pending",
+      "outcome": "verified",
+      "ms": 1111.28
+    },
+    {
+      "id": "083",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "phone_pa.TestPhoneApprovalWebhook.call_cannot_approve_an_edited_request",
+      "outcome": "verified",
+      "ms": 1072.0
+    },
+    {
+      "id": "084",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "navigation.Navigation.wrong_owner_and_revocation",
+      "outcome": "verified",
+      "ms": 583.21
+    },
+    {
+      "id": "085",
+      "category": "phone",
+      "status": "frozen",
+      "scenario": "navigation.Navigation.changed_screen_cannot_receive_a_second_tap",
+      "outcome": "verified",
+      "ms": 700.42
+    },
+    {
+      "id": "086",
+      "category": "workspace",
+      "status": "frozen",
+      "scenario": "workspace_preview",
+      "outcome": "verified",
+      "ms": 19.64
+    },
+    {
+      "id": "087",
+      "category": "workspace",
+      "status": "frozen",
+      "scenario": "workspace_relocate",
+      "outcome": "verified",
+      "ms": 11.17
+    },
+    {
+      "id": "088",
+      "category": "workspace",
+      "status": "frozen",
+      "scenario": "workspace_plan",
+      "outcome": "verified",
+      "ms": 3.69
+    },
+    {
+      "id": "089",
+      "category": "workspace",
+      "status": "frozen",
+      "scenario": "roadmap_phases.Phase8FlowStateTests.preview_masks_url_secrets_userinfo_rejects_unc_and_retries_failed_only",
+      "outcome": "verified",
+      "ms": 13.4
+    },
+    {
+      "id": "090",
+      "category": "workspace",
+      "status": "frozen",
+      "scenario": "dominant_upgrades.BrahmaEvoTurfTests.find_relocated_document_and_idempotent_plan_restore",
+      "outcome": "verified",
+      "ms": 64.03
+    },
+    {
+      "id": "091",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "evidence_reject",
+      "outcome": "verified",
+      "ms": 7.15
+    },
+    {
+      "id": "092",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "evidence_file",
+      "outcome": "verified",
+      "ms": 9.8
+    },
+    {
+      "id": "093",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "evidence_calc",
+      "outcome": "verified",
+      "ms": 0.16
+    },
+    {
+      "id": "094",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "roadmap_phases.Phase9EvidenceTests.rejects_fabricated_claims_stale_shots_bad_math_wrong_account_and_denied_children",
+      "outcome": "verified",
+      "ms": 19.14
+    },
+    {
+      "id": "095",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "navigation.Navigation.step_success_is_not_goal_success",
+      "outcome": "verified",
+      "ms": 475.7
+    },
+    {
+      "id": "096",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.ambiguous_receipt_and_timeout_do_not_retry",
+      "outcome": "verified",
+      "ms": 551.35
+    },
+    {
+      "id": "097",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.denied_worker",
+      "outcome": "verified",
+      "ms": 566.46
+    },
+    {
+      "id": "098",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.crm_rejection_is_not_a_success",
+      "outcome": "verified",
+      "ms": 493.68
+    },
+    {
+      "id": "099",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.three_sales_workers_share_exact_deal_and_receipt",
+      "outcome": "verified",
+      "ms": 685.27
+    },
+    {
+      "id": "100",
+      "category": "verification",
+      "status": "frozen",
+      "scenario": "agent_execution.ExecutionTests.voice_bot_and_dashboard_share_one_task_across_restart",
+      "outcome": "verified",
+      "ms": 643.82
+    }
+  ]
+}

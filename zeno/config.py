@@ -178,6 +178,7 @@ def interaction_settings() -> dict:
             "learn_routines": block.get("learn_routines", False) is True,
             "early_speech": block.get("early_speech", True) is True,
             "prefer_ollama": block.get("prefer_ollama", False) is True,
+            "warm_fallback": block.get("warm_fallback", True) is True,
             "gpu_for_heavy": block.get("gpu_for_heavy", True) is True,
             "gpu_for_chat": block.get("gpu_for_chat", False) is True,
             "prefer_colab": block.get("prefer_colab", False) is True and "gpu_for_chat" not in block,
@@ -239,6 +240,7 @@ def companion_settings() -> dict:
         "cloud_vision": raw.get("cloud_vision") is True,
         "followup_seconds": followup,
         "asr_model": str(raw.get("asr_model") or "base.en"),
+        "tamil_speech": raw.get("tamil_speech") is True,
     }
 
 
@@ -248,7 +250,7 @@ def set_companion(**changes) -> dict:
     cfg = _read_json(CONFIG_DIR / "config.json")
     raw = cfg.get("companion")
     block = dict(raw) if isinstance(raw, dict) else {}
-    for key in ("always_listening", "mic_enabled", "voice_replies", "screen_watch", "cloud_vision"):
+    for key in ("always_listening", "mic_enabled", "voice_replies", "screen_watch", "cloud_vision","tamil_speech"):
         if key in changes and changes[key] is not None:
             if not isinstance(changes[key], bool):
                 raise ValueError(f"{key} must be true or false.")

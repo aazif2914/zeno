@@ -3,6 +3,13 @@
 All notable changes to ZENO are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [1.1.2]
+
+- Windows setup now includes progress, retry, an optional desktop shortcut and launch on finish. The latest Windows download is a single installer.
+- Power mode distinguishes saved GPU settings from live model responses. Connection diagnostics cover missing models, expired tunnels, rate limits and denied credentials.
+- Reply details show the responding model and fallback attempts. Windows update guidance points directly to the installer.
+- Includes the connected-app, desktop task verification, personal assistant and local benchmark work described in the linked guides in the README.
+
 ## [1.1.1]
 
 - Fixed spoken replies cutting off after 400 characters, mid-word audio breaks and repeated endings.

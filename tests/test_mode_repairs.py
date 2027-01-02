@@ -45,7 +45,8 @@ class ModeTests(unittest.TestCase):
 
     def test_local_image(self):
         with patch.object(ollama, "vision_models", return_value=["vision"]):
-            self.session.post.return_value.json.return_value = {"message": {"content": "text"}}
+            self.session.post.return_value.status_code = 200
+            self.session.post.return_value.json.return_value = {"capabilities":["vision"], "message": {"content": "text"}}
             self.assertEqual(router.call_brain("read", image_b64="abc")["content"], "text")
             self.assertEqual(self.session.post.call_args.kwargs["json"]["messages"][0]["images"], ["abc"])
         with patch.object(ollama, "vision_models", return_value=[]):

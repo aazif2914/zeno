@@ -43,6 +43,32 @@ class DashboardHTTPTests(unittest.TestCase):
         with response:
             return response.status, response.headers, response.read()
 
+    def test_local_preparation_status_and_control(self):
+        from zeno import config
+        from zeno.providers import local_start
+        with patch.object(config,"CONFIG_DIR",Path(self.temp.name)), \
+             patch.object(local_start.startup,"schedule") as schedule, \
+             patch("zeno.providers.ollama.status",return_value={"ready":False,"preparation":"loading"}):
+            self.assertEqual(self.request("/api/local-models/status")[0],401)
+            self.assertEqual(json.loads(self.request("/api/local-models/status",token=True)[2])["preparation"],"loading")
+            self.assertEqual(self.request("/api/zeno-mode",{"mode":"instant"})[0],200)
+            schedule.assert_called_with("qwen3.5:0.8b",fallback=True)
+            self.assertEqual(self.request("/api/system-console/settings",{"warm_fallback":False})[0],200)
+            schedule.assert_called_with(None,fallback=False)
+            self.assertFalse(config.interaction_settings()["warm_fallback"])
+            self.assertEqual(self.request("/api/zeno-mode",{"mode":"local"})[0],200)
+            schedule.assert_called_with("qwen3.5:0.8b",fallback=False)
+
+    def test_duplicate_chat_not_executed_or_spoken_twice(self):
+        self.brain.voice_on = False
+        body = {"text": "check my inbox", "request_id": "a" * 32}
+        self.assertEqual(self.request("/api/chat", body)[0], 200)
+        self.assertEqual(self.request("/api/chat", body)[0], 409)
+        self.brain.handle.assert_called_once()
+        body["request_id"] = "b" * 32
+        self.assertEqual(self.request("/api/chat", body)[0], 200)
+        self.assertEqual(self.brain.handle.call_count, 2)
+
     def test_cloud_gpu_slot_contract(self):
         from zeno import config
         from zeno.providers.direct import clear_gpu_cache

@@ -9,6 +9,8 @@ from __future__ import annotations
 import csv
 import io
 import re
+import math
+import time
 
 import requests
 
@@ -44,7 +46,20 @@ def _base_asset(s: str) -> str:
     return s[:-4] if s.endswith("USDT") else s[:-3] if s.endswith("USD") else s
 
 
-def fetch_quote(symbol: str) -> dict:
+def fresh_price(quote, now=None):
+    """Paper execution requires provider time. A local download time is not evidence of freshness."""
+    try:
+        stamp=float(quote["as_of"])
+        price=float(quote["price"])
+        age=(time.time() if now is None else now)-stamp
+        if quote.get("ok") and 0<=age<=300 and math.isfinite(price) and price>0:
+            return price
+    except (ValueError,TypeError,KeyError,OverflowError):
+        pass
+    return None
+
+
+def fetch_quote(symbol: str, *, timestamped=False) -> dict:
     """Latest price via Binance, then CoinGecko/Stooq fallbacks (crypto),
     or Stooq (equities). Never raises: failures return ok=False."""
     s = _norm(symbol)
@@ -52,6 +67,12 @@ def fetch_quote(symbol: str) -> dict:
         return {"ok": False, "detail": "symbol required"}
     if is_crypto(s):
         try:
+            if timestamped:
+                response=requests.get("https://api.binance.com/api/v3/trades",
+                    params={"symbol":_crypto_symbol(s),"limit":1},headers=_HEADERS,timeout=_TIMEOUT)
+                response.raise_for_status()
+                trade=response.json()[0]
+                return dict(ok=True,symbol=s,price=float(trade["price"]),as_of=float(trade["time"])/1000,source="binance")
             r = requests.get("https://api.binance.com/api/v3/ticker/price",
                              params={"symbol": _crypto_symbol(s)}, headers=_HEADERS, timeout=_TIMEOUT)
             r.raise_for_status()
@@ -62,9 +83,10 @@ def fetch_quote(symbol: str) -> dict:
         if cg:
             try:
                 r = requests.get("https://api.coingecko.com/api/v3/simple/price",
-                                 params={"ids": cg, "vs_currencies": "usd"}, headers=_HEADERS, timeout=_TIMEOUT)
+                                 params={"ids": cg, "vs_currencies": "usd","include_last_updated_at":"true"}, headers=_HEADERS, timeout=_TIMEOUT)
                 r.raise_for_status()
-                return {"ok": True, "symbol": s, "price": float(r.json()[cg]["usd"]), "source": "coingecko"}
+                data=r.json()[cg]
+                return {"ok": True, "symbol": s, "price": float(data["usd"]), "source": "coingecko","as_of":data.get("last_updated_at")}
             except Exception:
                 pass
         try:
@@ -77,6 +99,12 @@ def fetch_quote(symbol: str) -> dict:
         except Exception:
             pass
         return {"ok": False, "detail": f"live quote unavailable for {symbol} (tried Binance, CoinGecko, Stooq)"}
+    if timestamped:
+        chart=_yahoo_chart(symbol,"1d")
+        meta=(chart or {}).get("meta") or {}
+        if str(meta.get("symbol","")).upper()!=symbol.upper():
+            return {"ok":False,"detail":"No verified time-stamped price."}
+        return dict(ok=True,symbol=s,price=meta.get("regularMarketPrice"),as_of=meta.get("regularMarketTime"),source="yahoo")
     ticker = s.lower() if "." in symbol else f"{s.lower()}.us"
     try:
         r = requests.get("https://stooq.com/q/l/", params={"s": ticker, "f": "sd2t2ohlcv", "h": "", "e": "csv"},
@@ -84,7 +112,7 @@ def fetch_quote(symbol: str) -> dict:
         r.raise_for_status()
         rows = list(csv.DictReader(io.StringIO(r.text)))
         if rows and rows[0].get("Close"):
-            return {"ok": True, "symbol": s, "price": float(rows[0]["Close"]), "source": "stooq"}
+            return {"ok": True, "symbol": s, "price": float(rows[0]["Close"]), "source": "stooq","date":rows[0].get("Date")}
     except Exception:
         pass
     chart = _yahoo_chart(s)

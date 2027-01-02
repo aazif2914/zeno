@@ -40,7 +40,7 @@ test cases use temporary databases, controlled audio and service fixtures.
 | Cloud sync and plugins | Workspace → Sync or Plug-ins. Sync needs a writable folder or provider. | Local sync roundtrip, redaction, conflicts and plugin approval covered by fixtures. No external sync account was exercised. |
 | Other connections | Connections → Test connection for each service. | Home Assistant, Tuya, Spotify, Discord, Gmail and Alpaca report Needs setup. Instagram is unconfigured. No credentials were entered during the audit. |
 | Model routing | System → Model routes. Ollama or API setup determines available routes. | Fixtures cover local-first routing, automatic fallback and starting speech before a streaming response completes. The laptop’s Ollama listener did not respond to the live status probe. Wake and memory tests used local processing. |
-| Autostart and distribution | Settings → Start with Windows. Windows ZIP includes the executable and dependencies. | Registry behavior is covered by fixtures. ZIP integrity and packaged desktop are checked locally. Windows sign-in and installer upgrade remain unverified. |
+| Autostart and distribution | Settings → Start with Windows. Windows setup includes the executable and dependencies. | Registry behavior is covered by fixtures. Extraction and replacement are tested in a temporary folder. Windows sign-in and a real upgrade remain unverified. |
 
 Relevant suites include `tests.test_companion_continuity`, `tests.test_feature_contracts`,
 `tests.test_wake_stream`, `tests.test_speaker`, `tests.test_workspace_studio`,

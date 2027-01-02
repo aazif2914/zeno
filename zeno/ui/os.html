@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#040608">
   <meta name="zeno-token" content="__ZENO_TOKEN__">
-  <title>Zeno OS 1.1.1</title>
+  <title>Zeno OS 1.1.2</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/ibm-plex-mono.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,7 +21,7 @@
           <span class="os-brand-name">ZENO</span>
           <span class="os-brand-sub">COMMAND DECK</span>
         </div>
-        <span class="os-brand-tag">1.1.1</span>
+        <span class="os-brand-tag">1.1.2</span>
       </div>
 
       <div class="os-boss-card" id="os-boss-card">
@@ -51,6 +51,8 @@
         <button type="button" class="os-nav-btn" data-room="inbox">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4"/><rect x="3" y="5" width="18" height="14" rx="3"/></svg>
           <span>Inbox</span>
+          <em class="os-badge" id="watch-badge" title="App updates" hidden></em>
+          <em class="os-badge is-emerald" id="mail-badge" title="New mail" hidden></em>
           <em class="os-badge" id="nav-inbox-badge" hidden>0</em>
         </button>
         <button type="button" class="os-nav-btn" data-room="apps">
@@ -76,6 +78,10 @@
         <button type="button" class="os-nav-btn os-nav-sm" data-room="memory">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
           <span>Memory</span>
+        </button>
+        <button type="button" class="os-nav-btn os-nav-sm" data-room="extensions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 17.5h7M17.5 14v7"/></svg>
+          <span>Extensions</span>
         </button>
         <button type="button" class="os-nav-btn os-nav-sm" data-room="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
@@ -145,6 +151,8 @@
                   <span></span><span></span><span></span><span></span><span></span>
                 </div>
                 <input id="cmd-input" type="text" autocomplete="off" maxlength="2000" placeholder="Ask Zeno anything…" aria-label="Command or message for Zeno">
+                <input id="cmd-documents" type="file" multiple hidden accept=".txt,.md,.log,.csv,.json">
+                <button type="button" class="os-chip-btn" id="cmd-compare" title="Compare two local text files · 48 KB combined" aria-label="Compare two local text files">Compare</button>
                 <button type="submit" class="cmd-send" id="cmd-send" aria-label="Send">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
                 </button>
@@ -166,6 +174,17 @@
             </div>
             <button type="button" class="cmd-feed-alerts" id="cmd-alerts" data-jump-room="inbox" hidden></button>
             
+            <details id="cmd-trace" hidden>
+            <summary id="cmd-answer-source">How Zeno handled this</summary>
+              <div id="cmd-trace-info"></div>
+              <button class="os-btn os-btn-sm" id="trace-download" type="button">Save diagnostic summary</button>
+            </details>
+            <section id="cmd-private" hidden aria-label="Private app result">
+              <button class="os-chip-btn" type="button" id="cmd-dismiss">Hide result</button>
+              <button class="os-chip-btn" type="button" id="cmd-retry-checks" hidden>Retry unfinished checks</button>
+              <small>Private view &middot; clears after 2 minutes</small>
+              <div id="cmd-private-text"></div>
+            </section>
             <div class="cmd-messages-wrap">
               <div class="cmd-messages" id="cmd-messages" role="log" aria-live="polite">
                 <div class="os-empty">Type or speak to Zeno. Your conversation will appear here.</div>
@@ -175,6 +194,8 @@
             <div class="cmd-voice-bar" id="cmd-voice-bar">
               <span class="os-live-dot" id="cmd-voice-dot"></span>
               <span id="cmd-voice-target">Esc stops speech</span>
+              <button type="button" class="os-btn os-btn-sm" id="cmd-mic-power" aria-keyshortcuts="F4"
+                title="Toggle microphone input (F4). Playback stays available.">Mic · F4</button>
             </div>
           </aside>
         </div>
@@ -337,9 +358,105 @@
       <!-- ROOM 4: INBOX -->
       <section class="os-room" id="room-inbox" hidden>
         <header class="room-head">
-          <div><h1>Inbox</h1><p class="muted">Approvals waiting for your yes, due reminders, and Phone PA call logs.</p></div>
+          <div><h1>Inbox</h1><p class="muted">App updates, specialist reviews, approvals and reminders.</p></div>
           <button type="button" class="os-btn" id="inbox-refresh">Refresh</button>
         </header>
+        <details class="os-card" id="personal-actions">
+          <summary>My day and voice routines</summary>
+          <p class="muted">Ask in your own words, or choose an example to edit in Command. A routine runs up to four read-only checks when you say its name.</p>
+          <div class="os-actions">
+            <button class="os-btn os-btn-sm" type="button" data-business="What's my day looking like?">Today</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Show my reminders">Reminders</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Is there anything important waiting in my email?">Priority subjects</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="When I say morning check, show my day and check my inbox">New routine</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="List my routines">My routines</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Why isn't my mic working?">Voice help</button>
+          </div>
+        </details>
+        <details class="os-card" id="business-actions">
+          <summary>Dates, Instagram and supplier orders</summary>
+          <p class="muted">Choose a starting point, edit the example in Command, then press Enter.</p>
+          <div class="os-actions">
+            <button class="os-btn os-btn-sm" type="button" data-business="Move Atlas launch from 2030-05-10 to 2030-05-17 because supplier delay">Correct a date</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Show corrections">Date history</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Show Instagram conversations">Instagram inbox</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Purchase order Northwind | SKU-1 | 10 | 25 | USD | 2030-05-10">Draft an order</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Show purchase orders">Purchase orders</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Show supplier issues">Supplier issues</button>
+          </div>
+          <p class="muted">After placing an order yourself, confirm its number. Record receipts and supplier invoices before reconciling the order.</p>
+          <div class="os-actions">
+            <button class="os-btn os-btn-sm" type="button" data-business="Confirm purchase order 1">Confirm placement</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Receive 8 for purchase order 1 reference GR1">Record delivery</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Supplier invoice INV1 for purchase order 1 quantity 10 total USD 250">Record bill</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Reconcile purchase order 1">Reconcile</button>
+            <button class="os-btn os-btn-sm" type="button" data-business="Draft supplier follow up for purchase order 1">Preview follow-up</button>
+          </div>
+        </details>
+        <section class="os-card">
+          <div class="card-head"><h2>App monitoring</h2><span class="os-chip" id="watch-state">Checking settings</span></div>
+          <p id="watch-report" role="status" class="muted"></p>
+          <button class="os-btn os-btn-sm" id="watch-freeze" disabled type="button">Pause scheduled work and approvals</button>
+          <div id="watch-setup" hidden>
+            <p class="muted">Choose what Zeno can check every 10 minutes while the desktop scheduler runs. The first read sets a baseline. Only counts and change markers are stored.</p>
+            <div class="watch-grid" id="watch-sources"></div>
+            <p class="muted">Customer matching compares up to 10 unread Gmail senders with up to 50 processing orders on this PC. Addresses stay separate from the other service.</p>
+            <label class="watch-opt"><input type="checkbox" id="watch-agents"> Assign local reviews to Operator, Sales, Marketer and Guardian</label>
+            <label class="watch-opt"><input type="checkbox" id="watch-prepare" disabled> Automatically prepare an Inbox task for approval when a review changes</label>
+            <p class="muted">Reviews run locally. Choose a suggested action to preview it in Inbox. Changes require your approval.</p>
+            <label class="watch-opt"><input type="checkbox" id="watch-nights" checked> Mute popups from 10 PM to 8 AM</label>
+          </div>
+          <div id="watch-events" class="watch-grid"></div>
+          <div id="watch-reviews"></div>
+          <div class="os-actions">
+            <button type="button" class="os-btn-primary" id="watch-enable" disabled>Start monitoring</button>
+            <button type="button" class="os-btn" id="watch-check" hidden>Check now</button>
+            <button type="button" class="os-btn" id="watch-ack" hidden>Clear updates</button>
+            <button type="button" class="os-btn" id="watch-pause" hidden>Pause monitoring</button>
+            <button type="button" class="os-btn" data-jump-room="apps">Manage apps</button>
+          </div>
+        </section>
+        <section class="os-card" id="ops-risks-card">
+          <div class="card-head">
+            <h2>Ops risks &amp; reorders</h2>
+            <div class="ops-risks-head-acts">
+              <span class="os-chip" id="ops-risks-state">Checking…</span>
+              <button type="button" class="os-btn os-btn-sm" id="ops-risks-refresh">Refresh</button>
+            </div>
+          </div>
+          <p id="ops-risks-summary" class="muted" role="status" aria-live="polite">Checking local purchase orders and invoices…</p>
+          <div id="ops-risks-list" class="watch-grid"></div>
+          <details class="os-form">
+            <summary>Compare a supplier invoice</summary>
+            <p class="muted">Choose one structured TXT (up to 100,000 characters) or text PDF (up to 2 MiB and 10 pages). Zeno checks the totals and line items against local purchase orders. Scanned images need OCR first.</p>
+            <details><summary>Example format</summary><pre>Invoice: INV-12
+Supplier: Northwind
+PO: PO-1, PO-2
+Currency: USD
+Item: SKU-A | 2 | 5.00 | 10.00
+Item: SKU-B | 1 | 3.00 | 3.00
+Total: 13.00</pre></details>
+            <label>Invoice file<input type="file" id="invoice-source" accept=".pdf,.txt"></label>
+            <button type="button" id="invoice-compare" class="os-btn">Compare locally</button>
+            <div id="invoice-result" role="status" aria-live="polite" style="white-space:pre-wrap"></div>
+          </details>
+        </section>
+        <section class="os-card">
+          <div class="card-head"><h2>Agent activity</h2><span class="os-chip">This workspace</span></div>
+          <p class="muted">Saving a task creates a follow-up here. Close it when you finish the work. Google tasks go to your connected account.</p>
+          <div id="agent-activity" aria-live="polite"></div>
+        </section>
+        <section class="os-card">
+          <div class="card-head"><h2>Gmail alerts</h2><span class="os-chip" id="mail-state">Checking settings</span></div>
+          <p class="muted">Checks your Gmail IMAP inbox every five minutes while the desktop scheduler runs. Only counts and sync markers are saved. Pausing clears the count.</p>
+          <p id="mail-report" role="status"></p>
+          <div class="os-actions">
+            <button type="button" class="os-btn" id="mail-toggle" disabled>Enable alerts</button>
+            <button type="button" class="os-btn" id="mail-read">Check inbox</button>
+            <button type="button" class="os-btn" id="mail-nights" hidden>Mute popups 10 PM – 8 AM</button>
+            <button type="button" class="os-btn" id="mail-ack" hidden>Clear alert</button>
+          </div>
+        </section>
         <div class="os-grid-2">
           <div class="os-card">
             <div class="card-head"><h2>Approvals</h2><span class="os-count" id="inbox-appr-count">0</span></div>
@@ -368,6 +485,7 @@
             <p class="muted">Set up a service, then test its connection from this device.</p>
           </div>
           <div class="os-actions">
+            <button type="button" class="os-btn" id="apps-briefing" title="Check configured Gmail, Calendar, Tasks, WooCommerce and Instagram">Daily briefing</button>
             <button type="button" class="os-btn" id="apps-refresh">Refresh status</button>
             <button type="button" class="os-btn" id="apps-add-webhook">+ Webhook workflow</button>
           </div>
@@ -549,9 +667,11 @@
               <h2>Studio Voices &amp; Offline Engine</h2>
               <span class="os-chip" id="os-voice-engine-chip">Checking…</span>
             </div>
-            <p class="muted" style="margin-bottom:10px"><strong>Studio HD (Online)</strong> gives the richest, most natural human voice with Kokoro offline automatically as backup.</p>
+            <label><input type="checkbox" id="os-private-voice" disabled> Keep speech synthesis offline</label>
+            <p class="muted" id="os-voice-policy"></p>
+            <p class="muted" style="margin-bottom:10px"><strong>Studio HD (Online)</strong> uses Edge when available and allowed.</p>
             <div id="os-studio-grid" class="os-grid-cards" style="margin-bottom:18px"></div>
-            <p class="muted" style="margin-bottom:10px"><strong>Offline Local (Kokoro INT8)</strong> — zero internet needed:</p>
+            <p class="muted" style="margin-bottom:10px"><strong>Offline voices · Kokoro</strong> · For the Jarvis style, try George at 1.00×.</p>
             <div id="os-kokoro-grid" class="os-grid-cards"></div>
             <div class="os-voice-speed">
               <label for="os-speed-range">Speech speed: <strong id="os-speed-val">1.04×</strong></label>
@@ -571,7 +691,7 @@
                 <h2>Cloud GPUs</h2>
                 <p class="muted" style="margin-top:3px;font-size:12.5px">Keep your 8 GB laptop free of heavy models. Everyday voice &amp; chat stay fast on Free Cloud APIs; cloud GPUs power heavy workflows, War Room debates, worker bots, coding, batch vision, and async media.</p>
               </div>
-              <span class="os-chip is-muted" id="gpu-cluster-chip">Offline</span>
+              <span class="os-chip is-muted" id="gpu-cluster-chip">Unchecked</span>
             </div>
 
             <div class="gpu-mode-strip" id="zeno-mode-bar" role="group" aria-label="Zeno routing mode">
@@ -608,7 +728,7 @@
                 <div class="gpu-slot-head">
                   <div>
                     <div class="gpu-slot-kicker">GPU 1 · <code>gpu_primary</code></div>
-                    <h3>Flagship Brain <small class="muted">(Kaggle 2× T4 · 30 GB)</small></h3>
+                    <h3>Primary model <small class="muted">Kaggle or Colab</small></h3>
                   </div>
                   <span class="os-chip is-muted gpu-health-pill" id="gpu-primary-health-pill" role="status">Offline</span>
                 </div>
@@ -633,7 +753,7 @@
                   </div>
                   <div class="os-actions">
                     <button type="submit" class="os-btn-primary os-btn-sm" id="gpu-primary-connect">Connect &amp; Test</button>
-                    <button type="button" class="os-btn os-btn-sm" id="gpu-primary-health-btn">Check /health</button>
+                  <button type="button" class="os-btn os-btn-sm" id="gpu-primary-health-btn">Check now</button>
                     <button type="button" class="os-btn os-btn-sm" id="gpu-primary-disconnect">Disconnect</button>
                   </div>
                   <span class="muted gpu-status-line" id="gpu-primary-status" role="status" aria-live="polite"></span>
@@ -674,7 +794,7 @@
                   </div>
                   <div class="os-actions">
                     <button type="submit" class="os-btn-primary os-btn-sm" id="gpu-worker-connect">Connect &amp; Test</button>
-                    <button type="button" class="os-btn os-btn-sm" id="gpu-worker-health-btn">Check /health</button>
+                  <button type="button" class="os-btn os-btn-sm" id="gpu-worker-health-btn">Check now</button>
                     <button type="button" class="os-btn os-btn-sm" id="gpu-worker-disconnect">Disconnect</button>
                   </div>
                   <span class="muted gpu-status-line" id="gpu-worker-status" role="status" aria-live="polite"></span>
@@ -704,6 +824,9 @@
               <p class="muted" style="margin-bottom:10px">Start <a href="https://ollama.com/download/windows" target="_blank" rel="noopener noreferrer">Ollama for Windows</a>. Choose an installed model or download the starter model once. The download requires internet and disk space.</p>
               <button type="button" class="os-btn" id="lm-install">Download &amp; use Qwen 3.5 0.8B</button>
               <p id="lm-progress" class="muted" role="status"></p>
+              <label><input id="lm-warm" type="checkbox" disabled> Prepare Qwen in Instant mode at startup</label>
+              <p class="muted">Uses the installed 0.8B model when memory allows. Your preferred provider stays first.</p>
+              <p class="muted" id="lm-state" role="status"></p>
               <div class="os-actions"><select id="lm-model" aria-label="Installed chat models"></select>
                 <button class="os-btn-primary os-btn-sm" id="lm-save" type="button" disabled>Use model</button></div>
               <p class="muted" id="lm-note" role="status" style="margin-top:8px"></p>
@@ -758,11 +881,154 @@
       </section>
 
       <!-- ROOM 9: SETTINGS -->
+      <section class="os-room" id="room-extensions" hidden>
+        <header class="room-head">
+          <div><h1>Extensions</h1><p class="muted">Built-in tools for this workspace. Review device changes in Inbox.</p></div>
+          <div class="os-form"><label>Navigation language
+            <select id="ext-language"><option value="en">English</option><option value="ta">தமிழ்</option><option value="ml">മലയാളം</option><option value="hi">हिन्दी</option><option value="es">Español</option></select>
+          </label></div>
+        </header>
+        <div class="operation-setup">
+          <details class="os-card" id="setup-checks">
+            <summary>Setup check <small>Voice · Models · Apps</small></summary>
+            <p class="muted">Uses settings and recent checks on this computer. Open Apps to test a connection.</p>
+            <button type="button" id="setup-check-refresh" class="os-btn">Refresh</button>
+            <div id="setup-check-list" aria-live="polite"></div>
+          </details>
+          <details class="os-card" id="desk-guide">
+            <summary>Verified tasks <small>Windows · Web · Android</small></summary>
+            <p class="muted" id="desk-hint">Use the exact window title, button and new status text. Keep the window visible.</p>
+            <p class="muted" id="desk-recovery">Ask “Show buttons in Demo” to inspect a window. Add up to six Windows steps. If Zeno stops before a press, try “Resume desktop task 12 with Finish” using your task number and button name. Say “Forget desktop corrections” to clear learned buttons.</p>
+            <form id="desk-plan" class="os-form" autocomplete="off">
+              <label>Where should I work?
+                <select id="desk-surface">
+                  <option value="windows">Windows app</option>
+                  <option value="browser">Public website</option>
+                  <option value="phone">My Android phone</option>
+                </select>
+              </label>
+              <label id="desk-target"><span id="desk-caption">Window title</span><input required maxlength="120" placeholder="Dispatch demo" id="desk-window"></label>
+              <div id="desk-steps"></div>
+              <div class="ops-actions">
+                <button type="button" class="os-btn" id="desk-add">Add step</button>
+                <button type="button" class="os-btn" id="desk-remove" hidden>Remove last</button>
+                <button class="os-btn-primary">Review in Command</button>
+              </div>
+              <p class="muted">Choose a new, unique heading or status for each step. Zeno stops if it can’t verify the result. Send the draft and review in Inbox within two minutes.</p>
+            </form>
+            <button type="button" class="os-btn" id="desk-refresh">Recent results</button>
+            <output id="desk-results" aria-live="polite"></output>
+          </details>
+          <details class="os-card" id="daily-guide">
+            <summary>Daily business brief <small id="daily-state">Check schedule</small></summary>
+            <p class="muted">Compare local counts with your previous daily check. Ask “What changed in my business brief?” or “Put orders first in my business brief.”</p>
+            <form id="daily-plan">
+              <label class="daily-time">Local time <input type="time" id="daily-time" value="08:00" required></label>
+              <div id="daily-options"></div>
+              <label><input type="checkbox" id="daily-alerts">Alert my owner phone when counts rise or a check fails. At most once a day.</label>
+              <div class="ops-actions">
+                <button class="os-btn-primary" id="daily-save" disabled>Save schedule</button>
+                <button type="button" class="os-btn" id="daily-run" hidden>Check now</button>
+                <button type="button" class="os-btn" id="daily-stop" hidden>Turn off</button>
+                <button type="button" class="os-btn" id="daily-refresh">Refresh</button>
+              </div>
+              <output id="daily-output" aria-live="polite"></output>
+            </form>
+          </details>
+          <details class="os-card" id="learned-fixes">
+            <summary>Learned fixes <small id="learned-fixes-state">Inspect</small></summary>
+            <p class="muted">Verified desktop repairs saved in this workspace. Disable temporarily or forget permanently.</p>
+            <div class="ops-actions">
+              <button type="button" class="os-btn" id="learned-fixes-refresh">Refresh</button>
+              <button type="button" class="os-btn" id="learned-fixes-export">Export JSON</button>
+            </div>
+            <output id="fix-export-status" class="muted" aria-live="polite" style="overflow-wrap:anywhere"></output>
+            <output id="learned-fixes-status" class="muted" aria-live="polite"></output>
+            <div id="learned-fixes-list" class="learned-fixes-list"></div>
+          </details>
+          <details class="os-card" id="auto-policy-card">
+            <summary>Auto-approve limits <small id="auto-policy-state">Off</small></summary>
+            <p class="muted">In Inbox, enable Orders, Stock and local agent reviews with Sales active. Each check compares up to 50 processing orders with 50 out-of-stock products. Matching orders can get a local hold or a tracking draft. Holds block completion through Zeno. Undo releases the hold or removes the draft. Nothing is sent to customers or changed in your store.</p>
+            <form id="auto-policy-form" class="os-form" autocomplete="off">
+              <label class="watch-opt"><input type="checkbox" name="enabled" id="auto-policy-enabled"> Enable auto-approve within limits</label>
+              <div id="auto-policy-actions" class="watch-grid"></div>
+              <div class="os-row-2">
+                <label>Max per day (0–50)<input type="number" name="max_per_day" id="auto-policy-cap" min="0" max="50" step="1" value="5" inputmode="numeric" required></label>
+                <label>Max order value (0–500)<input type="number" name="max_order_value" id="auto-policy-value" min="0" max="500" step="0.01" value="100.00" inputmode="decimal" required></label>
+              </div>
+              <label>Currency (ISO code)<input type="text" name="currency" id="auto-policy-currency" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" value="USD" spellcheck="false" autocomplete="off" required></label>
+              <div class="ops-actions">
+                <button type="submit" class="os-btn-primary" id="auto-policy-save">Save limits</button>
+                <button type="button" class="os-btn" id="auto-policy-refresh">Refresh</button>
+              </div>
+              <output id="auto-policy-status" aria-live="polite"></output>
+            </form>
+            <div id="auto-policy-log" class="learned-fixes-list"></div>
+          </details>
+          <details class="os-card" id="diagnostics-card">
+            <summary>Diagnostics <small id="diagnostics-state">Ready</small></summary>
+            <p class="muted">Live PC memory, anonymized routing speeds, and sanitized learned-fix confidence (no prompts, keys, or approvals).</p>
+            <div class="ops-actions">
+              <button type="button" class="os-btn" id="diagnostics-refresh">Refresh</button>
+            </div>
+            <output id="diagnostics-output" class="muted" aria-live="polite"></output>
+            <div id="diagnostics-grid" class="diag-grid"></div>
+          </details>
+        </div>
+        <article class="os-card" id="ta-tools">
+          <div><h2 lang="ta">தமிழ் · Tamil speech</h2><p class="muted" id="ta-info">Offline voice and recognition. Your original English recognition settings are kept.</p>
+            <p id="ta-status" role="status"></p></div>
+          <div class="ext-controls">
+            <button type="button" id="ta-install" class="os-btn" hidden>Install Tamil · 550 MB</button>
+            <button type="button" id="ta-toggle" class="os-btn-primary" hidden>Use Tamil speech</button>
+            <button type="button" class="os-btn" id="ta-try" lang="ta">வணக்கம்</button>
+          </div>
+        </article>
+        <details class="os-card" id="routine-store">
+          <summary>Routine library · தனிப்பட்ட பணிகள்</summary>
+          <p class="muted">Install a read-only shortcut. Run it from Command or Talk. Each check uses its own app connection.</p>
+          <div class="os-grid-cards" id="routine-cards"></div>
+          <div class="os-form">
+            <label>Share or import a routine definition
+              <textarea id="routine-json" maxlength="1200" rows="2" placeholder="Paste a Zeno routine here"></textarea>
+            </label>
+            <div><button type="button" class="os-btn" id="routine-preview">Review</button>
+              <button type="button" class="os-btn-primary" id="routine-import" hidden>Install reviewed routine</button></div>
+            <output id="routine-status" aria-live="polite"></output>
+          </div>
+        </details>
+        <div id="ext-list"></div>
+      </section>
       <section class="os-room" id="room-settings" hidden>
         <header class="room-head">
           <div><h1>Settings</h1><p class="muted">Choose how Zeno addresses you and what it should keep in mind.</p></div>
         </header>
         <div class="settings-grid">
+        <div class="os-card">
+          <div class="card-head"><h2>Assistant identity</h2><span class="os-chip" id="persona-active">Loading…</span></div>
+          <form id="persona-form" class="os-form">
+            <label>Persona<select id="persona-choice" disabled>
+              <option value="zeno">Zeno · Default</option>
+              <option value="jarvis">Jarvis · British, precise and dry</option>
+            </select></label>
+            <p class="muted" id="persona-description"></p>
+            <div class="os-row-2">
+              <label>Assistant name<input id="persona-name" maxlength="32" disabled></label>
+              <label>Address me as<input id="persona-address" maxlength="32" placeholder="My preferred name" disabled></label>
+            </div>
+            <label>Reply length<select id="persona-length" disabled>
+              <option value="auto">Adapt to the task</option><option value="brief">Brief</option><option value="detailed">Detailed</option>
+            </select></label>
+            <blockquote id="persona-preview" aria-live="polite"></blockquote>
+            <div class="os-actions">
+              <button class="os-btn-primary" id="persona-save" type="submit" disabled>Save persona</button>
+              <button class="os-btn" id="persona-reset" type="button" disabled>Reset preset</button>
+              <span id="persona-status" role="status" class="muted"></span>
+            </div>
+            <p class="muted">Voice and wake word stay separate. Say “Hey Zeno” to wake either persona.</p>
+            <button type="button" class="os-btn os-btn-sm" id="persona-voices">Explore voices</button>
+          </form>
+        </div>
         <div class="os-card">
           <div class="card-head"><h2>Owner Identity</h2></div>
           <form id="os-owner-form" class="os-form">

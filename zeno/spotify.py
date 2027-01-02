@@ -57,7 +57,9 @@ def search_tracks(query: str, limit: int = 5) -> dict:
                      headers={"Authorization": f"Bearer {token}"}, timeout=30)
     if r.status_code >= 400:
         return {"ok": False, "detail": f"Spotify HTTP {r.status_code}: {r.text[:200]}"}
-    items = (((r.json() or {}).get("tracks") or {}).get("items") or [])
+    items = ((r.json() or {}).get("tracks") or {}).get("items")
+    if not isinstance(items, list):
+        return {"ok": False, "detail": "Spotify did not return track results."}
     tracks = [{"name": t.get("name"), "artist": ", ".join(a.get("name", "") for a in t.get("artists") or []),
                "uri": t.get("uri"), "preview_url": t.get("preview_url")} for t in items]
     return {"ok": True, "tracks": tracks}
@@ -94,7 +96,9 @@ def player_devices() -> dict:
                      headers={"Authorization": f"Bearer {cfg['access_token']}"}, timeout=30)
     if r.status_code >= 400:
         return {"ok": False, "detail": f"Spotify HTTP {r.status_code}: {r.text[:200]}"}
-    devices = (r.json() or {}).get("devices") or []
+    devices = (r.json() or {}).get("devices")
+    if not isinstance(devices, list):
+        return {"ok": False, "detail": "Spotify did not return player information."}
     return {"ok": True, "devices": devices}
 
 

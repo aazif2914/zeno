@@ -46,7 +46,9 @@ def supplier_list(memory) -> list[dict]:
 def order_desk(status: str = "processing", limit: int = 10) -> dict:
     orders = woo_request(f"orders?per_page={limit}&status={status}")
     items = []
-    for o in orders if isinstance(orders, list) else []:
+    if not isinstance(orders, list):
+        raise ValueError("WooCommerce did not return an order list.")
+    for o in orders:
         items.append({"id": o.get("id"), "total": o.get("total"),
                       "currency": o.get("currency"), "status": o.get("status"),
                       "date": o.get("date_created")})

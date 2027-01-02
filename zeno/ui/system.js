@@ -32,7 +32,7 @@ function paintOps(data){
     $('ops-activity').append(row);
   }
   if(!routing.activity.length)$('ops-activity').append(node('p','muted','No model requests in this session.'));
-  $('ops-ollama').textContent=ollama.installed?`${ollama.model} · Ready`:ollama.running?'Ollama is running. Install the 0.8B model.':'Start Ollama on this PC to enable offline replies.';
+  $('ops-ollama').textContent=ollama.ready?`${ollama.model} · Ready`:ollama.installed?`${ollama.model} · Installed`:ollama.running?'Ollama is running. Install the 0.8B model.':'Start Ollama on this PC to enable offline replies.';
   $('ops-install').hidden=ollama.installed;
   if(!opsSaving){
     for(const [id,key] of Object.entries(interactionControls))$(id).checked=interaction[key];

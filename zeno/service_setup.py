@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlsplit
 
 from . import broker, discord_bot, ecommerce, gmail, meta_api, phone, smarthome, spotify
+from . import google_workspace
 from .config import clear_connection_fields, instagram_account_id, load_settings, resolve_key, save_connection_fields
 
 _results: dict[str, tuple[float, dict]] = {}
@@ -15,6 +16,7 @@ _results: dict[str, tuple[float, dict]] = {}
 # Only these fields may be written through the connection form. The value
 # identifies fields that can be shown back in the local dashboard.
 FORMS = {
+    "workspace": ("google_workspace", {"token": False}),
     "discord": ("discord", {"token": False, "owner_ids": True}),
     "instagram": ("instagram", {"token": False, "ig_user_id": True}),
     "spotify": ("spotify", {"client_id": True, "client_secret": False, "access_token": False}),
@@ -26,6 +28,8 @@ FORMS = {
 
 
 def setup_fields(service: str) -> dict:
+    if service == "workspace":
+        return {"token": {"saved": google_workspace.status()["configured"]}}
     section, names = FORMS[service]
     saved = load_settings().get(section) or {}
     if service == "instagram":
@@ -65,14 +69,20 @@ def save_setup(service: str, fields: dict) -> dict:
         values[key] = value
     if not values:
         raise ValueError("Enter at least one field to save.")
-    save_connection_fields(section, values)
+    if service == "workspace":
+        google_workspace.set_token(values["token"])
+    else:
+        save_connection_fields(section, values)
     _results.pop(service, None)
     return statuses()[service]
 
 
 def clear_setup(service: str) -> dict:
     section, fields = FORMS[service]
-    clear_connection_fields(section, tuple(fields))
+    if service == "workspace":
+        google_workspace.set_token("")
+    else:
+        clear_connection_fields(section, tuple(fields))
     _results.pop(service, None)
     return statuses()[service]
 
@@ -105,6 +115,7 @@ def _tuya_entries():
 
 def statuses() -> dict:
     settings = {
+        "workspace": google_workspace.status(),
         "smart_home": smarthome.home_status(),
         "spotify": spotify.spotify_status(),
         "discord": discord_bot.discord_status(),
@@ -131,6 +142,8 @@ def statuses() -> dict:
         if (state == "Unverified" or (configured and key == "discord")) and cached and time.monotonic() - cached[0] < 300:
             state, detail = cached[1]["state"], cached[1]["detail"]
         data[key] = {"configured": configured, "state": state, "detail": detail}
+        if key == "spotify":
+            data[key]["user_token_saved"] = bool(setting.get("playback_ready"))
         if key == "discord":
             data[key]["runtime"] = setting.get("runtime", "Stopped")
     cached_phone = _results.get("android")
@@ -156,12 +169,35 @@ def _woocommerce_probe() -> dict:
     return {"ok": isinstance(ecommerce.woo_request("products?per_page=1"), list)}
 
 
+def _workspace_probe():
+    # Verify permissions separately, without requesting file names or event titles.
+    checked = []
+    denied = []
+    for name, (endpoint, _) in google_workspace._ENDPOINTS.items():
+        size = "pageSize" if name == "drive" else "maxResults"
+        try:
+            result = google_workspace._request("GET", endpoint, params={size: 1, "fields": "resultSizeEstimate" if name == "gmail" else "kind"})
+            if isinstance(result, dict) and (result.get("kind") or (name == "gmail" and "resultSizeEstimate" in result)):
+                checked.append(name)
+            else:
+                denied.append(name)
+        except Exception:
+            denied.append(name)
+    if not checked:
+        return {"ok": False, "detail": "No Google access verified."}
+    detail = "Verified " + ", ".join(checked) + "."
+    if denied:
+        detail += " Unverified " + ", ".join(denied) + "."
+    return {"ok": True, "detail": detail}
+
+
 def probe(service: str) -> dict | None:
     if service == "android":
         result = android_check()
         _results[service] = time.monotonic(), result
         return result
     probes = {
+        "workspace": _workspace_probe,
         "smart_home": smarthome.list_entities,
         "spotify": lambda: spotify.search_tracks("test", limit=1),
         "discord": discord_bot.test_discord_connection,
@@ -182,6 +218,10 @@ def probe(service: str) -> dict | None:
         checked = {"ok": False, "detail": str(error)}
     if checked.get("ok"):
         state, detail = "Connected", "Read-only check passed."
+        if service == "workspace":
+            detail = checked["detail"]
+        if service == "gmail":
+            detail = "Inbox read verified. Ask 'check my inbox'. Manage alerts in Inbox."
         if service == "discord":
             where = discord_bot.discord_status()
             detail = "Discord accepted the bot token. The bot has not been started by this test."

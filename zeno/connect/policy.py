@@ -35,7 +35,6 @@ COMMANDS: dict[str, tuple[str, bool, tuple[str, ...]]] = {
     "ring_phone": ("control", True, ()),
     "media_control": ("control", True, ("action",)),
     "capture_screen": ("dangerous", True, ()),
-    "take_photo": ("dangerous", True, ()),
 }
 
 

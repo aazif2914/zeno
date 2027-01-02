@@ -44,7 +44,9 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
         payload = {"model": model, "messages": [{"role": "system", "content": system}] + messages,
                    "stream": True}
 
+    reported_model = None
     def generate():
+        nonlocal reported_model
         with http_session().post(url, headers=headers, params=params, json=payload, stream=True,
                            allow_redirects=False, timeout=(10, request_timeout(180)) if provider.startswith("gpu_") else request_timeout(90, 15)) as response:
             if provider.startswith("gpu_") and (response.status_code == 404 or response.status_code >= 500):
@@ -59,6 +61,8 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
                 if not raw or raw == b"[DONE]":
                     continue
                 data = json.loads(raw)
+                if provider.startswith("gpu_") and isinstance(data.get("model"), str) and data["model"].strip():
+                    reported_model = data["model"].strip()
                 if data.get("error"):
                     kind = (data.get("error") or {}).get("type", "")
                     raise ProviderError("rate_limit" if "rate_limit" in kind else "unavailable",
@@ -87,4 +91,7 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
                 from .direct import gpu_failure
                 gpu_failure(provider)
             raise
-    return collect_reply(guarded(), model, f"direct-{provider}")
+    result = collect_reply(guarded(), model, f"direct-{provider}")
+    if reported_model:
+        result["model"] = reported_model
+    return result

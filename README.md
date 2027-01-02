@@ -2,11 +2,26 @@
 
 # ZENO
 
+[![Download Zeno for Windows x64](https://img.shields.io/badge/Download_Zeno_for_Windows_x64-Setup.exe-16a478?style=for-the-badge&logo=windows)](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe)
+
+**[Download the Windows installer · ZenoSetup-x64.exe](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe)**
+
+Close Zeno if it is running. Open the EXE, choose **Install** or **Update**, then **Finish**. Setup adds a Start menu shortcut. Python and Git are optional for Windows users.
+
+> **Already downloaded a ZIP?** GitHub's **Code → Download ZIP** and **Source code** archives contain developer files. Use the Windows installer above to run Zeno. This build is unsigned, so Windows may display a publisher warning. [Release notes and SHA-256 checksum](https://github.com/aazif2914/zeno/releases/latest)
+
+[Setup guide](docs/ZENO-PERSONAL-ASSISTANT.md) · [Android Standard](https://github.com/aazif2914/zeno/releases/download/v1.1.1/Zeno-Connect-Standard.apk) · [Android Power](https://github.com/aazif2914/zeno/releases/download/v1.1.1/Zeno-Connect.apk)
+
 ![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
 A local-first desktop AI companion for voice and text conversation, personal memory, laptop control, and everyday work. Original codebase, written from scratch (see `PROVENANCE.md`).
 
-[Download Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/download/v1.1.1/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/download/v1.1.1/Zeno-Windows-x64.zip) · [Android Standard APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect-Standard.apk) · [Android Power APK](https://github.com/aazif2914/zeno/releases/download/v1.1.0/Zeno-Connect.apk) · [All Releases](https://github.com/aazif2914/zeno/releases/tag/v1.1.1)
+### What's new in v1.1.2
+
+- Windows setup shows progress and lets you choose a desktop shortcut and launch after installation.
+- Power mode checks saved GPU connections while AI Keys is open. **Check now** refreshes the model name. If your notebook tunnel changes, pair again.
+- The reply details show which model answered and when Zeno used a fallback.
+- [Connected apps](docs/ZENO-CONNECTED-APPS.md), [personal assistant](docs/ZENO-PERSONAL-ASSISTANT.md) and [local evaluation](docs/LOCAL_COMPARISON.md) describe the expanded tools and their testing limits.
 
 ### What's new in v1.1.1
 
@@ -31,7 +46,7 @@ A local-first desktop AI companion for voice and text conversation, personal mem
 - **School, Shop & Founder Workspaces** — CRM follow-up pipeline, offline unit-profit & ad-budget calculators, trade journal & position sizing, WooCommerce store snapshot, and school circulars, lesson plans & local attendance tallying.
 - **Windows mini sphere** — appears when the desktop window loses focus or minimizes. Hover to expand live status, drag to move, click to return, or right-click for quick actions (`See screen now`, `Stop speaking`, `Private voice`).
 
-See the [v1.1.1 release page](https://github.com/aazif2914/zeno/releases/tag/v1.1.1) for SHA-256 checksums, Windows signing status, and verification results.
+See the [latest release](https://github.com/aazif2914/zeno/releases/latest) for the SHA-256 checksum and Windows signing status.
 
 ### Hands-free voice
 
@@ -48,7 +63,7 @@ Zeno keeps the initial fingerprint and up to two matching additions in `data/spe
 **Test Hey Zeno** checks recognition and voice match without executing commands. **Forget my voice**
 removes it. A match can interrupt without saying the wake phrase. Voice matching
 is approximate and never grants permissions. Manual Talk bypasses the filter.
-The model downloads require internet access. No enrolled voice ships in the ZIP.
+The model downloads require internet access. No enrolled voice ships in the installer.
 
 One-line launch (deps auto-install on first run; first setup also
 auto-installs the OpenCode CLI + voice of your choice):

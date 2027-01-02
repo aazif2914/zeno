@@ -6,6 +6,7 @@ answers can cite it and the grounding verifier can check against it.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import os
 import re
@@ -20,6 +21,35 @@ from .config import DATA_DIR, ROOT
 from .conversation import private_input, redact_command, redact_reply
 from .persona import companion_detail, profile_fact_value
 
+
+def _process_alive(pid: int) -> bool:
+    """Treat permission failures as live until the bounded tool lease expires."""
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE, no write access
+        if not handle:
+            return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER for absent PID
+        try:
+            return kernel.WaitForSingleObject(handle, 0) != 0
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)  # POSIX existence check only
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError):
+        return True
+    return True
+
 _PROFILE_SOURCE = "companion profile"
 _VISIBLE_FACT = (
     "NOT (topic='user-profile' AND source GLOB 'chat #[0-9]*' "
@@ -27,6 +57,37 @@ _VISIBLE_FACT = (
 )
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS supplier_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, supplier TEXT NOT NULL,
+    sku TEXT NOT NULL, qty TEXT NOT NULL, unit_cost TEXT NOT NULL, currency TEXT NOT NULL,
+    due TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS supplier_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES supplier_orders(id),
+    vendor TEXT NOT NULL, kind TEXT NOT NULL, reference TEXT NOT NULL,
+    qty TEXT NOT NULL, total TEXT NOT NULL, approval_id INTEGER NOT NULL UNIQUE,
+    created_at REAL NOT NULL, UNIQUE(vendor,kind,reference)
+);
+CREATE TABLE IF NOT EXISTS operator_state (
+    id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS operation_checks (
+    operation TEXT PRIMARY KEY, checked INTEGER NOT NULL, succeeded INTEGER,
+    status TEXT NOT NULL, elapsed INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS business_brief (
+    id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL, state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_watch (
+    id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL, state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mailbox_watch (
+    id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL, state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_requests (
+    request_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_request_age ON chat_requests(created_at);
 CREATE TABLE IF NOT EXISTS workspace_items (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -104,11 +165,55 @@ CREATE TABLE IF NOT EXISTS approvals (
     created_at REAL NOT NULL,
     decided_at REAL
 );
+CREATE TABLE IF NOT EXISTS desktop_progress (
+    approval_id INTEGER PRIMARY KEY, step INTEGER NOT NULL, state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS desktop_lessons (
+    workspace TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL,
+    button TEXT NOT NULL,
+    PRIMARY KEY (workspace, scope)
+);
+CREATE TABLE IF NOT EXISTS procedure_epochs (workspace TEXT PRIMARY KEY, generation TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_identity (
+    workspace TEXT PRIMARY KEY, revision INTEGER NOT NULL, settings TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tool_owners (
+    approval_id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, session TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS personal_tools (
+    workspace TEXT NOT NULL, name TEXT NOT NULL, spec TEXT NOT NULL,
+    PRIMARY KEY (workspace,name)
+);
+CREATE TABLE IF NOT EXISTS desktop_procedures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT UNIQUE NOT NULL,
+    workspace TEXT NOT NULL, app_version TEXT NOT NULL, revision TEXT NOT NULL,
+    enabled INTEGER NOT NULL, prior_label TEXT NOT NULL, failed_button TEXT NOT NULL,
+    steps TEXT NOT NULL, report TEXT NOT NULL, last_approval INTEGER NOT NULL,
+    verified_at REAL NOT NULL, successes INTEGER NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    task_type TEXT NOT NULL DEFAULT 'windows.buttons'
+);
 CREATE TABLE IF NOT EXISTS approval_results (
     approval_id INTEGER PRIMARY KEY,
     status TEXT NOT NULL,
     output TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sheet_writes (
+    approval_id INTEGER PRIMARY KEY, target TEXT NOT NULL, expected TEXT NOT NULL,
+    staged_name TEXT NOT NULL, staged_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_assignments (
+    approval_id INTEGER PRIMARY KEY,
+    case_key TEXT NOT NULL,
+    role TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    expires INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    artifact TEXT,
+    closed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS assignment_case ON agent_assignments(case_key,approval_id);
 CREATE TABLE IF NOT EXISTS phone_approval_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     approval_id INTEGER NOT NULL,
@@ -141,6 +246,9 @@ CREATE TABLE IF NOT EXISTS objectives (
     report TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS objective_plans (
+    objective_id INTEGER PRIMARY KEY, payloads TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS objective_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,9 +331,9 @@ def _carry_over_database(destination: Path) -> None:
     for candidate in (DATA_DIR / "zeno.db", DATA_DIR / "aurelius.db"):
         if candidate == destination or not candidate.is_file():
             continue
-        with sqlite3.connect(candidate.resolve().as_uri() + "?mode=ro", uri=True) as source:
-            with sqlite3.connect(destination) as target:
-                source.backup(target)
+        with closing(sqlite3.connect(candidate.resolve().as_uri() + "?mode=ro", uri=True)) as source, \
+                closing(sqlite3.connect(destination)) as target:
+            source.backup(target)
         return
 
 
@@ -242,6 +350,13 @@ class Memory:
         # check_same_thread=False + RLock (below) lets the threaded dashboard
         # share this connection safely; every public method is serialized.
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        try:
+            self._initialize()
+        except BaseException:
+            self.conn.close()
+            raise
+
+    def _initialize(self):
         self.conn.row_factory = sqlite3.Row
         if str(self.db_path) != ":memory:":
             self.conn.execute("PRAGMA journal_mode=WAL")
@@ -294,12 +409,35 @@ class Memory:
             except sqlite3.OperationalError:
                 if "owner_pid" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(objectives)")}:
                     raise
+        if "task_type" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(desktop_procedures)")}:
+            try:
+                self.conn.execute("ALTER TABLE desktop_procedures ADD COLUMN task_type TEXT NOT NULL DEFAULT 'windows.buttons'")
+            except sqlite3.OperationalError:
+                if "task_type" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(desktop_procedures)")}:
+                    raise
+        if "workspace" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(desktop_lessons)")}:
+            with self.conn:
+                self.conn.execute("BEGIN IMMEDIATE")
+                if "workspace" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(desktop_lessons)")}:
+                    self.conn.execute(
+                        "CREATE TABLE desktop_lessons_new ("
+                        "workspace TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL, button TEXT NOT NULL, "
+                        "PRIMARY KEY (workspace, scope))"
+                    )
+                    self.conn.execute(
+                        "INSERT INTO desktop_lessons_new(workspace, scope, button) "
+                        "SELECT '', scope, button FROM desktop_lessons"
+                    )
+                    self.conn.execute("DROP TABLE desktop_lessons")
+                    self.conn.execute("ALTER TABLE desktop_lessons_new RENAME TO desktop_lessons")
         self._redact_legacy_commands()
         self.conn.create_function("companion_topic", 1, _companion_topic)
         self.conn.execute("INSERT OR IGNORE INTO companion_profile_state SELECT topic FROM facts WHERE source=?",
                           (_PROFILE_SOURCE,))
         self.conn.commit()
         self._lock = threading.RLock()
+        self._session = uuid.uuid4().hex
+        self._recover_tools()
         for _name, _attr in type(self).__dict__.items():
             if _name.startswith("_") or _name == "close" or not callable(_attr):
                 continue
@@ -353,6 +491,27 @@ class Memory:
                 (tool, now, interval),
             )
         return bool(used.rowcount)
+
+    def assistant_identity(self):
+        from .assistant_identity import defaults
+        import json
+        row = self.conn.execute("SELECT revision, settings FROM assistant_identity WHERE workspace=?",
+                                (self.workspace_slug,)).fetchone()
+        if not row:
+            return defaults()
+        return dict(json.loads(row[1]), revision=row[0])
+
+    def save_assistant_identity(self, body):
+        from .assistant_identity import validate
+        import json
+        revision, settings = validate(body)
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            if self.assistant_identity()["revision"] != revision:
+                raise ValueError("Settings changed. Reopen Settings before saving.")
+            self.conn.execute("INSERT OR REPLACE INTO assistant_identity VALUES(?,?,?)",
+                              (self.workspace_slug, revision + 1, json.dumps(settings)))
+        return dict(settings, revision=revision + 1)
 
     def workspace_items(self, kind: str) -> list[dict]:
         return [dict(row) for row in self.conn.execute(
@@ -577,6 +736,93 @@ class Memory:
 
     def fact_count(self) -> int:
         return int(self.conn.execute(f"SELECT COUNT(*) FROM facts WHERE {_VISIBLE_FACT}").fetchone()[0])
+
+    def business_brief(self):
+        import json
+        row = self.conn.execute("SELECT revision,state FROM business_brief WHERE id=1").fetchone()
+        return (row[0], json.loads(row[1])) if row else (0, {})
+
+    def _save_cas(self, table: str, revision: int, state, *, require_unpaused: bool = False,
+                  return_status: bool = False):
+        import json
+        with self.conn:
+            if require_unpaused:
+                self.conn.execute("BEGIN IMMEDIATE")
+                if self.automation_paused():
+                    return "paused" if return_status else False
+            if not revision:
+                changed = self.conn.execute(
+                    f"INSERT OR IGNORE INTO {table} VALUES(1,1,?)", (json.dumps(state),)
+                )
+            else:
+                changed = self.conn.execute(
+                    f"UPDATE {table} SET revision=revision+1,state=? WHERE id=1 AND revision=?",
+                    (json.dumps(state), revision),
+                )
+            ok = changed.rowcount == 1
+            return ("saved" if ok else "conflict") if return_status else ok
+
+    def save_business_brief(self, revision, state, *, require_unpaused: bool = False,
+                            return_status: bool = False):
+        return self._save_cas("business_brief", revision, state,
+                              require_unpaused=require_unpaused, return_status=return_status)
+
+    def app_watch(self):
+        import json
+        row = self.conn.execute("SELECT revision,state FROM app_watch WHERE id=1").fetchone()
+        return (row[0], json.loads(row[1])) if row else (0, {})
+
+    def operation_check(self, operation, status, elapsed):
+        # Record only application-owned route names. Never persist turn text or provider errors.
+        if not re.fullmatch(r"[a-z_]{1,32}\.[a-z_]{1,40}", operation):
+            return None
+        if status not in {"done","failed","partial","waiting_approval","clarify","denied","queued"}:
+            return None
+        now = int(time.time())
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO operation_checks VALUES(?,?,?,?,?) ON CONFLICT(operation) DO UPDATE SET "
+                "checked=excluded.checked,succeeded=coalesce(excluded.succeeded,succeeded),"
+                "status=excluded.status,elapsed=excluded.elapsed",
+                (operation,now,now if status=="done" else None,status,elapsed))
+        return self.conn.execute("SELECT succeeded FROM operation_checks WHERE operation=?", (operation,)).fetchone()[0]
+
+    def automation_paused(self):
+        row = self.conn.execute("SELECT paused FROM operator_state WHERE id=1").fetchone()
+        return bool(row and row[0])
+
+    def pause_automation(self, paused):
+        if type(paused) is not bool:
+            raise ValueError("Choose pause or resume.")
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO operator_state VALUES(1,?)",(int(paused),))
+        self.audit("owner","automation_pause" if paused else "automation_resume","Workspace schedule")
+
+    def save_app_watch(self, revision, state, *, require_unpaused: bool = False,
+                       return_status: bool = False):
+        """Compare and swap the per-workspace schedule, cursors and local review queue."""
+        return self._save_cas("app_watch", revision, state,
+                              require_unpaused=require_unpaused, return_status=return_status)
+
+    def mail_watch(self):
+        import json
+        row = self.conn.execute("SELECT revision,state FROM mailbox_watch WHERE id=1").fetchone()
+        return (row[0], json.loads(row[1])) if row else (0, {})
+
+    def save_mail_watch(self, revision, state, *, require_unpaused: bool = False,
+                        return_status: bool = False):
+        """Persist counts and cursor together. Reject stale checks after pause or reconnect."""
+        return self._save_cas("mailbox_watch", revision, state,
+                              require_unpaused=require_unpaused, return_status=return_status)
+
+    def claim_chat_request(self, request_id: str) -> bool:
+        """One dispatch per client request for 24h, including after a crash."""
+        now = int(time.time())
+        with self._lock, self.conn:
+            self.conn.execute("DELETE FROM chat_requests WHERE created_at < ?", (now - 86400,))
+            return self.conn.execute(
+                "INSERT OR IGNORE INTO chat_requests VALUES (?, ?)", (request_id, now)
+            ).rowcount == 1
 
     def save_turn(self, text: str, reply: str, channel: str, *, thread_id: int = 0,
                   status: str = "", approval_id: int = 0, attachment_names: tuple[str, ...] = ()) -> int:
@@ -833,6 +1079,39 @@ class Memory:
     def request_action(self, kind: str, detail: str, payload: str = "{}") -> tuple[bool, int]:
         """Return (executed_now, approval_id). Small kinds execute now."""
         detail = redact_command(detail)
+        if kind in ("tool_draft","tool_install","tool_forget","skill_run","agent_tool", "invoice_import", "google_workspace_draft", "supplier_record", "supplier_followup", "desktop_sequence", "navigation_task", "invoice_sheet"):
+            import json
+            data = json.loads(payload)
+            payload = json.dumps(data, sort_keys=True)
+            with self.conn:
+                self.conn.execute("BEGIN IMMEDIATE")
+                # Keep the first worker as owner. Identical proposals in the same
+                # specialist scope subscribe to that receipt without changing it.
+                for row in self.conn.execute(
+                    "SELECT id,payload FROM approvals WHERE kind=? AND status='pending' ORDER BY id",
+                    (kind,),
+                ):
+                    if row["payload"] == payload:
+                        return False, row["id"]
+                    if kind in ("desktop_sequence", "navigation_task", "invoice_sheet"):
+                        prior = json.loads(row["payload"])
+                        if (prior.pop("expires", 0) > time.time()
+                                and prior == {k:v for k,v in data.items() if k != "expires"}):
+                            return False, row["id"]
+                    if kind == "agent_tool":
+                        try:
+                            prior = json.loads(row["payload"])
+                        except ValueError:
+                            continue
+                        if isinstance(prior, dict):
+                            prior.pop("bot_id", None)
+                            if prior == {k: v for k, v in data.items() if k != "bot_id"}:
+                                return False, row["id"]
+                aid = self.conn.execute(
+                    "INSERT INTO approvals(kind,detail,payload,created_at) VALUES(?,?,?,?)",
+                    (kind,detail,payload,time.time())).lastrowid
+            self.audit("zeno","action:"+kind,f"approval #{aid}")
+            return False,aid
         self.audit("zeno", f"action:{kind}", detail)
         if kind not in self.SMALL_KINDS:
             cur = self.conn.execute(
@@ -842,27 +1121,297 @@ class Memory:
             return False, int(cur.lastrowid)
         return True, 0
 
+    def _recover_tools(self, *, closing=False):
+        # Import outside the SQLite write transaction to avoid lock-order inversion.
+        from . import report_export
+        # Do not retry an interrupted agent. It may already have produced a file.
+        rows = self.conn.execute(
+            "SELECT a.id, a.status, t.pid, t.session, a.decided_at, a.kind FROM approvals a "
+            "LEFT JOIN tool_owners t ON t.approval_id=a.id "
+            "WHERE (a.kind IN ('tool_draft','tool_install','tool_forget','skill_run') "
+            "OR (a.kind='desktop_sequence' AND t.pid IS NOT NULL)) "
+            "AND a.status IN ('executing','approved')").fetchall()
+        for aid,state,pid,session,started,kind in rows:
+            if closing:
+                if session != self._session:
+                    continue
+            elif pid and time.time() - (started or 0) < 180:
+                if _process_alive(pid):
+                    continue
+            status = "partial" if kind == "desktop_sequence" and state == "executing" else "failed"
+            with self.conn:
+                updated = self.conn.execute(
+                    "UPDATE approvals SET status=? WHERE id=? AND status=?", (status,aid,state))
+                if updated.rowcount:
+                    message = "Interrupted before completion was recorded. Check installed tools and skill drafts before retrying."
+                    if kind == "desktop_sequence":
+                        message = self._desktop_interruption(aid, report_export=report_export)
+                    self.conn.execute("INSERT OR REPLACE INTO approval_results VALUES (?, ?, ?)",
+                                      (aid,status,redact_reply("",message)))
+                    self.conn.execute("DELETE FROM tool_owners WHERE approval_id=?", (aid,))
+
+    def _desktop_interruption(self, aid, *, export_only=False, report_export=None):
+        """Only a durable pre-press boundary permits a fresh suffix review."""
+        import json
+        row = self.conn.execute(
+            "SELECT p.step,p.state,a.payload FROM approvals a "
+            "LEFT JOIN desktop_progress p ON p.approval_id=a.id WHERE a.id=?", (aid,)).fetchone()
+        stop = "Interrupted desktop task. Check the window before retrying." if export_only \
+            else "Interrupted desktop task. Check the window before starting another task."
+        if not row:
+            return stop
+        index, state, payload = row
+        try:
+            plan = json.loads(payload)
+            if not isinstance(plan, dict):
+                return stop
+            if isinstance(plan.get("export"), dict):
+                if report_export is None:
+                    from . import report_export
+                steps = plan.get("steps")
+                if state in ("uncertain", None):
+                    reason = "Process stopped before verification finished."
+                elif isinstance(steps, list) and isinstance(index, int) and 0 <= index < len(steps):
+                    reason = f"Stopped at step {index + 1}/{len(steps)} before final report verification."
+                else:
+                    reason = "Interrupted before final report verification."
+                return report_export.interruption_receipt(plan, 0 if index is None else index, reason=reason)
+            if export_only:
+                return stop
+            if index is None:
+                return stop
+            steps = plan["steps"]
+            if not isinstance(steps,list) or not 0 <= index <= len(steps):
+                return stop
+            last = f" Last verified: “{steps[index-1][1]}”." if index else ""
+        except Exception:
+            return stop
+        progress = f"Interrupted after {index}/{len(steps)} verified steps.{last}"
+        if (state in ("blocked","unavailable","verified") and index < len(steps)
+                and not plan.get("procedure") and "export" not in plan):
+            if state == "verified":
+                self.conn.execute("UPDATE desktop_progress SET state='blocked' WHERE approval_id=?", (aid,))
+            return progress + f" Review the remaining steps with “resume desktop task {aid}”."
+        return progress + " Check the result manually. I won't repeat an uncertain action."
+
+    def recover_desktop_tasks(self):
+        """Expire stale requests. A lost press receipt can never authorize a replay."""
+        from . import report_export
+        cutoff = time.time()
+        with self.conn:
+            rows = self.conn.execute(
+                "SELECT id,status FROM approvals WHERE kind IN ('desktop_sequence','navigation_task') AND "
+                "((status='pending' AND created_at<=?) OR "
+                "(status IN ('approved','executing') AND created_at<=?))",
+                (cutoff-120, cutoff-240)).fetchall()
+            for aid, old in rows:
+                status = "partial" if old == "executing" else "failed"
+                changed = self.conn.execute(
+                    "UPDATE approvals SET status=?, decided_at=coalesce(decided_at,?) WHERE id=? AND status=?",
+                    (status, cutoff, aid, old))
+                if changed.rowcount:
+                    output = (
+                        self._desktop_interruption(aid, export_only=True, report_export=report_export)
+                        if old == "executing"
+                        else "Desktop approval expired. Start a new review."
+                    )
+                    self.conn.execute("INSERT OR IGNORE INTO approval_results VALUES (?,?,?)",
+                                      (aid, status, redact_reply("", output)))
+
+    def desktop_checkpoint(self, aid, index, state):
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO desktop_progress VALUES (?,?,?)",
+                              (aid,index,state))
+
+    def desktop_resume(self, aid, claim=False, *, unavailable=False):
+        with self.conn:
+            if claim:
+                self.conn.execute("BEGIN IMMEDIATE")
+            row = self.conn.execute(
+                "SELECT p.step,a.payload FROM desktop_progress p JOIN approvals a ON a.id=p.approval_id "
+                "WHERE a.id=? AND a.kind='desktop_sequence' AND a.status IN ('partial','failed') "
+                "AND (p.state='unavailable' OR (p.state='blocked' AND ?=0))", (aid, int(unavailable))).fetchone()
+            if row:
+                import json
+                if "export" in json.loads(row[1]):
+                    return None
+            if row and claim:
+                self.conn.execute("UPDATE desktop_progress SET state='claimed' WHERE approval_id=?", (aid,))
+            return tuple(row) if row else None
+
+    def desktop_lesson(self, scope, button=None):
+        from .procedures import workspace
+        ws = workspace(self)
+        with self.conn:
+            if button:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO desktop_lessons(workspace, scope, button) VALUES (?,?,?)",
+                    (ws, scope, button),
+                )
+            row = self.conn.execute(
+                "SELECT button FROM desktop_lessons WHERE workspace=? AND scope=?", (ws, scope)
+            ).fetchone()
+            return row[0] if row else None
+
+    def forget_desktop_lessons(self):
+        from .procedures import workspace, invalidate_pending
+        ws = workspace(self)
+        with self._lock, self.conn:
+            self.conn.execute("DELETE FROM desktop_lessons WHERE workspace=? OR workspace=''", (ws,))
+            self.conn.execute("DELETE FROM desktop_procedures WHERE workspace=?", (ws,))
+            invalidate_pending(self)
+
+    def desktop_receipts(self):
+        self.recover_desktop_tasks()
+        rows = self.conn.execute(
+            "SELECT a.id,a.status,r.output FROM approvals a "
+            "LEFT JOIN approval_results r ON a.id=r.approval_id "
+            "WHERE a.kind IN ('desktop_sequence','navigation_task') ORDER BY a.id DESC LIMIT 5")
+        return [dict(row) for row in rows]
+
     def pending_approvals(self) -> list[dict]:
+        self._recover_tools()
+        self.recover_desktop_tasks()
+        if self.conn.execute("SELECT 1 FROM agent_assignments j JOIN approvals a ON a.id=j.approval_id "
+                             "WHERE a.status='pending' AND j.expires<=? LIMIT 1",(time.time(),)).fetchone():
+            self.retire_assignments()
         rows = self.conn.execute(
             "SELECT * FROM approvals WHERE status='pending' ORDER BY id").fetchall()
         return [dict(r) for r in rows]
+
+    def retire_assignments(self, revision=None, current=None):
+        """Cancel only still-pending assignments. Never replay interrupted writes."""
+        import json
+        retired = []
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            if revision is not None and self.app_watch()[0] != revision:
+                return
+            rows = self.conn.execute(
+                "SELECT a.id,a.payload,j.role,j.expires FROM approvals a JOIN agent_assignments j "
+                "ON a.id=j.approval_id WHERE a.status='pending'").fetchall()
+            for row in rows:
+                expired = time.time() >= row["expires"]
+                if not expired:
+                    if current is None:
+                        continue
+                    try:
+                        if json.loads(row["payload"])["snapshot"] == current.get(row["role"]):
+                            continue
+                    except (ValueError,KeyError,TypeError):
+                        pass
+                status = "expired" if expired else "superseded"
+                self.conn.execute("UPDATE approvals SET status=?,decided_at=? WHERE id=?",
+                                  (status,time.time(),row["id"]))
+                retired.append((row["id"],status))
+        for aid,status in retired:
+            self.finish_approval(aid,status,f"Request {status}. No action taken.")
+
+    def last_assignment(self, case):
+        return self.conn.execute(
+            "SELECT a.id,a.status,j.expires FROM agent_assignments j JOIN approvals a "
+            "ON a.id=j.approval_id WHERE case_key=? ORDER BY a.id DESC LIMIT 1", (case,)
+        ).fetchone()
+
+    def request_assignment(
+        self, revision, case, role, operation, preview, payload, expires, automatic=False,
+        *, require_unpaused: bool = False,
+    ):
+        """Atomic across dashboard, voice, worker and multiple app instances."""
+        import json
+        from .app_watch import WatchError, _digest
+
+        raw = json.dumps(payload, sort_keys=True)
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            if require_unpaused and self.automation_paused():
+                raise WatchError("Resume automation in Inbox first.")
+            if self.app_watch()[0] != revision:
+                raise WatchError("The review changed. Refresh Inbox before requesting an action.")
+            last = self.last_assignment(case)
+            if last:
+                if automatic:
+                    return last["id"], last["status"]
+                if last["status"] == "pending" and last["expires"] <= time.time():
+                    self.conn.execute("UPDATE approvals SET status='expired' WHERE id=?", (last["id"],))
+                elif last["status"] not in ("failed","denied","expired","superseded"):
+                    return last["id"], last["status"]
+            cur = self.conn.execute(
+                "INSERT INTO approvals(kind,detail,payload,created_at) VALUES('agent_assignment',?,?,?)",
+                (preview,raw,time.time()))
+            aid = cur.lastrowid
+            self.conn.execute(
+                "INSERT INTO agent_assignments(approval_id,case_key,role,operation,expires,fingerprint) "
+                "VALUES(?,?,?,?,?,?)", (aid,case,role,operation,expires,_digest([preview,raw])))
+        self.audit(role, "assignment_requested", f"{operation} approval #{aid}")
+        return aid, "pending"
+
+    def assignment(self, aid):
+        row = self.conn.execute("SELECT * FROM agent_assignments WHERE approval_id=?", (aid,)).fetchone()
+        return dict(row) if row else None
+
+    def record_assignment(self, aid, text):
+        with self.conn:
+            cur = self.conn.execute(
+                "UPDATE agent_assignments SET artifact=? WHERE approval_id=? AND artifact IS NULL "
+                "AND EXISTS(SELECT 1 FROM approvals WHERE id=? AND status='executing')", (text,aid,aid))
+            return cur.rowcount == 1
+
+    def close_assignment(self, aid):
+        with self.conn:
+            cur = self.conn.execute(
+                "UPDATE agent_assignments SET closed_at=? WHERE approval_id=? AND artifact IS NOT NULL "
+                "AND operation='task' AND closed_at IS NULL", (int(time.time()),aid))
+            return cur.rowcount == 1
+
+    def assignment_history(self):
+        import json
+        rows = self.conn.execute(
+            "SELECT j.approval_id,j.role,j.operation,j.artifact,j.closed_at,a.status,a.created_at,r.output "
+            "FROM agent_assignments j JOIN approvals a ON a.id=j.approval_id "
+            "LEFT JOIN approval_results r ON r.approval_id=a.id "
+            "WHERE j.approval_id IN (SELECT approval_id FROM agent_assignments ORDER BY approval_id DESC LIMIT 20) "
+            "OR (j.operation='task' AND j.artifact IS NOT NULL AND j.closed_at IS NULL) "
+            "ORDER BY j.approval_id DESC").fetchall()
+        history = [dict(row) for row in rows]
+        # Keep prompts and private tool arguments out of monitoring responses.
+        for row in self.conn.execute(
+            "SELECT id,status,created_at,payload FROM approvals WHERE kind='agent_tool' ORDER BY id DESC LIMIT 20"
+        ).fetchall():
+            try:
+                data = json.loads(row["payload"])
+                role, tool = data["agent_id"],data["name"]
+                if not all(isinstance(v,str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}",v) for v in (role,tool)):
+                    continue
+            except (ValueError,KeyError,TypeError):
+                continue
+            history.append(dict(approval_id=row["id"],role=role,operation="tool",tool=tool,
+                status=row["status"],created_at=row["created_at"],closed_at=None,artifact=None,output=""))
+        return sorted(history,key=lambda r:r["approval_id"],reverse=True)
 
     def decide(self, approval_id: int, approve: bool, *, expected: dict | None = None,
                phone_call_id: int | None = None) -> bool:
         now = time.time()
         query = "UPDATE approvals SET status=?, decided_at=? WHERE id=? AND status='pending'"
         params = ("approved" if approve else "denied", now, approval_id)
+        if approve:
+            query += " AND NOT EXISTS(SELECT 1 FROM operator_state WHERE paused=1)"
         if expected is not None:
             query += " AND kind=? AND detail=? AND payload=? AND created_at=?"
             params += tuple(expected[key] for key in ("kind", "detail", "payload", "created_at"))
         if phone_call_id is not None:
             if not approve or expected is None:
                 return False
-            query += (" AND EXISTS (SELECT 1 FROM phone_approval_calls "
+            query += (" AND kind NOT IN ('tool_draft','tool_install','tool_forget','skill_run','navigation_task','invoice_sheet','desktop_sequence') AND EXISTS (SELECT 1 FROM phone_approval_calls "
                       "WHERE id=? AND approval_id=? AND stage='queued')")
             params += (phone_call_id, approval_id)
         cur = self.conn.execute(
             query, params)
+        if cur.rowcount and approve:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO tool_owners SELECT id,?,? FROM approvals WHERE id=? "
+                "AND kind IN ('tool_draft','tool_install','tool_forget','skill_run','desktop_sequence')",
+                (os.getpid(), self._session, approval_id))
         if cur.rowcount and phone_call_id is not None:
             self.conn.execute("UPDATE phone_approval_calls SET stage='received', received_at=? WHERE id=?",
                               (now, phone_call_id))
@@ -903,13 +1452,18 @@ class Memory:
         """Replace a still-pending approval's payload (e.g. to bind a
         confirmation token after the row id exists)."""
         cur = self.conn.execute(
-            "UPDATE approvals SET payload=? WHERE id=? AND status='pending'",
+            "UPDATE approvals SET payload=? WHERE id=? AND status='pending' "
+            "AND kind NOT IN ('tool_draft','tool_install','tool_forget','skill_run','agent_tool','invoice_import','google_workspace_draft','app_change','date_correction','instagram_reply','supplier_record','supplier_followup','google_event','invoice_sheet','desktop_sequence')",
             (payload, approval_id))
         self.conn.commit()
         return cur.rowcount > 0
 
     def get_approval(self, approval_id: int) -> dict | None:
         row = self.conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        return dict(row) if row else None
+
+    def approval_result(self, approval_id):
+        row = self.conn.execute("SELECT status,output FROM approval_results WHERE approval_id=?",(approval_id,)).fetchone()
         return dict(row) if row else None
 
     def claim_approval(self, approval_id: int) -> dict | None:
@@ -919,11 +1473,21 @@ class Memory:
         return self.get_approval(approval_id) if cur.rowcount else None
 
     def finish_approval(self, approval_id: int, status: str, output: str) -> None:
+        verified_fix = getattr(output, "verified_fix", False) is True
         output = redact_reply("", output)
         self.conn.execute("INSERT OR REPLACE INTO approval_results VALUES (?,?,?)",
                           (approval_id, status, output[:2000]))
-        self.conn.execute("UPDATE approvals SET status=? WHERE id=? AND status='executing'",
-                          (status, approval_id))
+        changed = self.conn.execute("UPDATE approvals SET status=? WHERE id=? AND status='executing'",
+                                    (status, approval_id))
+        if changed.rowcount:
+            self.conn.execute("DELETE FROM tool_owners WHERE approval_id=?", (approval_id,))
+        if changed.rowcount and verified_fix and status == "done":
+            from .procedures import record
+            try:
+                record(self, approval_id)
+            except Exception:
+                self.conn.rollback()
+                raise
         self.conn.execute("UPDATE objective_tasks SET status=?, output=?, updated_at=? WHERE approval_id=?",
                           (status, output[:2000], time.time(), approval_id))
         objectives = self.conn.execute(
@@ -932,6 +1496,13 @@ class Memory:
         self.conn.commit()
         for item in objectives:
             self.refresh_objective(item["objective_id"], completed_only=True)
+        row = self.get_approval(approval_id)
+        if row and row["kind"] in ("agent_tool", "agent_assignment"):
+            from .agent_bots import finish_approval
+            try:
+                finish_approval(self.db_path.parent, approval_id, status, output)
+            except (OSError, ValueError, KeyError):
+                self.audit("agents", "bot_receipt_sync_failed", f"approval #{approval_id}")
 
     def refresh_objective(self, objective_id: int, report: str = "", completed_only: bool = False) -> None:
         row = self.conn.execute("SELECT report,status FROM objectives WHERE id=?", (objective_id,)).fetchone()
@@ -1109,13 +1680,17 @@ class Memory:
             detail = "Zeno closed during this workflow. Check external changes before running it again."
             now = time.time()
             with self.conn:
-                self.conn.execute(
-                    "UPDATE objective_tasks SET status='interrupted', output=?, updated_at=? "
-                    "WHERE objective_id=? AND status IN ('queued','running')", (detail, now, row["id"]))
-                self.conn.execute(
+                claimed = self.conn.execute(
                     "UPDATE objectives SET status='interrupted', report=?, updated_at=? "
                     "WHERE id=? AND owner_pid=? AND status IN ('queued','running')",
                     (detail, now, row["id"], owner))
+                if not claimed.rowcount:
+                    continue
+                self.conn.execute(
+                    "UPDATE objective_tasks SET status=CASE WHEN status='queued' AND EXISTS "
+                    "(SELECT 1 FROM objective_plans p WHERE p.objective_id=objective_tasks.objective_id) "
+                    "THEN 'blocked' ELSE 'interrupted' END, output=?, updated_at=? "
+                    "WHERE objective_id=? AND status IN ('queued','running')", (detail, now, row["id"]))
 
     def list_objectives(self, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
@@ -1126,6 +1701,50 @@ class Memory:
             d["tasks"] = self.list_objective_tasks(d["id"])
             out.append(d)
         return out
+
+    def save_objective_plan(self, oid, plan):
+        import json
+        now = time.time()
+        ids = {}
+        with self.conn:
+            self.conn.execute("INSERT INTO objective_plans VALUES (?,?)",
+                              (oid,json.dumps([t.get("payload") or {} for t in plan])))
+            for t in plan:
+                ids[id(t)] = self.conn.execute(
+                    "INSERT INTO objective_tasks(objective_id,agent_id,title,command,kind,approval_kind,"
+                    "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (oid,t["agent_id"],t["title"],t["command"] or "",t["kind"],
+                     t["approval_kind"] or "",now,now)).lastrowid
+        return ids
+
+    def claim_remaining_plan(self, oid):
+        """Only claim a never-started suffix after a verified prefix."""
+        import json
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            obj = self.get_objective(oid)
+            row = self.conn.execute("SELECT payloads FROM objective_plans WHERE objective_id=?",(oid,)).fetchone()
+            if not obj or not row or obj["status"] not in ("partial","interrupted","failed"):
+                return None
+            payloads = json.loads(row[0])
+            if len(payloads) != len(obj["tasks"]):
+                return None
+            pending = []
+            prior = []
+            for t,payload in zip(obj["tasks"], payloads):
+                if t["kind"] == "internal":
+                    continue
+                if t["status"] == "done" and not pending:
+                    prior.append(t)
+                elif t["status"] in ("blocked","queued") and not t["approval_id"]:
+                    pending.append(dict(t,payload=payload))
+                else:
+                    return None
+            if not pending:
+                return None
+            self.conn.execute("UPDATE objectives SET status='running',report='',owner_pid=?,updated_at=? WHERE id=?",
+                              (os.getpid(),time.time(),oid))
+            return obj["objective"], prior, pending
 
     def create_objective_task(self, objective_id: int, agent_id: str, title: str,
                               command: str = "", kind: str = "auto", approval_kind: str = "") -> int:
@@ -1158,4 +1777,11 @@ class Memory:
 
     def close(self) -> None:
         with self._lock:
-            self.conn.close()
+            if getattr(self, "_closed",False):
+                return
+            try:
+                if not self.conn.in_transaction:
+                    self._recover_tools(closing=True)
+            finally:
+                self.conn.close()
+                self._closed=True

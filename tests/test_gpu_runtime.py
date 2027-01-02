@@ -14,6 +14,26 @@ from zeno.second_brain import SecondBrain
 from zeno.actions import ActionResult
 
 
+def sample_video():
+    import io
+    import av
+
+    buf = io.BytesIO()
+    with av.open(buf, "w", format="mp4") as output:
+        stream = output.add_stream("mpeg4", rate=5)
+        stream.width = stream.height = 32
+        stream.pix_fmt = "yuv420p"
+        for _ in range(3):
+            frame = av.VideoFrame(32, 32, "yuv420p")
+            for plane in frame.planes:
+                plane.update(bytes([128]) * plane.buffer_size)
+            for packet in stream.encode(frame):
+                output.mux(packet)
+        for packet in stream.encode():
+            output.mux(packet)
+    return buf.getvalue()
+
+
 class GPU(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -261,6 +281,9 @@ class GPU(unittest.TestCase):
         name = "a" * 32 + ".mp4"
         with patch.object(media_jobs, "MAX_BYTES", 4), self.assertRaises(ValueError):
             media_jobs._download(r, name)
+        with self.assertRaises(ValueError):
+            media_jobs._download(r, name)
+        r.iter_content.return_value = [sample_video()]
         self.assertEqual(list((self.dir / "artifacts").iterdir()), [])
         self.assertEqual(
             Path(media_jobs._download(r, name)).parent, self.dir / "artifacts"
@@ -272,11 +295,12 @@ class GPU(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value = response
         response.json.return_value = dict(status="completed")
-        response.iter_content.return_value = [b"0000ftypdata"]
+        response.iter_content.return_value = [sample_video()]
         response.headers = {}
         with patch.object(media_jobs, "_request", return_value=response):
             media_jobs._poll({}, jid)
         self.assertEqual(media_jobs.recent_jobs()[0]["status"], "completed")
+        self.assertAlmostEqual(media_jobs.recent_jobs()[0]["duration_seconds"], 0.6)
 
     def test_bots_and_war_room(self):
         from zeno import agent_bots, team_room
@@ -420,6 +444,7 @@ class GPU(unittest.TestCase):
         jid = "c" * 32
         mode = ["llm"]
         paths = []
+        submissions = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -440,11 +465,15 @@ class GPU(unittest.TestCase):
                     )
                     result = dict(choices=[dict(message=dict(content=data["model"]))])
                 elif self.path == "/media/jobs":
+                    # Consume the POST before closing the socket. An unread
+                    # request body can cause Windows to reset the connection.
+                    payload = self.rfile.read(int(self.headers["Content-Length"]))
+                    submissions.append((self.command, json.loads(payload)))
                     result = dict(job_id=jid)
                 elif self.path == "/media/jobs/" + jid:
                     result = dict(status="completed", job_id=jid)
                 elif self.path == "/media/jobs/" + jid + "/file":
-                    result = b"0000ftypdata"
+                    result = sample_video()
                 else:
                     self.send_error(404)
                     return
@@ -476,6 +505,7 @@ class GPU(unittest.TestCase):
                 self.assertEqual(media_jobs.recent_jobs()[0]["status"], "completed")
                 self.assertEqual(paths.count("/v1/models"), 1)
                 self.assertEqual(paths.count("/v1/chat/completions"), 1)
+                self.assertEqual(submissions, [("POST", {"kind":"t2v", "prompt":"test"})])
             finally:
                 server.shutdown()
 

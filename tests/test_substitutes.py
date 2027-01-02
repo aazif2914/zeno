@@ -51,6 +51,7 @@ class PlannerTests(unittest.TestCase):
 class TimetableSuiteTests(unittest.TestCase):
     def test_upsert_and_list(self):
         suite = WorkspaceSuite(":memory:")
+        self.addCleanup(suite.close)
         suite.timetable_add("Rao", "Monday", 1, "8A")
         suite.timetable_add("Rao", "mon", 1, "8B")  # same slot -> class updated
         rows = suite.timetable_list()

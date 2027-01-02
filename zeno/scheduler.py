@@ -39,12 +39,21 @@ def run_watcher(memory, watcher: dict) -> dict:
     return res
 
 
-def tick(memory, brain=None) -> list[dict]:
+def tick(memory, brain=None, *, data_dir=None) -> list[dict]:
     results = []
     # Due reminders remain available until explicitly acknowledged.
     from .workstation import due_reminders
 
-    results.extend({"reminder": r["text"], "due_at": r["due_at"]} for r in due_reminders())
+    rem_items = due_reminders(data_dir=data_dir) if data_dir is not None else due_reminders()
+    results.extend({"reminder": r["text"], "due_at": r["due_at"]} for r in rem_items)
+    from .memory import Memory
+    if isinstance(memory, Memory):
+        memory.recover_desktop_tasks()
+    if getattr(memory, "automation_paused", lambda: False)() is True:
+        return results
+    if brain is not None and getattr(brain,"memory",None) is memory:
+        from .secure_updates import schedule
+        schedule(brain)
     for j in memory.due_jobs():
         if (brain is None and j["kind"] == "scheduled_command") or not memory.claim_job(j):
             continue
@@ -66,12 +75,15 @@ def tick(memory, brain=None) -> list[dict]:
     try:
         from .automation import check_rules, consolidation_due, consolidate_memory
         from .automation import morning_due, run_morning_routine
-        for fired in check_rules(memory, brain=brain):
+        fired_rules = check_rules(memory, brain=brain, data_dir=data_dir) if data_dir is not None else check_rules(memory, brain=brain)
+        for fired in fired_rules:
             results.append({"rule_fired": fired})
-        if morning_due():
-            results.append({"morning_routine": run_morning_routine(memory, brain=brain)})
-        if consolidation_due():
-            results.append({"consolidation": consolidate_memory(memory)})
+        if (morning_due(data_dir=data_dir) if data_dir is not None else morning_due()):
+            m_res = run_morning_routine(memory, brain=brain, data_dir=data_dir) if data_dir is not None else run_morning_routine(memory, brain=brain)
+            results.append({"morning_routine": m_res})
+        if (consolidation_due(data_dir=data_dir) if data_dir is not None else consolidation_due()):
+            c_res = consolidate_memory(memory, data_dir=data_dir) if data_dir is not None else consolidate_memory(memory)
+            results.append({"consolidation": c_res})
     except Exception as e:  # noqa: BLE001 - log and continue to watchers
         detail = str(e)[:300]
         try:
@@ -86,6 +98,36 @@ def tick(memory, brain=None) -> list[dict]:
         except Exception as e:  # noqa: BLE001 - one bad watcher must not kill the tick
             memory.touch_watcher(w["id"])
             results.append({"watcher": w["id"], "error": str(e)[:300]})
+    if isinstance(memory, Memory):
+        if getattr(memory, "automation_paused", lambda: False)() is True:
+            return results
+        try:
+            from .business_brief import run, notify
+            status = run(memory)
+            if status:
+                results.append({"business_brief": status})
+            if brain is not None and getattr(brain, "memory", None) is memory and not memory.automation_paused():
+                notify(memory, getattr(brain,"connect_gateway",None))
+        except Exception:
+            results.append({"business_brief": "check failed"})
+        if getattr(memory, "automation_paused", lambda: False)() is True:
+            return results
+        try:
+            from .mail_watch import update
+            report = update(memory, "poll")
+            if report is not None:
+                results.append({"mail": "attention" if report.get("issue") else "checked"})
+        except Exception:
+            results.append({"mail": "check failed"})
+        if getattr(memory, "automation_paused", lambda: False)() is True:
+            return results
+        try:
+            from .app_watch import poll
+            update_result = poll(memory)
+            if update_result:
+                results.append({"app_watch": update_result})
+        except Exception:
+            results.append({"app_watch": "check failed"})
     return results
 
 

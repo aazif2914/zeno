@@ -53,16 +53,16 @@ def test_store_connection() -> dict:
     return {"ok": False, "detail": "Unverified · WooCommerce product access failed."}
 
 
-def woo_request(path: str, method: str = "GET", payload: dict | None = None) -> dict | list:
-    store = _store_cfg()
+def woo_request(path: str, method: str = "GET", payload: dict | None = None, *, config=None) -> dict | list:
+    store = _store_cfg() if config is None else config
     site = (store.get("site_url") or "").rstrip("/")
     ck, cs = store.get("consumer_key") or "", store.get("consumer_secret") or ""
     if not site or not ck or not cs:
         raise RuntimeError("WooCommerce not configured: set store.site_url/consumer_key/"
                            "consumer_secret in config/config.json")
     url = f"{site}/wp-json/wc/v3/{path.lstrip('/')}"
-    r = requests.request(method, url, auth=(ck, cs), json=payload, timeout=30)
-    if r.status_code >= 400:
+    r = requests.request(method, url, auth=(ck, cs), json=payload, timeout=30, allow_redirects=False)
+    if not 200 <= r.status_code < 300:
         raise RuntimeError(f"WooCommerce returned HTTP {r.status_code}.")
     return r.json()
 

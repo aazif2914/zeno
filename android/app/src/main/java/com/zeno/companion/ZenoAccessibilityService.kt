@@ -74,6 +74,8 @@ class ZenoAccessibilityService : AccessibilityService() {
             if (rawText.isNotEmpty() || node.isClickable || node.isFocused || isPassword) {
                 nodes.put(JSONObject()
                     .put("text", if (isPassword) "[redacted]" else rawText)
+                    .put("visible", node.isVisibleToUser)
+                    .put("enabled", node.isEnabled)
                     .put("class_name", node.className?.toString() ?: "")
                     .put("bounds", JSONArray().put(rect.left).put(rect.top)
                         .put(rect.right).put(rect.bottom))
@@ -87,8 +89,48 @@ class ZenoAccessibilityService : AccessibilityService() {
         }
         walk(root, 0)
         return JSONObject().put("nodes", nodes)
+            .put("package", root.packageName?.toString() ?: "")
+            .put("window_id", root.windowId)
             .put("root_class", root.className?.toString() ?: "")
             .put("password_present", passwordPresent)
+    }
+
+    // Resolve the reviewed node again on this device. Never fall back to a raw
+    // gesture when the app, screen, label or position changed in transit.
+    fun clickReviewed(params: JSONObject): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val label = params.optString("label")
+        val pkg = params.optString("package")
+        val window = params.optInt("window_id", -1)
+        if (label.isBlank() || pkg.isBlank() || root.packageName?.toString() != pkg ||
+            window < 0 || root.windowId != window) return false
+        var target: AccessibilityNodeInfo? = null
+        var count = 0
+        var reject = false
+        fun match(node: AccessibilityNodeInfo): Boolean {
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            return node.isEnabled && node.isVisibleToUser && !node.isPassword && node.isClickable &&
+                node.windowId == window && node.packageName?.toString() == pkg &&
+                (node.text ?: node.contentDescription)?.toString() == label &&
+                bounds.centerX() == params.optInt("x", -1) && bounds.centerY() == params.optInt("y", -1)
+        }
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (reject) return
+            if (++count > 1500 || depth > 32 || (node.isPassword && node.isVisibleToUser)) {
+                reject = true
+                return
+            }
+            if (match(node)) {
+                if (target != null) reject = true
+                target = node
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        val current = target ?: return false
+        return !reject && current.refresh() && match(current) &&
+            current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun dispatch(description: GestureDescription): Boolean {

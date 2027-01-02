@@ -27,6 +27,8 @@ $target = (New-Item -ItemType Directory -Force -Path $OutDir).FullName
 $runtime = Join-Path $target 'ZenoMaintenance.exe'
 $setup = Join-Path $target 'ZenoSetup-x64.exe'
 $refs = @('/r:System.dll','/r:System.Core.dll','/r:System.Windows.Forms.dll','/r:Microsoft.CSharp.dll','/r:System.IO.Compression.dll')
+$icon = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\assets\zeno.ico')).Path
+$refs += @('/platform:x64','/codepage:65001','/r:System.Drawing.dll',"/win32icon:$icon")
 [xml]$manifestXml = Get-Content -LiteralPath $manifest -Raw
 $version = $manifestXml.assembly.assemblyIdentity.version
 if ($version -notmatch '^[0-9]+(\.[0-9]+){3}$') { throw 'Expected a four-part installer version.' }

@@ -247,5 +247,266 @@ class FlowStateStore:
         return {"snapshot": rec, "detail": detail, "applied": applied}
 
 
+def _safe_url_label(url: str) -> str:
+    """Strip userinfo, matrix params, query strings and fragments to avoid leaking secrets."""
+    from urllib.parse import urlsplit, urlunsplit
+    from .private_text import mask_secrets
+
+    raw = str(url or "").strip()
+    if "\\" in raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        return ""
+    try:
+        parts = urlsplit(raw)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme.casefold() not in ("http", "https") or not host:
+        return ""
+    host_fmt = f"[{host}]" if ":" in host else host
+    netloc = f"{host_fmt}:{port}" if port is not None else host_fmt
+    path = mask_secrets(parts.path.split(";", 1)[0])
+    return urlunsplit((parts.scheme.casefold(), netloc, path, "", ""))
+
+
+def _is_unsafe_local_path(value: str) -> bool:
+    if "\x00" in value:
+        return True
+    s = value.strip()
+    if s.startswith(("\\\\", "//")):
+        return True
+    norm = str(Path(s))
+    if norm.startswith(("\\\\", "//")):
+        return True
+    drive, rest = os.path.splitdrive(norm)
+    if drive and not rest.startswith(("\\", "/")):
+        return True
+    if not drive and os.name == "nt" and norm.startswith(("\\", "/")):
+        return True
+    return False
+
+
+def preview_snapshot(
+    record: dict,
+    *,
+    existing_tabs=(),
+    running_apps=(),
+    signed_out_hosts=(),
+) -> dict:
+    """Preview restore items without launching anything or leaking URL secrets."""
+    from urllib.parse import urlsplit
+    from .private_text import mask_secrets
+
+    if not isinstance(record, dict):
+        return {"items": [], "ready": 0, "already_open": 0, "missing": 0, "signed_out": 0}
+    open_tabs = {u.casefold() for u in (_safe_url_label(t) for t in (existing_tabs or ())) if u}
+    live_apps = {str(a).casefold() for a in (running_apps or ())}
+    signed_out = {str(h).casefold() for h in (signed_out_hosts or ())}
+    items = []
+    for kind in ("folders", "documents", "apps", "tabs"):
+        raw = record.get(kind) or []
+        if not isinstance(raw, list):
+            continue
+        for entry in raw[:MAX_TARGETS]:
+            if not isinstance(entry, str) or not entry.strip():
+                continue
+            val = entry.strip()
+            if kind == "tabs":
+                safe_t = _safe_url_label(val)
+                if not safe_t:
+                    items.append({"kind": kind, "target": "[invalid url]", "state": "missing"})
+                    continue
+                host = urlsplit(safe_t).hostname or ""
+                if host.casefold() in signed_out:
+                    state = "signed_out"
+                elif safe_t.casefold() in open_tabs:
+                    state = "already_open"
+                else:
+                    state = "ready"
+                items.append({"kind": kind, "target": safe_t, "state": state})
+            elif kind == "apps":
+                if _is_unsafe_local_path(val):
+                    state = "missing"
+                elif val.casefold() in live_apps:
+                    state = "already_open"
+                else:
+                    try:
+                        p = Path(val)
+                        if not p.is_absolute() and ".." in p.parts:
+                            state = "missing"
+                        else:
+                            state = "missing" if (p.is_absolute() and not p.is_file()) else "ready"
+                    except OSError:
+                        state = "missing"
+                items.append({"kind": kind, "target": mask_secrets(val), "state": state})
+            elif kind == "folders":
+                if _is_unsafe_local_path(val):
+                    state = "missing"
+                else:
+                    try:
+                        p = Path(val)
+                        state = "ready" if p.is_absolute() and p.is_dir() else "missing"
+                    except OSError:
+                        state = "missing"
+                items.append({"kind": kind, "target": mask_secrets(val), "state": state})
+            else:
+                if _is_unsafe_local_path(val):
+                    state = "missing"
+                else:
+                    try:
+                        p = Path(val)
+                        state = "ready" if p.is_absolute() and p.is_file() else "missing"
+                    except OSError:
+                        state = "missing"
+                items.append({"kind": kind, "target": mask_secrets(val), "state": state})
+    return {
+        "items": items,
+        "ready": sum(i["state"] == "ready" for i in items),
+        "already_open": sum(i["state"] == "already_open" for i in items),
+        "missing": sum(i["state"] == "missing" for i in items),
+        "signed_out": sum(i["state"] == "signed_out" for i in items),
+    }
+
+
+def retry_failed(results: list[dict]) -> list[dict]:
+    """Return only failed restore entries so retries never duplicate open windows or tabs."""
+    return [dict(r) for r in (results or []) if isinstance(r, dict) and r.get("ok") is not True]
+
+
+def find_relocated_document(
+    saved_path: str,
+    search_dir: str,
+    *,
+    expected_sha256: str = "",
+    max_files: int = 200,
+) -> dict:
+    """Bounded, read-only local scan locating a renamed/moved document by exact SHA-256."""
+    import hashlib
+    import re
+    import stat as stat_mod
+    from .private_text import mask_secrets
+
+    safe_saved = mask_secrets(str(saved_path or ""))
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256.strip().lower(), re.ASCII):
+        return {"status": "missing", "saved_path": safe_saved, "path": None}
+    if not isinstance(search_dir, str) or not search_dir.strip() or _is_unsafe_local_path(search_dir):
+        return {"status": "missing", "saved_path": safe_saved, "path": None}
+    want = expected_sha256.strip().lower()
+    cap = max(1, min(int(max_files), 500)) if type(max_files) is int else 200
+    try:
+        base = Path(search_dir.strip())
+        probe = base if base.is_absolute() else base.absolute()
+        while True:
+            if os.path.islink(probe) or (hasattr(probe, "is_junction") and probe.is_junction()):
+                return {"status": "missing", "saved_path": safe_saved, "path": None}
+            if probe.parent == probe:
+                break
+            probe = probe.parent
+        base_res = base.resolve()
+        if not base_res.is_dir():
+            return {"status": "missing", "saved_path": safe_saved, "path": None}
+    except (OSError, RuntimeError, ValueError):
+        return {"status": "missing", "saved_path": safe_saved, "path": None}
+
+    matches: list[Path] = []
+    seen = 0
+    for cur_dir, dirnames, filenames in os.walk(base_res, followlinks=False):
+        dirnames[:] = [
+            d for d in sorted(dirnames)
+            if not os.path.islink(Path(cur_dir) / d)
+            and not (hasattr(Path(cur_dir) / d, "is_junction") and (Path(cur_dir) / d).is_junction())
+        ]
+        for fname in sorted(filenames):
+            if seen >= cap:
+                break
+            seen += 1
+            cand = Path(cur_dir) / fname
+            try:
+                if os.path.islink(cand) or (hasattr(cand, "is_junction") and cand.is_junction()):
+                    continue
+                res = cand.resolve()
+                if not res.is_relative_to(base_res):
+                    continue
+                init = res.lstat()
+                if not stat_mod.S_ISREG(init.st_mode) or init.st_nlink != 1 or init.st_size > 1_048_576:
+                    continue
+                fd = os.open(res, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+                try:
+                    st = os.fstat(fd)
+                    if not os.path.samestat(init, st) or not stat_mod.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 1_048_576:
+                        continue
+                    with os.fdopen(fd, "rb", closefd=False) as fh:
+                        data = fh.read(1_048_577)
+                    fin = res.lstat()
+                    if (
+                        len(data) > 1_048_576
+                        or not os.path.samestat(st, fin)
+                        or fin.st_nlink != 1
+                        or fin.st_mtime_ns != st.st_mtime_ns
+                        or fin.st_size != len(data)
+                    ):
+                        continue
+                finally:
+                    os.close(fd)
+                if hashlib.sha256(data).hexdigest() == want:
+                    matches.append(res)
+                    if len(matches) > 1:
+                        return {"status": "ambiguous", "saved_path": safe_saved, "path": None}
+            except (OSError, RuntimeError, ValueError):
+                continue
+        if seen >= cap:
+            break
+    if len(matches) == 1:
+        return {"status": "found", "saved_path": safe_saved, "path": mask_secrets(str(matches[0]))}
+    return {"status": "missing", "saved_path": safe_saved, "path": None}
+
+
+def plan_restore(
+    record: dict,
+    *,
+    existing_tabs=(),
+    running_apps=(),
+    signed_out_hosts=(),
+    doc_hashes: dict | None = None,
+    search_dir: str | None = None,
+) -> dict:
+    """Build an idempotent restore plan separating skips, reopens, sign-ins, and relocations."""
+    prev = preview_snapshot(
+        record,
+        existing_tabs=existing_tabs,
+        running_apps=running_apps,
+        signed_out_hosts=signed_out_hosts,
+    )
+    skip_open: list[dict] = []
+    reopen: list[dict] = []
+    signin: list[dict] = []
+    relocated: list[dict] = []
+    missing: list[dict] = []
+    hashes = doc_hashes if isinstance(doc_hashes, dict) else {}
+    for item in prev["items"]:
+        st = item["state"]
+        if st == "already_open":
+            skip_open.append(item)
+        elif st == "signed_out":
+            signin.append(item)
+        elif st == "ready":
+            reopen.append(item)
+        elif item["kind"] == "documents" and search_dir and item["target"] in hashes:
+            found = find_relocated_document(item["target"], search_dir, expected_sha256=hashes[item["target"]])
+            if found["status"] == "found":
+                relocated.append({**item, "candidate": found["path"], "status": "relocated"})
+            else:
+                missing.append({**item, "relocation": found["status"]})
+        else:
+            missing.append(item)
+    return {
+        "skip_already_open": skip_open,
+        "reopen": reopen,
+        "needs_signin": signin,
+        "relocated_candidates": relocated,
+        "missing": missing,
+    }
+
+
 def new_snapshot_id() -> str:
     return secrets.token_hex(4)

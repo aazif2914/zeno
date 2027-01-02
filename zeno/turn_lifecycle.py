@@ -9,7 +9,7 @@ from threading import Event, RLock
 import time
 import uuid
 
-TERMINAL = frozenset({"completed", "failed", "cancelled", "waiting_approval"})
+TERMINAL = frozenset({"completed", "failed", "cancelled", "waiting_approval", "partial", "denied", "blocked", "submitted", "preview"})
 current_turn = ContextVar("lifecycle_turn", default=None)
 _wall_time = time.time
 _lock = RLock()
@@ -32,6 +32,7 @@ class Turn:
     cancellable: bool = False
     updated_at: float = field(default_factory=_wall_time)
     cancelled: Event = field(default_factory=Event)
+    tools: list = field(default_factory=list)
 
     def change(self, phase: str, *, cancellable: bool | None = None) -> None:
         with _lock:
@@ -110,6 +111,12 @@ def record_tool(memory, name, execute, *args):
         return result
     finally:
         outcome = result.status if isinstance(result, ActionResult) else ("failed" if result is None else "returned")
+        turn = current_turn.get()
+        if turn and len(turn.tools) < 12:
+            from .chat_tools import CHAT_TOOLS
+            known = any(tool["name"] == name for tool in CHAT_TOOLS)
+            turn.tools.append({"name": name if known else "other", "status": outcome,
+                               "ms": round((time.perf_counter() - started) * 1000)})
         try:
             memory.record_route_experience("tool-" + name, outcome or "returned",
                                            round((time.perf_counter() - started) * 1000))

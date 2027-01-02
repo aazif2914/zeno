@@ -48,13 +48,14 @@ def repl(brain: Brain) -> int:
             print("I’ll be here.")
             return 0
         try:
-            reply = run_turn(brain, line, "terminal")["reply"]
+            turn = run_turn(brain, line, "terminal")
+            reply = turn["reply"]
             print(reply)
             # Spoken replies (free TTS + warp) when voice is on; never for voice commands themselves.
             if brain.voice_on and not line.lower().startswith("voice"):
                 from zeno.voice import speak as voice_speak
 
-                short = " ".join(reply.split())
+                short = " ".join((turn.get("spoken_reply") or reply).split())
                 voice_speak(short, brain.voice_profile)
         except Exception as e:  # noqa: BLE001 - keep the agent alive
             print(f"Boss, that hit a snag: {e}")
@@ -103,10 +104,8 @@ def _start_companion(brain: Brain) -> None:
     try:
         from zeno.companion import ensure_started
         from zeno.ears import warm_recognizer
-        from zeno.providers.ollama import preload_preferred
         from zeno.voice import warm as _warm_voice
 
-        preload_preferred()
         warm_recognizer()
         _warm_voice()
         result = ensure_started(brain)
@@ -117,6 +116,12 @@ def _start_companion(brain: Brain) -> None:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if next((arg for arg in argv if arg != "--voice"), "app") in ("app","desktop","dashboard","service","chat"):
+        try:
+            from zeno.providers.ollama import preload_preferred
+            preload_preferred()
+        except Exception:
+            pass  # Local preparation is optional. Continue opening the workspace.
     brain = Brain(open_workspace_memory())
     brain.memory.recover_workflows()
     if "--voice" in argv:

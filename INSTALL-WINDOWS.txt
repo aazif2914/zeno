@@ -1,0 +1,13 @@
+Zeno for Windows x64
+
+If you downloaded a ZIP from GitHub, you have the developer source files.
+You do not need to build them or install Python.
+
+1. Open this official download link in your browser.
+   https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe
+2. Close Zeno if it is running.
+3. Open ZenoSetup-x64.exe and choose Install or Update.
+4. Choose Finish. You can also open Zeno from the Start menu.
+
+The latest release page lists signing information and the SHA-256 checksum.
+https://github.com/aazif2914/zeno/releases/latest

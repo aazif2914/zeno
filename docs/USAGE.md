@@ -519,7 +519,7 @@ temporary provider cooldowns, recent request timings, and local resources.
   Zeno preloads Qwen at startup when Ollama is selected or preferred, provided
   Ollama is already running and the model is installed. Short replies keep
   Qwen loaded for up to five minutes. Install Ollama and Qwen separately
-  from the Windows ZIP.
+  from the Windows installer.
 - **Speech delivery:** **Speak as soon as the first sentence is ready** works
   with eligible streaming text routes, including Ollama and compatible keyed
   providers. It keeps your selected Zeno voice. OpenCode installations that

@@ -7,19 +7,20 @@ import androidx.security.crypto.MasterKey
 
 /** Device credential storage: encrypted at rest, plain fallback only if the
  *  platform crypto is unavailable (still better than in-memory-only). */
-class SecureStore(context: Context) {
+class SecureStore(context: Context, away: Boolean = false, pocket: Boolean = false) {
     private val prefs: SharedPreferences = try {
         val masterKey = MasterKey.Builder(context.applicationContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
         EncryptedSharedPreferences.create(
             context.applicationContext,
-            "zeno-connect",
+            if (pocket) "zeno-pocket" else if (away) "zeno-away" else "zeno-connect",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
         )
     } catch (e: Exception) {
+        if (away || pocket) throw e
         context.applicationContext.getSharedPreferences("zeno-connect-plain", Context.MODE_PRIVATE)
     }
 
@@ -44,4 +45,12 @@ class SecureStore(context: Context) {
         set(value) = prefs.edit().putString("fingerprint", value).apply()
 
     fun clear() = prefs.edit().clear().apply()
+
+    internal fun tasks() = PocketTasks.decode(prefs.getString("tasks", "") ?: "")
+    internal fun saveTasks(items: List<PocketTask>) =
+        prefs.edit().putString("tasks", PocketTasks.encode(items)).commit()
+
+    var wakeAddress: String
+        get() = prefs.getString("wake_pc", "") ?: ""
+        set(value) = prefs.edit().putString("wake_pc", value).apply()
 }

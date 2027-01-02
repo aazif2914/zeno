@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import datetime
 import json
+import threading
+from functools import wraps
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -14,6 +16,15 @@ from . import config as _cfg
 
 _QUEUE_FILE = "content_queue.json"
 _MAX_ITEMS = 100
+queue_lock = threading.RLock()
+
+
+def _serialized(fn):
+    @wraps(fn)
+    def locked(*args, **kwargs):
+        with queue_lock:
+            return fn(*args, **kwargs)
+    return locked
 
 
 def _queue_path(data_dir: Path | None = None) -> Path:
@@ -55,6 +66,7 @@ def _save_queue(items: list[dict], *, data_dir: Path | None = None) -> None:
         pending.unlink(missing_ok=True)
 
 
+@_serialized
 def enqueue_post(channel: str, content: str, *, data_dir: Path | None = None) -> dict:
     """Queue a content/ad draft for review (never claims it was published)."""
     ch = (channel or "general").strip().lower()[:40]

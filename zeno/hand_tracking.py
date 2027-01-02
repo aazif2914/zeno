@@ -77,6 +77,7 @@ _download_lock = Lock()
 _detect_lock = Lock()
 _detector = None
 _detector_key = None
+_last_frame_ms = 0
 
 
 class SetupError(ValueError):
@@ -157,7 +158,7 @@ def install_model() -> dict:
 
 
 def detect(rgb) -> dict:
-    global _detector, _detector_key
+    global _detector, _detector_key, _last_frame_ms
     mp, kind = _runtime()
     with _detect_lock:
         key = _model_version() if kind == "tasks" else (kind,)
@@ -169,7 +170,8 @@ def detect(rgb) -> dict:
                 vision = mp.tasks.vision
                 options = vision.HandLandmarkerOptions(
                     base_options=mp.tasks.BaseOptions(model_asset_buffer=_model_bytes(*key)),
-                    running_mode=vision.RunningMode.IMAGE, num_hands=1,
+                    running_mode=vision.RunningMode.VIDEO, num_hands=1,
+                    min_hand_detection_confidence=0.42, min_hand_presence_confidence=0.48,
                 )
                 _detector = vision.HandLandmarker.create_from_options(options)
             else:
@@ -177,7 +179,8 @@ def detect(rgb) -> dict:
             _detector_key = key
         if kind == "tasks":
             image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            hands = _detector.detect(image).hand_landmarks
+            _last_frame_ms = max(_last_frame_ms + 1, time.monotonic_ns() // 1000000)
+            hands = _detector.detect_for_video(image, _last_frame_ms).hand_landmarks
             landmarks = hands[0] if hands else ()
         else:
             hands = _detector.process(rgb).multi_hand_landmarks
@@ -185,7 +188,12 @@ def detect(rgb) -> dict:
         if len(landmarks) > 8:
             x, y = float(landmarks[8].x), float(landmarks[8].y)
             if math.isfinite(x) and math.isfinite(y):
-                return {"hand": True, "x": min(1.0, max(0.0, x)), "y": min(1.0, max(0.0, y))}
+                point = {"hand": True, "x": min(1.0, max(0.0, x)), "y": min(1.0, max(0.0, y))}
+                if len(landmarks) > 17:
+                    def distance(a,b):
+                        return math.hypot(landmarks[a].x-landmarks[b].x,landmarks[a].y-landmarks[b].y)
+                    point["pinch"] = distance(4,8) < 0.32 * distance(5,17)
+                return point
         return {"hand": False}
 
 
@@ -198,7 +206,7 @@ def _model_version() -> tuple[Path, int, int]:
             return signature
     except OSError:
         pass
-    raise SetupError("model_missing", "Download the hand model in Workspace → Desktop.")
+    raise SetupError("model_missing", "Open Extensions → Gesture cursor → Install models.")
 
 
 @lru_cache(maxsize=1)
@@ -227,6 +235,6 @@ def detect_preview(frame: str) -> dict:
     result = detect(rgb)
     if result.get("hand"):
         sx, sy = _preview_smoother.filter(float(result["x"]), float(result["y"]))
-        return {"hand": True, "x": min(1.0, max(0.0, sx)), "y": min(1.0, max(0.0, sy))}
+        return {**result, "x": min(1.0, max(0.0, sx)), "y": min(1.0, max(0.0, sy))}
     _preview_smoother.reset()
     return result

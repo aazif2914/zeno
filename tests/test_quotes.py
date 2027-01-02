@@ -10,6 +10,7 @@ from zeno.suites import WorkspaceSuite
 class QuoteLedgerTests(unittest.TestCase):
     def setUp(self):
         self.suite = WorkspaceSuite(":memory:")
+        self.addCleanup(self.suite.close)
 
     def test_days_and_date_validity(self):
         qid = self.suite.quote_add("Acme", 5000, "10")

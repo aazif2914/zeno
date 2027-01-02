@@ -29,6 +29,20 @@ def discord_status() -> dict:
                        "no bot token — set DISCORD_BOT_TOKEN or discord.token in config/config.json")}
 
 
+def servers():
+    import requests
+    token = _token()
+    if not token:
+        raise ValueError("Discord isn't configured.")
+    response = requests.get("https://discord.com/api/v10/users/@me/guilds",
+                            params={"limit": 10}, timeout=8, allow_redirects=False,
+                            headers={"Authorization": f"Bot {token}"})
+    rows = response.json() if response.status_code == 200 else None
+    if not isinstance(rows, list):
+        raise ValueError("Discord server list unavailable.")
+    return rows
+
+
 def test_discord_connection() -> dict:
     import requests
 

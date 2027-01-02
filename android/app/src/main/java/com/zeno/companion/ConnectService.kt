@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 class ConnectService : Service() {
     @Volatile
     private var lastNotifiedState = ""
+    private var serviceToken = 0
 
     private val listener = object : ConnectManager.Listener {
         override fun onState(state: String, paired: Boolean) {
@@ -39,6 +40,7 @@ class ConnectService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getIntExtra("service_token", 0)?.takeIf { it > 0 }?.let { serviceToken = it }
         val notification = buildNotification("Connected to Zeno")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification,
@@ -59,7 +61,7 @@ class ConnectService : Service() {
 
     override fun onDestroy() {
         ConnectManager.removeListener(listener)
-        ConnectManager.shutdown()
+        ConnectManager.shutdown(serviceToken)
         super.onDestroy()
     }
 

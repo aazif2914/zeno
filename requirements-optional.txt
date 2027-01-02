@@ -18,3 +18,6 @@ pypdf>=4.0                    # PDF merge/extract (`office merge-pdf …`)
 tinytuya>=1.13                # Tuya LAN smart-home control (`home tuya …`)
 # Direct TP-Link local device integration
 python-kasa>=0.13,<0.14
+# Optional camera tools in Extensions
+mediapipe>=0.10.14
+opencv-contrib-python>=4.10

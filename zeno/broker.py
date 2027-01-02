@@ -52,6 +52,20 @@ def test_broker_connection() -> dict:
         return {"ok": False, "detail": "Unverified · unable to read the Alpaca account."}
 
 
+def read_paper(resource: str):
+    cfg = _cfg()
+    if (resource not in ("account", "positions") or cfg["paper"] is not True
+            or not cfg["key"] or not cfg["secret"]):
+        raise ValueError("A paper account is required.")
+    response = requests.get(f"{_PAPER_URL}/v2/{resource}", timeout=8, allow_redirects=False,
+                            headers={"APCA-API-KEY-ID": cfg["key"], "APCA-API-SECRET-KEY": cfg["secret"]})
+    data = response.json() if response.status_code == 200 else None
+    if (resource == "account" and isinstance(data, dict) and data.get("id")) or (
+            resource == "positions" and isinstance(data, list)):
+        return data
+    raise ValueError("Couldn't verify the paper result.")
+
+
 def place_order(symbol: str, qty: float, side: str) -> dict:
     cfg = _cfg()
     if cfg["paper"] is not True:

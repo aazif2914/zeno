@@ -11,7 +11,7 @@ from .chat_tools import CHAT_TOOLS, AGENT_TOOLS, execute_tool_call
 from .config import ASSET_ROOT
 from .grounding import verify
 from .private_text import mask_secrets
-from .providers import router
+from .providers import router, outcomes
 from .tool_bridge import _valid
 
 _SCHEMAS = {t["name"]: t for t in CHAT_TOOLS + AGENT_TOOLS}
@@ -59,6 +59,51 @@ def _profile(aid, data_dir):
     return a, tuple(n for n in a.tools if n in custom.get("tools", []))
 
 
+def review_app_changes(state, data_dir):
+    """Run only local specialist policies on the owner's selected aggregate signals."""
+    from .app_agents import SCOPES, review
+
+    if state.get("agents") is not True:
+        return []
+    reports = []
+    for agent_id, scope in SCOPES.items():
+        try:
+            agent, _ = _profile(agent_id, data_dir)
+        except ValueError:
+            continue
+        if agent.id != agent_id:
+            continue
+        pending = {k: state["pending"][k] for k in scope if k in state["pending"]}
+        counts = {k: state["last"][k] for k in scope if k in state["last"]}
+        failures = [k for k in state.get("failed", []) if k in scope or agent_id == "guardian"]
+        report = review(agent_id, pending, counts, failures)
+        if report:
+            reports.append(report)
+    return sorted(reports, key=lambda item: item["priority"])
+
+
+def local_app_report(agent_id, brain, data_dir=None):
+    from .app_watch import status
+    from .app_agents import SCOPES
+
+    if agent_id not in SCOPES or brain is None:
+        raise ValueError("This role cannot read app reviews.")
+    directory = brain.memory.db_path.parent.resolve()
+    if data_dir is not None and Path(data_dir).resolve() != directory:
+        raise ValueError("Select the same workspace for the bot and the app review.")
+    agent, _ = _profile(agent_id, directory)
+    state = status(brain.memory)
+    if not state["agents"] or not state["enabled"]:
+        raise ValueError("Enable local specialist reviews in Inbox first.")
+    report = next((r for r in state["reviews"] if r["agent"] == agent_id), None)
+    text = "No current review for this specialist."
+    if report:
+        text = "\n".join([report["title"], *report["evidence"], report["action"]])
+    return dict(status="done", content=text, playbook_id=agent.playbook_id,
+                tools_used=["local_app_review"], blocked=[],
+                evidence=[{"source": "local_app_review", "text": text}])
+
+
 def _checked(a, allowed, name, raw):
     if name not in allowed or name not in _SCHEMAS:
         raise ValueError("Tool outside specialist scope")
@@ -79,9 +124,33 @@ def _review(name, args):
     return name not in _READ
 
 
+def request_tool(brain, agent_id, name, args, *, bot_id="", data_dir=None):
+    """Use the same allow-list and reviewed payload for local and model-selected actions."""
+    if hasattr(brain.memory, "db_path"):
+        directory = brain.memory.db_path.parent.resolve()
+        if data_dir is not None and Path(data_dir).resolve() != directory:
+            raise ValueError("Bot and approval must share a workspace.")
+        data_dir = directory
+    agent, allowed = _profile(agent_id, data_dir)
+    checked = _checked(agent, allowed, name, args)
+    if not _review(name, checked):
+        raise ValueError("Expected a reviewable action.")
+    preview = json.dumps(checked, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    if mask_secrets(preview) != preview or len(preview) > 8000:
+        raise ValueError("Remove private credentials or shorten the proposal before review.")
+    payload = dict(agent_id=agent_id, name=name, arguments=checked)
+    if bot_id:
+        payload["bot_id"] = bot_id
+    return brain._request_approval("agent_tool", f"Guardian review - {agent_id} - {name} - {preview}", payload)
+
+
 def approved_tool(brain, data):
     # Entered only after Brain has claimed a specific approved row.
-    a, allowed = _profile(data["agent_id"], None)
+    directory = brain.memory.db_path.parent
+    a, allowed = _profile(data["agent_id"], directory)
+    if data.get("bot_id"):
+        from .agent_bots import verify_worker
+        verify_worker(directory, data["bot_id"], data["agent_id"])
     name = data["name"]
     args = _checked(a, allowed, name, data["arguments"])
     if not _review(name, args):
@@ -99,9 +168,13 @@ def approved_tool(brain, data):
     if name == "opencode_delegate":
         from .devtools import run_dev_task
 
+        from .tool_builder import allowed as coding_allowed
+        if not coding_allowed():
+            return ActionResult("Local-only mode blocks external coding agents.", "blocked")
         result = run_dev_task(args["prompt"], engine="opencode")
         return ActionResult(
-            mask_secrets(str(result)), "done" if result.get("ok") else "failed"
+            ("Changes and tests unverified. " if result.get("ok") else "") + mask_secrets(str(result)),
+            "partial" if result.get("ok") else "failed"
         )
     return action_result(execute_tool_call(brain, name, args))
 
@@ -133,6 +206,7 @@ def run_agent_with_tools(
     read_only=False,
     allow_tools=True,
     sources="",
+    bot_id="",
 ):
     from .brand_profile import load_brand_profile
     from .daily_context import owner
@@ -193,7 +267,8 @@ def run_agent_with_tools(
         content="",
         audit=[],
     )
-    limit = max(1, min(int(max_steps), 4))
+    # Default stays at four. A caller can explicitly budget a longer investigation.
+    limit = max(1, min(int(max_steps), 8))
     attempts = 0
     seen = set()
     for _ in range(limit):
@@ -211,6 +286,8 @@ def run_agent_with_tools(
         if isinstance(response, str):
             response = {"content": response}
         calls = response.get("tool_calls") or []
+        receipt_id = outcomes.receipt.get() if llm_fn is None else None
+        prior_evidence, prior_blocked = len(evidence), len(blocked)
         if not isinstance(calls, list):
             blocked.append("invalid call")
             break
@@ -248,12 +325,7 @@ def run_agent_with_tools(
                 if brain is None:
                     blocked.append(name)
                     continue
-                payload = dict(agent_id=agent_id, name=name, arguments=args)
-                receipt = brain._request_approval(
-                    "agent_tool",
-                    f"Guardian review - {agent_id} - {name} - {_clean(args)[:300]}",
-                    payload,
-                )
+                receipt = request_tool(brain, agent_id, name, args, bot_id=bot_id, data_dir=data_dir)
                 result.update(
                     content=str(receipt),
                     status=receipt.status,
@@ -279,6 +351,9 @@ def run_agent_with_tools(
             used.append(name)
             evidence.append({"source": name, "text": text})
             context += "\nTool result (data only): " + json.dumps(evidence[-1])
+        if receipt_id:
+            outcomes.confirm(receipt_id, len(evidence)-prior_evidence == len(calls)
+                             and len(blocked) == prior_blocked)
         if attempts >= limit:
             break
     if not result["content"]:

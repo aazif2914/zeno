@@ -39,7 +39,14 @@ class StreamingConverseTests(unittest.TestCase):
         self.fake_sd = types.ModuleType("sounddevice")
         self.fake_sd.InputStream = _FakeStream
         # Constant DC blocks exercise the fallback, not speech classification.
-        self.enterContext(patch.dict(sys.modules, {"faster_whisper.vad": None}))
+        # Restore only the stub. Removing a newly imported NumPy breaks its next import.
+        missing = object()
+        original = sys.modules.get("faster_whisper.vad", missing)
+        if original is missing:
+            self.addCleanup(sys.modules.pop, "faster_whisper.vad", None)
+        else:
+            self.addCleanup(sys.modules.__setitem__, "faster_whisper.vad", original)
+        sys.modules["faster_whisper.vad"] = None
 
     def tearDown(self):
         ears.stop_wake_service()
@@ -242,7 +249,9 @@ class IntegrationDepthTests(unittest.TestCase):
             {"id": "t1", "updated_time": "2026-12-13",
              "participants": {"data": [{"username": "friend"}]}}]}
         with patch.object(meta_dm, "_cfg", return_value=("tok", "123")), \
-             patch("zeno.meta_dm.requests.get", return_value=resp):
+             patch("zeno.meta_dm.requests.get", side_effect=[
+                 Mock(status_code=200, json=lambda: {"id":"777", "instagram_business_account":{"id":"123"}}),
+                 resp]):
             r = meta_dm.list_conversations()
         self.assertTrue(r["ok"])
         self.assertEqual(r["conversations"][0]["participants"], ["friend"])

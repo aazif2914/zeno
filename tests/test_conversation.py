@@ -45,13 +45,18 @@ class ConversationTests(unittest.TestCase):
         self.assertTrue(prompt.endswith("\nyes"))
 
     def test_brief_social_cues_do_not_swallow_a_correction_or_question(self):
-        with patch("zeno.brain.call_brain", return_value={"content": "I’ll focus on the next step."}) as model:
-            for message in ("I passed. What now?", "I meant Zeno, tell me more.",
-                            "Actually, make that about the prototype."):
+        cases = (
+            ("I passed. What now?", "Pick your next milestone."),
+            ("I meant Zeno, tell me more.", "We can plan a short demonstration."),
+            ("Actually, make that about the prototype.", "Show the prototype handling a real request."),
+        )
+        with patch("zeno.brain.call_brain", side_effect=[{"content": answer} for _, answer in cases]) as model:
+            for message, expected in cases:
                 with self.subTest(message=message):
                     reply = run_turn(self.brain, message, "text")["reply"]
                     self.assertIn(message, model.call_args.args[0])
-                    self.assertEqual(reply, "I’ll focus on the next step.")
+                    self.assertEqual(reply, expected)
+        self.assertEqual(model.call_count, len(cases))
         self.assertIn("changes a detail or corrects a misunderstanding", model.call_args.args[0])
 
     def test_model_failure_explains_what_happened_and_what_to_try(self):
@@ -72,11 +77,15 @@ class ConversationTests(unittest.TestCase):
         offer = "Would you like a one-line tagline?"
         self.memory.save_turn(original, offer, "text", thread_id=thread)
         with patch("zeno.providers.ollama.requests.Session.post") as post:
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"capabilities":["completion"]}
             stream = post.return_value.__enter__.return_value
             stream.status_code = 200
             stream.iter_lines.return_value = [b'{"message":{"content":"Amber glow from Orchid."},"done":true}']
             turn = run_turn(self.brain, "Yes. Actually, make it amber.", "text", thread_id=thread)
         self.assertEqual(turn["reply"], "Amber glow from Orchid.")
+        self.assertTrue(post.call_args_list[0].args[0].endswith("/api/show"))
+        self.assertEqual(set(post.call_args_list[0].kwargs["json"]),{"model"})
         self.assertEqual(post.call_args.kwargs["json"]["messages"][-3:], [
             {"role": "user", "content": original},
             {"role": "assistant", "content": offer},

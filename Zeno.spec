@@ -42,6 +42,7 @@ datas = [
     ("assets/fonts", "assets/fonts"),
     ("assets/mark.svg", "assets"),
     ("assets/core.svg", "assets"),
+    ("assets/hey_zeno.npz", "assets"),
     ("assets/logo.png", "assets"),
     ("assets/zeno.ico", "assets"),
     ("config/config.example.json", "config"),

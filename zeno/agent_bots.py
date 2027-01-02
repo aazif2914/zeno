@@ -83,6 +83,18 @@ BOT_PRESETS: dict[str, list[dict[str, str]]] = {
 }
 
 
+LOCAL_MISSIONS = {"Create Inbox task":"task", "Create Google task":"google",
+                  "Save engagement report":"report","Retry app checks":"retry",
+                  "Create customer draft":"draft", "Hold matching order":"hold"}
+for _aid, _missions in {
+    "operator": ("Create Inbox task","Create Google task"),
+    "sales": ("Create Inbox task","Create customer draft","Hold matching order"),
+    "marketer": ("Save engagement report",),
+    "guardian": ("Retry app checks",),
+}.items():
+    BOT_PRESETS[_aid].extend({"name": mission + " · approval", "task_prompt":mission} for mission in _missions)
+
+
 def _store_path(data_dir: Path | None = None) -> Path:
     if data_dir is not None:
         return Path(data_dir) / _STORE_FILE
@@ -184,7 +196,7 @@ def bots_summary(*, data_dir: Path | None = None) -> dict:
     store = _load(data_dir)
     bots = store["bots"]
     by_agent: dict[str, int] = {}
-    counts = {"running": 0, "idle": 0, "done": 0, "stopped": 0, "failed": 0}
+    counts = dict.fromkeys(("running","idle","done","stopped","failed","waiting_approval","partial","denied","queued"),0)
     for b in bots:
         aid = str(b.get("agent_id") or "")
         by_agent[aid] = by_agent.get(aid, 0) + 1
@@ -309,6 +321,32 @@ def delete_bot(bot_id: str, *, data_dir: Path | None = None) -> dict:
     return removed
 
 
+def verify_worker(directory, bid, agent_id):
+    with _store_lock:
+        worker = next((b for b in _workers(_load(directory), bid, directory) if b["id"] == bid), None)
+        if not worker or worker["agent_id"] != agent_id or worker["status"] == "stopped":
+            raise ValueError("Worker is paused, removed or reassigned.")
+
+
+def finish_approval(directory, approval_id, status, output):
+    """Reflect a committed decision in all workers waiting for this exact receipt."""
+    from .agent_runtime import _clean
+    with _store_lock:
+        directory = directory.resolve()
+        store = _load(directory)
+        changed = False
+        for worker in [*store["bots"], *store.get("starter_state", {}).values()]:
+            if worker.get("approval_id") != approval_id:
+                continue
+            if worker["status"] != "stopped":
+                worker["status"] = status
+            worker["last_output"] = _clean(str(output))[:2000]
+            worker["last_error"] = worker["last_output"] if status in ("failed", "partial", "denied") else ""
+            changed = True
+        if changed:
+            _save(store, directory)
+
+
 def run_bot(
     bot_id: str,
     extra_input: str = "",
@@ -343,6 +381,8 @@ def run_bot(
             raise ValueError(f"Bot '{bot.get('name')}' is paused. Resume it before running.")
         if run_key in _active_runs:
             raise ValueError(f"Bot '{bot.get('name')}' is already running.")
+        if bot["status"] == "waiting_approval":
+            return {"ok": True, "bot": dict(bot)}
         bot["status"] = "running"
         _save_worker(store, bot, data_dir)
         _active_runs[run_key] = run_id
@@ -369,11 +409,27 @@ def run_bot(
     error = ""
     output = ""
     try:
-        if llm_fn is not None:
+        mission = bot["task_prompt"].strip().casefold()
+        local_actions = {name.casefold():op for name,op in LOCAL_MISSIONS.items()}
+        if mission in local_actions:
+            from .agent_assignments import propose
+            if brain is None or brain.memory.db_path.parent.resolve() != data_dir:
+                raise ValueError("Select the same workspace as the Inbox.")
+            receipt = propose(brain.memory, aid, local_actions[mission], bot_id=bid)
+            raw = str(receipt)
+            res = dict(status=receipt.status,approval_id=receipt.approval_id,
+                       tools_used=["local_app_review"],playbook_id=aid)
+        elif mission == "review app alerts":
+            from .agent_runtime import local_app_report
+            res = local_app_report(aid, brain, data_dir)
+            raw = res["content"]
+            sources.extend(res["evidence"])
+        elif llm_fn is not None:
             raw = str(llm_fn(_clean(prompt), _clean(system)) or "").strip()
         else:
             res = run_agent_with_tools(aid, prompt, system=system, brain=brain,
-                                       second_brain=second_brain, purpose="heavy", data_dir=data_dir)
+                                       second_brain=second_brain, purpose="heavy", data_dir=data_dir,
+                                       bot_id=bid)
             sources.extend(res["evidence"])
             if res["status"] in ("failed","blocked"):
                 raise ValueError(res["content"])
@@ -402,6 +458,14 @@ def run_bot(
                 current["last_output"] = output
                 current["runs_count"] = int(current.get("runs_count") or 0) + 1
             _save_worker(store, current, data_dir)
-            return {"ok": False, "error": error, "bot": dict(current)} if error else {"ok": True, "bot": dict(current)}
+            response = {"ok": False, "error": error, "bot": dict(current)} if error else {"ok": True, "bot": dict(current)}
         finally:
             _active_runs.pop(run_key, None)
+    # Approval can arrive between the SQLite insert and saving the bot file.
+    # Read SQLite outside the bot lock to preserve the memory -> bot lock order.
+    if res.get("approval_id") and brain is not None:
+        row = brain.memory.approval_result(res["approval_id"])
+        if row:
+            finish_approval(data_dir,res["approval_id"],row["status"],row["output"])
+            response["bot"].update(status=row["status"],last_output=_clean(row["output"]))
+    return response

@@ -1,6 +1,7 @@
 """Update checks against GitHub (read-only check; apply is git pull --ff-only)."""
 from __future__ import annotations
 
+import os
 import subprocess
 
 import requests
@@ -66,7 +67,11 @@ def check_for_update(current_version: str = "") -> dict:
 
 def apply_update() -> dict:
     if not (ROOT / ".git").exists():
-        return {"ok": False, "detail": "not a git checkout — download the new ZENO.zip from GitHub instead"}
+        url = f"https://github.com/{_REPO}/releases/latest"
+        if os.name == "nt":
+            url += "/download/ZenoSetup-x64.exe"
+            return {"ok": False, "url": url, "detail": f"Close Zeno and run the latest Windows installer. Download ZenoSetup-x64.exe at {url}"}
+        return {"ok": False, "url": url, "detail": f"Get the latest release at {url}"}
     r = subprocess.run(["git", "-C", str(ROOT), "pull", "--ff-only"],
                        capture_output=True, text=True, timeout=300)
     out = ((r.stdout or "") + (r.stderr or "")).strip()

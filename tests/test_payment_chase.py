@@ -9,6 +9,7 @@ from zeno.suites import WorkspaceSuite
 class InvoiceLedgerTests(unittest.TestCase):
     def setUp(self):
         self.suite = WorkspaceSuite(":memory:")
+        self.addCleanup(self.suite.close)
 
     def test_add_list_paid_summary(self):
         iid = self.suite.invoice_add("Acme Traders", 5000, "2026-12-30", "web design")

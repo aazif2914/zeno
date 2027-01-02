@@ -48,6 +48,7 @@ class PlanTests(unittest.TestCase):
 class SyllabusSuiteTests(unittest.TestCase):
     def test_upsert_mark_exam(self):
         suite = WorkspaceSuite(":memory:")
+        self.addCleanup(suite.close)
         suite.syllabus_add("Math", "Algebra")
         suite.syllabus_add("Math", "Algebra", done=True)  # upsert to done
         rows = suite.syllabus_list()

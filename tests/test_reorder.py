@@ -31,6 +31,7 @@ class ReorderTests(unittest.TestCase):
 class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.suite = WorkspaceSuite(":memory:")
+        self.addCleanup(self.suite.close)
 
     def test_set_adjust_low(self):
         self.suite.inventory_set("Red paint", 10, 4)

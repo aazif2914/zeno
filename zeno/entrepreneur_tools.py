@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import html
 import time
+import uuid
+from decimal import Decimal, ROUND_HALF_UP
+from math import isfinite
 from datetime import date
 from pathlib import Path
 
@@ -305,6 +308,9 @@ def draft_purchase_order(
     unit_cost: float,
     *,
     out_dir: Path | None = None,
+    currency: str | None = None,
+    data_dir: Path | None = None,
+    due: str = "",
 ) -> dict:
     """Generate a printable Purchase Order HTML draft (never auto-sent)."""
     from .brand_profile import load_brand_profile
@@ -315,14 +321,14 @@ def draft_purchase_order(
     cost = float(unit_cost)
     if not sup or not item:
         raise ValueError("Supplier and SKU/item name are required.")
-    if q <= 0 or cost <= 0:
+    if not all(isfinite(n) and n > 0 for n in (q,cost,q*cost)):
         raise ValueError("Quantity and unit cost must be greater than zero.")
-    bp = load_brand_profile()
+    bp = load_brand_profile(data_dir)
     org = str(bp.get("org_name") or "ZenO Business").strip()
-    cur = str(bp.get("currency") or "USD").strip().upper()
-    total = round(q * cost, 2)
+    cur = str(currency or bp.get("currency") or "USD").strip().upper()
+    total = float((Decimal(str(qty))*Decimal(str(unit_cost))).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP))
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    po_no = f"PO-{stamp}"
+    po_no = f"PO-{stamp}-{uuid.uuid4().hex[:8].upper()}"
     doc = (
         "<!doctype html><html><head><meta charset='utf-8'>"
         f"<title>{html.escape(po_no)}</title>"
@@ -332,9 +338,10 @@ def draft_purchase_order(
         f"<h1>PURCHASE ORDER {html.escape(po_no)}</h1>"
         f"<p><strong>From:</strong> {html.escape(org)}<br>"
         f"<strong>Supplier:</strong> {html.escape(sup)}<br>"
+        f"<strong>Delivery due:</strong> {html.escape(due or 'Not specified')}<br>"
         f"<strong>Date:</strong> {date.today().isoformat()} · <em>Draft — review before sending</em></p>"
         f"<table><tr><th>Item / SKU</th><th>Qty</th><th>Unit Cost ({html.escape(cur)})</th><th>Total</th></tr>"
-        f"<tr><td>{html.escape(item)}</td><td>{q:g}</td><td>{cost:,.2f}</td><td>{total:,.2f}</td></tr></table>"
+        f"<tr><td>{html.escape(item)}</td><td>{html.escape(str(qty))}</td><td>{cost:,.2f}</td><td>{total:,.2f}</td></tr></table>"
         f"<p><strong>Total ({html.escape(cur)}): {total:,.2f}</strong></p></body></html>"
     )
     saved_path = ""
@@ -342,7 +349,8 @@ def draft_purchase_order(
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         p = out_dir / f"{po_no}.html"
-        p.write_text(doc, encoding="utf-8")
+        with p.open("x", encoding="utf-8") as handle:
+            handle.write(doc)
         saved_path = str(p)
     return {
         "ok": True,

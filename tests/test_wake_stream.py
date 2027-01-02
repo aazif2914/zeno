@@ -77,7 +77,9 @@ class StreamingWakeTests(unittest.TestCase):
             for _ in range(25):
                 cb(silence, ears._STREAM_BLOCK, None, None)
             for _ in range(60):
-                if ears.streaming_status()["heard"] >= 1:
+                # The wake counter advances before the worker dispatches the
+                # directive. Wait for the event this assertion actually tests.
+                if self.brain.handle.called:
                     break
                 time.sleep(0.05)
         transcribe.assert_called()

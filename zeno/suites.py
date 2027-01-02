@@ -92,6 +92,10 @@ CREATE TABLE IF NOT EXISTS invoices (
     issued_at REAL NOT NULL,
     paid_at REAL
 );
+CREATE TABLE IF NOT EXISTS invoice_imports (
+    customer_key TEXT NOT NULL, reference TEXT NOT NULL, invoice_id INTEGER UNIQUE NOT NULL,
+    currency TEXT NOT NULL, tax TEXT, PRIMARY KEY(customer_key, reference)
+);
 CREATE TABLE IF NOT EXISTS marks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student TEXT NOT NULL,
@@ -493,6 +497,35 @@ class WorkspaceSuite:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    def import_invoice(self, customer, reference, amount, currency, due, tax):
+        """One external invoice reference per customer, even after a restart."""
+        identity=(" ".join(customer.casefold().split()),reference.upper())
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing=conn.execute(
+                    "SELECT i.id,i.amount,i.due_date,x.currency,x.tax FROM invoice_imports x "
+                    "JOIN invoices i ON i.id=x.invoice_id WHERE customer_key=? AND reference=?",identity
+                ).fetchone()
+                if existing:
+                    if tuple(existing)[1:] != (float(amount),due,currency,tax):
+                        raise ValueError("That invoice reference already has different terms. Check Invoices.")
+                    return existing[0],False
+                cur=conn.execute(
+                    "INSERT INTO invoices(customer,amount,due_date,note,issued_at) VALUES(?,?,?,?,?)",
+                    (customer,float(amount),due,f"{reference} · {currency} · tax {tax or 'unknown'}",time.time()))
+                conn.execute("INSERT INTO invoice_imports VALUES(?,?,?,?,?)",(*identity,cur.lastrowid,currency,tax))
+                return cur.lastrowid,True
+            except Exception:
+                conn.rollback()
+                raise
+
+    def receivables(self):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT i.id,i.amount,i.due_date,x.currency,x.tax FROM invoices i "
+                "LEFT JOIN invoice_imports x ON i.id=x.invoice_id WHERE i.status='issued' ORDER BY i.due_date")]
+
     def invoice_mark_paid(self, invoice_id: int) -> bool:
         with self._connect() as conn:
             cur = conn.execute(
@@ -503,14 +536,19 @@ class WorkspaceSuite:
 
     def invoice_summary(self) -> dict:
         with self._connect() as conn:
+            groups=conn.execute(
+                "SELECT COALESCE(x.currency,'unspecified') AS code, i.status, SUM(i.amount) AS total "
+                "FROM invoices i LEFT JOIN invoice_imports x ON i.id=x.invoice_id GROUP BY code,i.status").fetchall()
+            mixed=len({r["code"] for r in groups})>1
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM invoices WHERE status='issued'"
             ).fetchone()
             paid = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM invoices WHERE status='paid'"
             ).fetchone()
-        return {"outstanding_count": row["n"], "outstanding_total": round(float(row["total"]), 2),
-                "paid_count": paid["n"], "paid_total": round(float(paid["total"]), 2)}
+        return {"outstanding_count": row["n"], "outstanding_total": None if mixed else round(float(row["total"]), 2),
+                "paid_count": paid["n"], "paid_total": None if mixed else round(float(paid["total"]), 2),
+                "by_currency":[dict(r) for r in groups]}
 
     # ── Marks (parent notes) ────────────────────────────────────────────────
 

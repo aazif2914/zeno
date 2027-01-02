@@ -515,7 +515,7 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
             )
             return f"Saved to Second Brain as #{eid} [{args.get('domain') or 'business'}]: {args.get('title')}"
         except ValueError as exc:
-            return str(exc)
+            return ActionResult(str(exc), "failed")
     if name == "search_web":
         from .ecommerce import scout
 
@@ -641,7 +641,7 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
         what = str(args.get("text") or "").strip()
         mins = max(1, int(args.get("minutes") or 10))
         if not what:
-            return "No reminder text provided."
+            return ActionResult("No reminder text provided.", "failed")
         item = add_reminder(what, mins * 60)
         return ActionResult(f"Reminder set for {mins} minute(s): {item['text']}", "done")
     if name == "read_document":
@@ -649,16 +649,16 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
 
         res = ingest_document(mem, str(args.get("path") or ""))
         if not res.get("ok"):
-            return res.get("detail") or "Could not read document."
+            return ActionResult(res.get("detail") or "Could not read document.", "failed")
         return f"{res['detail']}\nPreview: {res.get('preview', '')}"
     if name == "start_workflow":
         from .orchestrator import start_objective
 
         goal = str(args.get("goal") or "").strip()
         if not goal:
-            return "No workflow goal provided."
+            return ActionResult("No workflow goal provided.", "failed")
         oid = start_objective(brain, goal)
-        return f"Workflow #{oid} queued for: {goal}"
+        return ActionResult(f"Workflow #{oid} queued for: {goal}", "queued")
     if name == "switch_mode":
         from .modes import set_active_mode
 
@@ -688,7 +688,7 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
             )
             return f"Deal #{did} added: {args.get('name')}"
         except (TypeError, ValueError) as exc:
-            return str(exc)
+            return ActionResult(str(exc), "failed")
     if name == "position_size":
         from .suites import position_size
 
@@ -731,7 +731,7 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
                 cid = brain.suite.card_add(subj or "General", str(args.get("question") or ""), str(args.get("answer") or ""))
                 return f"Flashcard #{cid} added."
             except ValueError as exc:
-                return str(exc)
+                return ActionResult(str(exc), "failed")
         due = brain.suite.card_due(subject=subj, limit=5)
         if not due:
             return "No flashcards due right now."
@@ -771,7 +771,7 @@ def execute_tool_call(brain, name: str, raw_args) -> str:
                 )
                 return f"Decision #{did} logged."
             except ValueError as exc:
-                return str(exc)
+                return ActionResult(str(exc), "failed")
         rows = brain.suite.decision_list(limit=15)
         if not rows:
             return "No decisions logged yet."

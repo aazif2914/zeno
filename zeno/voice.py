@@ -145,6 +145,7 @@ KOKORO_VOICES: dict[str, dict[str, str]] = {
 DEFAULT_KOKORO_SPEED = 1.08
 _VOICE_STATE_LOCK = threading.RLock()
 _HINDI_SCRIPT = re.compile(r"[ऄ-हक़-ॡ]")
+_TAMIL_SCRIPT = re.compile(r"[\u0b80-\u0bff]")
 HINDI_SAMPLE_LINE = "नमस्ते। बताइए, आज मैं आपकी क्या मदद करूँ?"
 
 
@@ -767,6 +768,10 @@ def _resolve_model_path(model: str) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+_piper_lock = threading.RLock()
+_piper_latest = {}
+
+
 def _synth_piper(text: str, profile: dict, out_wav: Path) -> bool:
     model = str(profile.get("piper_model") or "")
     if not model:
@@ -778,9 +783,18 @@ def _synth_piper(text: str, profile: dict, out_wav: Path) -> bool:
         import piper  # type: ignore
 
         if hasattr(piper, "PiperVoice"):
-            pv = piper.PiperVoice.load(str(model_path))
-            with wave.open(str(out_wav), "wb") as wf:
-                pv.synthesize(text, wf)
+            with _piper_lock:
+                key = (model_path,model_path.stat().st_mtime_ns)
+                pv = _piper_latest.get(key)
+                if pv is None:
+                    _piper_latest.clear()
+                    pv = piper.PiperVoice.load(str(model_path))
+                    _piper_latest[key] = pv
+                with wave.open(str(out_wav), "wb") as wf:
+                    if hasattr(pv,"synthesize_wav"):
+                        pv.synthesize_wav(text,wf)
+                    else:
+                        pv.synthesize(text, wf)
             if out_wav.exists() and out_wav.stat().st_size > 44:
                 return True
     except Exception:
@@ -968,9 +982,10 @@ def play_wav(path: Path) -> bool:
         device = str((load_settings().get("audio") or {}).get("output_device") or "")
         if device and device.lower() != "default":
             import sounddevice as sd
+            dev_arg = int(device) if device.isascii() and device.isdigit() else device
 
             with wave.open(str(path), "rb") as audio:
-                with sd.RawOutputStream(device=device, samplerate=audio.getframerate(),
+                with sd.RawOutputStream(device=dev_arg, samplerate=audio.getframerate(),
                                         channels=audio.getnchannels(), dtype="int16") as output:
                     samples = audio.readframes(audio.getnframes())
                     report_start()
@@ -1002,16 +1017,14 @@ def play_wav(path: Path) -> bool:
                 report_start()
                 if interrupted():
                     return True
-                if turn is not None:
-                    with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
-                        until = time.monotonic() + 120
-                        while proc.poll() is None:
-                            if interrupted() or time.monotonic() >= until:
-                                proc.kill()
-                                return interrupted()
-                            time.sleep(.025)
-                        return proc.returncode == 0
-                return subprocess.run(args, capture_output=True, timeout=120, **hidden_subprocess_kwargs()).returncode == 0
+                with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                    until = time.monotonic() + 120
+                    while proc.poll() is None:
+                        if interrupted() or time.monotonic() >= until:
+                            proc.kill()
+                            return interrupted()
+                        time.sleep(.025)
+                    return proc.returncode == 0
     except Exception:
         return False
     return False
@@ -1085,10 +1098,12 @@ def _edge_stream_emit(text: str, profile: dict, emit) -> None:
         comm = edge_tts.Communicate(
             text, str(profile.get("edge_voice") or "en-GB-OliverNeural"), **kwargs)
         async for chunk in comm.stream():
+            if voice_is_local():
+                return
             if chunk.get("type") != "audio":
                 continue
             audio.extend(chunk.get("data") or b"")
-        if audio:
+        if audio and not voice_is_local():
             emit_segment(decode_all())
 
     asyncio.run(asyncio.wait_for(_run(), timeout=30))
@@ -1120,6 +1135,9 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
     local = voice_is_local()
     if _HINDI_SCRIPT.search(clean):
         profile = _hindi_profile(profile)
+    if _TAMIL_SCRIPT.search(clean):
+        local = True
+        profile = {**profile,"kokoro_voice":""}
     explicit_kokoro = str(_read_voice_state().get("kokoro_voice") or "").strip().lower() in KOKORO_VOICES
     from .cloud_speech import selected_provider
     explicit_cloud = not local and bool(selected_provider("tts"))
@@ -1138,7 +1156,7 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
             k_path.unlink(missing_ok=True)
         except Exception:
             pass
-    if not local and not explicit_cloud and _has_edge_tts() and _has_miniaudio():
+    if not local and not explicit_cloud and not _TAMIL_SCRIPT.search(clean) and _has_edge_tts() and _has_miniaudio():
         try:
             _edge_stream_emit(clean, profile, _emit)
             if emitted:
@@ -1199,6 +1217,13 @@ def synthesize(text: str, profile_name: str | None = None,
     local = voice_is_local()
     if _HINDI_SCRIPT.search(text or ""):
         profile = _hindi_profile(profile)
+    if _TAMIL_SCRIPT.search(text or ""):
+        from .tamil import voice_path
+        if not voice_path().is_file():
+            return {"ok":False,"detail":"Install offline Tamil speech in Extensions."}
+        local = True
+        profile = {**profile,"engine":"piper","piper_model":str(voice_path()),
+                   "kokoro_voice":"","fallback_engines":[],"pitch":1.0,"intensity":0.0}
     cache_path: Path | None = None
     from .cloud_speech import selected_provider
     if len(text or "") <= 240 and not selected_provider("tts"):
@@ -1243,9 +1268,9 @@ def synthesize(text: str, profile_name: str | None = None,
             if eng_name in _tts_latched and len(candidates) > 1:
                 continue
             try:
+                t0 = time.perf_counter()
                 if fn(text, profile, raw):
                     _record_tts_result(eng_name, True)
-                    t0 = time.time()
                     if eng_name == "kokoro-neural" and float(profile.get("pitch", 1.0)) == 1.0 and float(profile.get("intensity", 0.0)) == 0.0:
                         shutil.copyfile(raw, out_wav)
                     else:
@@ -1263,7 +1288,7 @@ def synthesize(text: str, profile_name: str | None = None,
                     secs = (out_wav.stat().st_size / (sr_div * 2)) if out_wav.exists() else 0
                     return {"ok": True, "engine": eng_name, "profile": name,
                             "wav": str(out_wav), "seconds": round(float(secs), 2),
-                            "took_s": round(time.time() - t0, 2)}
+                            "took_s": round(time.perf_counter() - t0, 2)}
                 _record_tts_result(eng_name, False)
             except Exception:
                 _record_tts_result(eng_name, False)

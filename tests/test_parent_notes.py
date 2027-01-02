@@ -38,6 +38,7 @@ class ParentNotesTests(unittest.TestCase):
 class MarksSuiteTests(unittest.TestCase):
     def test_add_validate_list(self):
         suite = WorkspaceSuite(":memory:")
+        self.addCleanup(suite.close)
         suite.mark_add("Asha", "Math", 80, 100, exam="Midterm")
         self.assertEqual(suite.marks_list()[0]["exam"], "Midterm")
         self.assertEqual(len(suite.marks_list(student="Asha")), 1)

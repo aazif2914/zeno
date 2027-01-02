@@ -15,6 +15,7 @@ class LiveConnect:
         self.lock = threading.RLock()
         self.owner = ""
         self.offers = {}
+        self.offer_connection = None
         self.turn = threading.Lock()
         self.session = None
 
@@ -25,6 +26,7 @@ class LiveConnect:
                 raise ValueError("Pair and connect this phone securely first.")
             self.owner = device_id
             self.offers.clear()
+            self.offer_connection = None
             self.session = None
 
     def ring(self):
@@ -47,7 +49,7 @@ class LiveConnect:
                 ticket, expiry = secrets.token_urlsafe(24), time.monotonic() + 120
             current[key] = ticket, expiry, row
             detail = mask_secrets(str(row["detail"]))
-            if detail != row["detail"] or private_input(detail):
+            if row["kind"] in ("tool_draft","tool_install","tool_forget","skill_run","navigation_task", "invoice_sheet", "desktop_sequence") or detail != row["detail"] or private_input(detail):
                 detail = "Private request. Review on the PC."
                 current[key] = "", expiry, row
             elif len(detail) > 600:
@@ -64,6 +66,10 @@ class LiveConnect:
             if not self._authorized(conn):
                 conn.send(build("inbox", {"enabled": False}))
                 return
+            if self.offer_connection is not conn:
+                self.offers.clear()
+                self.session = None
+                self.offer_connection = conn
             if kind == "inbox":
                 conn.send(build("inbox", self._inbox()))
             elif kind == "decision":

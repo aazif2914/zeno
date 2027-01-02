@@ -88,3 +88,42 @@ def invoke(target: dict) -> dict:
         return {"ok": False, "detail": "The approved button is no longer valid."}
     return _call("invoke", hwnd=hwnd, pid=pid, name=name, runtime_id=runtime_id)
 
+
+def discover_controls(hwnd: int, *, query: str = "", max_items: int = 40) -> dict:
+    """Read-only control discovery with secret filtering and duplicate-label ambiguity flags."""
+    if type(hwnd) is not int or not 0 < hwnd < 2**63:
+        return {"ok": False, "detail": "Choose an open window first."}
+    listed = buttons(hwnd)
+    if not listed.get("ok"):
+        return listed
+    q = str(query or "").strip().casefold()
+    cap = max(1, min(int(max_items), 100)) if type(max_items) is int else 40
+    raw = [b for b in (listed.get("buttons") or []) if isinstance(b, dict) and isinstance(b.get("name"), str)]
+    counts: dict[str, int] = {}
+    for item in raw:
+        key = item["name"].strip().casefold()
+        counts[key] = counts.get(key, 0) + 1
+    scored: list[tuple[int, dict]] = []
+    for item in raw:
+        name = item["name"]
+        low = name.strip().casefold()
+        if q:
+            if q == low:
+                rank = 0
+            elif low.startswith(q):
+                rank = 1
+            elif q in low:
+                rank = 2
+            else:
+                continue
+        else:
+            rank = 0
+        scored.append((rank, {
+            "name": name,
+            "runtime_id": item.get("runtime_id", ""),
+            "ambiguous": counts.get(low, 0) > 1,
+        }))
+    scored.sort(key=lambda pair: (pair[0], pair[1]["name"].casefold()))
+    controls = [entry for _, entry in scored[:cap]]
+    return {"ok": True, "pid": listed.get("pid"), "controls": controls, "truncated": len(scored) > cap}
+

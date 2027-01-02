@@ -28,7 +28,26 @@ def merged_jobs():
     return recent_jobs() + video_jobs()
 
 
-def _download(response, filename):
+def _video_info(path):
+    """Check the file independently of the worker's success response."""
+    try:
+        import av
+
+        with av.open(str(path), format="mp4", options={"protocol_whitelist": "file"}) as clip:
+            stream = clip.streams.video[0]
+            if not (0 < stream.width <= 8192 and 0 < stream.height <= 8192):
+                raise ValueError("Invalid dimensions")
+            duration = float(stream.duration * stream.time_base) if stream.duration else 0
+            if duration <= 0 or next(clip.decode(stream), None) is None:
+                raise ValueError("Missing video")
+            return dict(duration_seconds=duration, width=stream.width, height=stream.height)
+    except ImportError as exc:
+        raise ValueError("Install PyAV to verify video downloads.") from exc
+    except Exception as exc:
+        raise ValueError("Unreadable video stream or duration.") from exc
+
+
+def _download(response, filename, *, metadata=None):
     if not re.fullmatch(r"[a-f0-9]{32}\.mp4", filename):
         raise ValueError("Unsafe filename")
     if int(response.headers.get("Content-Length", 0)) > MAX_BYTES:
@@ -56,7 +75,10 @@ def _download(response, filename):
             with tmp.open("rb") as src:
                 if src.read(8)[4:] != b"ftyp":
                     raise ValueError("Invalid MP4")
+            info = _video_info(tmp)
             tmp.replace(target)
+            if metadata is not None:
+                metadata.update(info)
             return str(target)
         finally:
             fp.close()
@@ -88,9 +110,18 @@ def _request(ep, method, suffix="", **kwargs):
 
 
 def _poll(ep, jid):
+    from .providers import outcomes
+    from .providers.router import _model_label
+    start = time.monotonic()
     def update(**fields):
         with _lock:
             _jobs[jid].update(fields)
+            if fields.get("status") in ("completed","failed"):
+                done = fields["status"] == "completed"
+                elapsed = round((time.monotonic()-start)*1000)
+                outcomes.record("media","gpu_worker",_model_label(ep.get("model")),
+                                "answered" if done else "failed",elapsed,
+                                elapsed if done else None,verified=done)
 
     try:
         deadline = time.monotonic() + 3600
@@ -101,9 +132,10 @@ def _poll(ep, jid):
             if info.get("job_id", jid) != jid:
                 raise ValueError("Job mismatch")
             if status == "completed":
+                info = {}
                 with _request(ep, "GET", "/" + jid + "/file", stream=True) as response:
-                    path = _download(response, jid + ".mp4")
-                update(status="completed", path=path, progress=1)
+                    path = _download(response, jid + ".mp4", metadata=info)
+                update(status="completed", path=path, progress=1, **info)
                 return
             if status not in ("running", "queued"):
                 raise ValueError("Render failed")

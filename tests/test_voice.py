@@ -230,6 +230,13 @@ class TestBrainVoiceCommands(unittest.TestCase):
             self.assertIn("Voice off", out)
             self.assertFalse(self.brain.voice_on)
 
+    def test_greeting_keeps_due_notice_and_acknowledges_wake(self):
+        from zeno import initiative
+        with mock.patch.object(initiative,"suggestion", return_value={"text":"One reminder is due."}):
+            response = initiative.greeting(self.brain.memory)
+        self.assertIn("here",response)
+        self.assertIn("One reminder is due.",response)
+
 
 class TestVoiceSetup(unittest.TestCase):
     def test_picker_chooses_and_saves(self):

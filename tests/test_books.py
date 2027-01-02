@@ -25,6 +25,7 @@ class FiscalRangeTests(unittest.TestCase):
 class ExportTests(unittest.TestCase):
     def setUp(self):
         self.suite = WorkspaceSuite(":memory:")
+        self.addCleanup(self.suite.close)
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
 

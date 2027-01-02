@@ -22,7 +22,7 @@ def build_briefing(memory, store_fn=None) -> str:
             for o in (st.get("orders") or [])[:3]:
                 parts.append(f"Order #{o.get('id')} for {o.get('total')} {o.get('currency')}.")
     except Exception:
-        pass
+        parts.append("Store status unavailable — check WooCommerce in Apps.")
 
     # Approvals (most important!)
     pending = memory.pending_approvals() if memory is not None else []

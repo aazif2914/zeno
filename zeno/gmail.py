@@ -34,8 +34,9 @@ def inbox(limit: int = 10) -> dict:
     cfg = _cfg()
     if not (cfg["user"] and cfg["password"]):
         return {"ok": False, "detail": gmail_status()["detail"]}
-    mail = imaplib.IMAP4_SSL(cfg["host"], timeout=30)
+    mail = None
     try:
+        mail = imaplib.IMAP4_SSL(cfg["host"], timeout=10)
         mail.login(cfg["user"], cfg["password"])
         selected, _ = mail.select("INBOX", readonly=True)
         if selected != "OK":
@@ -57,10 +58,13 @@ def inbox(limit: int = 10) -> dict:
             messages.append({"from": parsed.get("From", ""), "subject": parsed.get("Subject", ""),
                              "date": parsed.get("Date", "")})
         return {"ok": True, "messages": messages}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "detail": f"IMAP failed: {str(e)[:250]}"}
+    except imaplib.IMAP4.error:
+        return {"ok": False, "detail": "IMAP authentication failed. Check Gmail access."}
+    except Exception:
+        return {"ok": False, "detail": "IMAP failed. Check your connection."}
     finally:
         try:
-            mail.logout()
+            if mail is not None:
+                mail.logout()
         except Exception:
             pass

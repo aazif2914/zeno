@@ -48,6 +48,7 @@ class FifoTests(unittest.TestCase):
 class ImportDedupeTests(unittest.TestCase):
     def test_reimport_is_noop(self):
         suite = WorkspaceSuite(":memory:")
+        self.addCleanup(suite.close)
         first = import_tradebook(suite, ZERODHA)
         self.assertEqual(first["imported"], 5)
         self.assertEqual(first["stats"]["realized"], 2495.0)

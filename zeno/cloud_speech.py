@@ -32,6 +32,8 @@ def _settings() -> dict:
 
 
 def selected_provider(kind: str) -> str:
+    if kind=="stt" and config.companion_settings().get("tamil_speech"):
+        return ""
     return str(_settings().get(kind) or "")
 
 

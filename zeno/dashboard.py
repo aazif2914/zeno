@@ -72,7 +72,10 @@ def make_handler(brain):
     if _brain_memory is not None:
         _command_router = make_phone_command_router(_brain_memory, connect_gateway)
         connect_gateway.chat_handler = make_thread_chat(
-            _brain_memory, connect_gateway.registry, command_router=_command_router)
+            _brain_memory, connect_gateway.registry, command_router=_command_router,
+            owner_access=lambda device: bool(connect_gateway.tls and device.get("id")
+                and device["id"] == connect_gateway.companion.owner
+                and (connect_gateway.registry.get(device["id"]) or {}).get("tier") in ("control","dangerous")))
 
     def _connect_event(device, payload):
         if payload.get("kind") != "notification":
@@ -95,6 +98,12 @@ def make_handler(brain):
         task = str(payload.get("task") or "").strip()
         if not task or len(task) > 4000:
             return {"ok": False, "error": "empty or oversized mesh task"}
+        from .actions import requires_local_review
+        from .ears import strip_leading_wake_word
+        from .tool_builder import requested
+        _, command = strip_leading_wake_word(task)
+        if requires_local_review(command) or requested(command):
+            return {"ok": False, "error": "Review this request on the PC."}
         return {"ok": True, "reply": str(brain.handle(task))[:8000]}
 
     connect_gateway.mesh_handler = _mesh_task
@@ -191,6 +200,10 @@ def make_handler(brain):
                     return None
                 from .initiative import pulse, suggestion
                 return self._json({"notice": suggestion(m), "pulse": pulse(m)})
+            if u.path == "/api/assistant-identity":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Open Settings on this PC."}, 403)
+                return self._json(m.assistant_identity())
             if u.path == "/api/owner":
                 if not self._require_token("Reload the dashboard."):
                     return None
@@ -380,6 +393,55 @@ def make_handler(brain):
             if u.path == "/api/status":
                 return self._json({"facts": m.fact_count(), "knowledge": m.knowledge_count(),
                                    "pending_approvals": len(m.pending_approvals()), "watchers": m.list_watchers()})
+            if u.path == "/api/app-watch":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Inbox on this computer."}, 403)
+                if not self._require_token():
+                    return
+                from .app_watch import status as app_status
+                return self._json(app_status(brain.memory))
+            if u.path == "/api/ops-risks":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Inbox on this computer."}, 403)
+                if not self._require_token():
+                    return
+                from .ops_risks import build_ops_risks
+                return self._json(build_ops_risks(
+                    brain.memory, suite=getattr(brain, "suite", None), require_invoices=True
+                ))
+            if u.path == "/api/procedures":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Extensions on this computer."}, 403)
+                if not self._require_token():
+                    return
+                from .procedures import list_records
+                return self._json({"items": list_records(brain.memory)})
+            if u.path == "/api/auto-policy":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Extensions on this computer."}, 403)
+                if not self._require_token():
+                    return
+                from .auto_policy import get_policy
+                return self._json(get_policy(brain.memory))
+            if u.path == "/api/diagnostics":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Extensions on this computer."}, 403)
+                if not self._require_token():
+                    return
+                from .procedures import export_sanitized
+                from .providers.outcomes import summary_by_task, system_memory
+                return self._json({
+                    "memory": system_memory(),
+                    "routing": summary_by_task(),
+                    "procedures_export": export_sanitized(brain.memory),
+                })
+            if u.path == "/api/mail-watch":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Inbox on this PC."}, 403)
+                if not self._require_token():
+                    return
+                from .mail_watch import status as mail_status
+                return self._json(mail_status(brain.memory))
             if u.path == "/api/zeno-mode":
                 from .config import load_settings
                 if not self._require_token():
@@ -387,6 +449,11 @@ def make_handler(brain):
                 cfg = load_settings()
                 return self._json({"first_launch": not cfg.get("mode_intro_seen"),
                                    "mode": cfg.get("zeno_mode") or ""})
+            if u.path == "/api/local-models/status":
+                if not self._require_token():
+                    return
+                from .providers.ollama import status
+                return self._json(status())
             if u.path == "/api/local-models":
                 if not self._require_token():
                     return
@@ -421,7 +488,14 @@ def make_handler(brain):
                 slot = parse_qs(u.query).get("slot", ["gpu_primary"])[0]
                 if slot not in ("gpu_primary", "gpu_worker"):
                     return self._json({"error":"Unknown GPU slot"}, 400)
-                return self._json({"health": probe_gpu_endpoint(slot)})
+                from .config import interaction_settings, load_settings
+                mode = load_settings().get("zeno_mode")
+                query = parse_qs(u.query)
+                if mode == "local" or interaction_settings().get("local_only"):
+                    return self._json({"health": {"ok": False, "error": "Local mode blocks GPU requests."}})
+                if "watch" in query and mode != "power":
+                    return self._json({"health": {"ok": False, "error": "Select Power to monitor this GPU."}})
+                return self._json({"health": probe_gpu_endpoint(slot, refresh=query.get("refresh") == ["1"])})
             if u.path == "/api/keys":
                 from .config import gpu_endpoint
                 slots = {slot: {k: v for k,v in gpu_endpoint(slot).items() if k in ("base_url","model")}
@@ -601,7 +675,7 @@ def make_handler(brain):
                     return None
                 from .agent_bots import bots_summary
 
-                return self._json(bots_summary())
+                return self._json(bots_summary(data_dir=m.db_path.parent))
             if u.path == "/api/team-room":
                 if not self._require_token("Reload the dashboard to open the War Room."):
                     return None
@@ -728,7 +802,8 @@ def make_handler(brain):
                 return self._json({"fields": setup_fields(service)})
             if u.path == "/api/services/status":
                 from .service_setup import statuses
-                return self._json(statuses())
+                from .app_conversation import examples
+                return self._json({key: dict(value, examples=examples(key)) for key, value in statuses().items()})
             if u.path == "/api/audio/devices":
                 from .config import load_settings
 
@@ -861,7 +936,8 @@ def make_handler(brain):
                     from .phone_pa import build_twiml_gather
 
                     return self._send(build_twiml_gather(reply, "", end_call=True), ctype="text/xml; charset=utf-8")
-                if length < 0 or length > 1_048_576:
+                max_body = 2_810_000 if target.path == "/api/invoice-compare" else 1_048_576
+                if length < 0 or length > max_body:
                     return self._json({"error": "Request body is too large."}, 413)
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
@@ -892,6 +968,25 @@ def make_handler(brain):
 
         def _post(self, path, body):
             m = brain.memory
+            if path == "/api/extensions":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error":"Open Extensions on this computer."}, 403)
+                from .extensions import operate
+                try:
+                    return self._json(operate(brain,body))
+                except ValueError as error:
+                    if type(error) is ValueError:
+                        return self._json({"error":str(error)},400)
+                except Exception:
+                    pass
+                return self._json({"error":"The extension didn't respond. Check setup and retry."},503)
+            if path == "/api/assistant-identity":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Open Settings on this PC."}, 403)
+                try:
+                    return self._json(m.save_assistant_identity(body))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
             if path == "/api/owner":
                 from .daily_context import clear_weather, refresh_weather, save_owner
                 try:
@@ -947,7 +1042,7 @@ def make_handler(brain):
 
                 try:
                     interaction = set_interaction(body)
-                    if body.get("local_only") is True or body.get("prefer_ollama") is True:
+                    if {"local_only","prefer_ollama","warm_fallback","gpu_for_chat"}.intersection(body):
                         preload_preferred()
                     return self._json({"interaction": interaction})
                 except ValueError as error:
@@ -959,6 +1054,8 @@ def make_handler(brain):
 
                 try:
                     chosen = select_zeno_mode(str(body.get("mode") or "").strip().lower())
+                    from .providers.ollama import preload_preferred
+                    preload_preferred()
                     return self._json({"ok": True, "zeno_mode": chosen or "", "interaction": interaction_settings()})
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
@@ -1437,6 +1534,12 @@ def make_handler(brain):
                         approval_id = body.get("approval_id")
                         if type(approval_id) is not int or not 0 < approval_id < 2**63:
                             return self._json({"error": "Choose a pending approval."}, 400)
+                        if (m.get_approval(approval_id) or {}).get("kind") in ("tool_draft","tool_install","tool_forget","skill_run"):
+                            return self._json({"error":"Review personal tools on this computer."},409)
+                        if (m.get_approval(approval_id) or {}).get("kind") == "invoice_sheet":
+                            return self._json({"error": "Review the spreadsheet change on this PC."}, 409)
+                        if (m.get_approval(approval_id) or {}).get("kind") == "navigation_task":
+                            return self._json({"error": "Review navigation steps on the PC."}, 409)
                         result = phone_approvals.start(approval_id)
                         if not result["ok"]:
                             return self._json({"error": result["detail"]}, 409)
@@ -1541,6 +1644,7 @@ def make_handler(brain):
             if path == "/api/bots":
                 from .agent_bots import bots_summary, delete_bot, deploy_bot, restore_bot, run_bot, toggle_bot
 
+                directory = brain.memory.db_path.parent
                 action = str(body.get("action") or "deploy").strip().lower()
                 try:
                     if action == "deploy":
@@ -1549,26 +1653,26 @@ def make_handler(brain):
                             str(body.get("name") or ""),
                             str(body.get("task_prompt") or body.get("task") or ""),
                             role=str(body.get("role") or "worker_bot"),
-                            source=str(body.get("source") or "ui"),
+                            source=str(body.get("source") or "ui"), data_dir=directory,
                         )
-                        return self._json({"ok": True, "bot": bot, "summary": bots_summary()}, 201)
+                        return self._json({"ok": True, "bot": bot, "summary": bots_summary(data_dir=directory)}, 201)
                     if action == "run":
                         res = run_bot(
                             str(body.get("id") or ""),
                             extra_input=str(body.get("input") or ""),
-                            second_brain=brain.second_brain, brain=brain,
+                            second_brain=brain.second_brain, brain=brain, data_dir=directory,
                         )
-                        return self._json({**res, "summary": bots_summary()})
+                        return self._json({**res, "summary": bots_summary(data_dir=directory)})
                     if action == "toggle":
                         enabled_val = body.get("enabled")
-                        bot = toggle_bot(str(body.get("id") or ""), None if enabled_val is None else bool(enabled_val))
-                        return self._json({"ok": True, "bot": bot, "summary": bots_summary()})
+                        bot = toggle_bot(str(body.get("id") or ""), None if enabled_val is None else bool(enabled_val), data_dir=directory)
+                        return self._json({"ok": True, "bot": bot, "summary": bots_summary(data_dir=directory)})
                     if action == "delete":
-                        removed = delete_bot(str(body.get("id") or ""))
-                        return self._json({"ok": True, "removed": removed, "summary": bots_summary()})
+                        removed = delete_bot(str(body.get("id") or ""), data_dir=directory)
+                        return self._json({"ok": True, "removed": removed, "summary": bots_summary(data_dir=directory)})
                     if action == "restore":
-                        bot = restore_bot(body.get("bot") or {})
-                        return self._json({"ok": True, "bot": bot, "summary": bots_summary()})
+                        bot = restore_bot(body.get("bot") or {}, data_dir=directory)
+                        return self._json({"ok": True, "bot": bot, "summary": bots_summary(data_dir=directory)})
                     return self._json({"error": f"Unknown bot action '{action}'."}, 400)
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
@@ -1746,7 +1850,10 @@ def make_handler(brain):
                     return self._json({"error": "Open Zeno on this PC."}, 403)
                 from .providers.ollama import install_default
                 try:
-                    return self._json({"selected": install_default()})
+                    selected = install_default()
+                    from .providers.ollama import preload_preferred
+                    preload_preferred()
+                    return self._json({"selected": selected})
                 except (OSError, ValueError, AttributeError):
                     return self._json({"error": "Check that Ollama is running and has internet and disk space, then refresh."}, 503)
             if path == "/api/local-models":
@@ -1757,6 +1864,8 @@ def make_handler(brain):
                     if model not in chat_models():
                         return self._json({"error": "Choose an installed local chat model."}, 400)
                     save_ollama_chat_model(model)
+                    from .providers.ollama import preload_preferred
+                    preload_preferred()
                     return self._json({"selected": model})
                 except (OSError, ValueError):
                     return self._json({"error": "Check Ollama and your config file, then retry."}, 503)
@@ -1905,6 +2014,10 @@ def make_handler(brain):
                     mark_reminders_done(items)
                 return self._json({"acknowledged": bool(items)})
             if path == "/api/conversation/clear":
+                if hasattr(brain, "app_conversation"):
+                    brain.app_conversation.clear()
+                if hasattr(brain, "mail_conversation"):
+                    brain.mail_conversation.clear()
                 return self._json({"deleted": brain.memory.clear_turns()})
             if path == "/api/threads/active":
                 thread_id = body.get("id")
@@ -1922,6 +2035,10 @@ def make_handler(brain):
                 if path.endswith("/delete"):
                     if not brain.memory.delete_thread(thread_id):
                         return self._json({"error": "This conversation was deleted."}, 404)
+                    if hasattr(brain, "mail_conversation"):
+                        brain.mail_conversation.clear(thread_id)
+                    if hasattr(brain, "app_conversation"):
+                        brain.app_conversation.clear(thread_id)
                     return self._json({"deleted": True})
                 title, pinned = body.get("title"), body.get("pinned")
                 if title is not None:
@@ -1982,12 +2099,18 @@ def make_handler(brain):
                 request_id = body.get("request_id", "")
                 if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f-]{0,64}", request_id):
                     return self._json({"error": "Invalid request ID."}, 400)
+                if request_id and not brain.memory.claim_chat_request(request_id):
+                    from .mail_conversation import MailConversation
+                    reader = getattr(brain, "mail_conversation", None)
+                    if (attachments or not isinstance(reader, MailConversation)
+                            or not reader.claim_invoice_retry(thread_id, request_id, text)):
+                        return self._json({"error": "This request was already received. Check the conversation or activity before trying again."}, 409)
                 if not attachments and self._phone_setup(text):
                     return self._show_connect(text)
                 turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments,
                                 early_voice=True, request_id=request_id)
                 if not turn.get("spoken_early"):
-                    self._speak_turn(text, turn["reply"], turn.get("delivery", "natural"))
+                    self._speak_turn(text, turn.get("spoken_reply") or turn["reply"], turn.get("delivery", "natural"))
                 return self._json(turn)
             if path == "/api/speaker":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
@@ -2044,7 +2167,7 @@ def make_handler(brain):
                         return self._show_connect(heard)
                     turn = run_turn(brain, heard, "voice", thread_id=thread_id, early_voice=True)
                     if not turn.get("spoken_early"):
-                        self._speak_turn(heard, turn["reply"], turn.get("delivery", "natural"))
+                        self._speak_turn(heard, turn.get("spoken_reply") or turn["reply"], turn.get("delivery", "natural"))
                 return self._json({"ok": True, **turn, "engine": result.get("engine", "")})
             if path == "/api/audio/settings":
                 from .config import set_audio_devices
@@ -2052,6 +2175,109 @@ def make_handler(brain):
                 audio = set_audio_devices(str(body.get("input_device") or ""),
                                           str(body.get("output_device") or ""))
                 return self._json({"ok": True, "audio": audio})
+            if path == "/api/app-watch":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Inbox on this computer."}, 403)
+                from .app_watch import update, WatchError
+                try:
+                    if body.get("action") in ("freeze","resume"):
+                        from .app_watch import status as watch_status
+                        brain.memory.pause_automation(body["action"]=="freeze")
+                        return self._json(watch_status(brain.memory))
+                    if body.get("action") == "assign":
+                        from .agent_assignments import propose
+                        if not all(isinstance(body.get(k), str) for k in ("role", "operation")) or type(body.get("revision")) is not int:
+                            raise WatchError("Select a current specialist action in Inbox.")
+                        receipt = propose(brain.memory,body["role"],body["operation"],revision=body["revision"])
+                        return self._json({"id":receipt.approval_id,"status":receipt.status,"detail":str(receipt)})
+                    if body.get("action") == "close_task":
+                        aid = body.get("id")
+                        if type(aid) is not int or not brain.memory.close_assignment(aid):
+                            raise WatchError("That local task is no longer open.")
+                        return self._json({"ok": True})
+                    return self._json(update(brain.memory, body.get("action"), revision=body.get("revision"),
+                                             sources=body.get("sources"), nights=body.get("nights", True),
+                                             agents=body.get("agents", False), prepare=body.get("prepare", False),
+                                             source=body.get("source"), minutes=body.get("minutes")))
+                except WatchError as error:
+                    return self._json({"error": str(error)}, 409)
+            if path == "/api/procedures":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Extensions on this computer."}, 403)
+                from .procedures import mutate_record
+                action = body.get("action")
+                if action == "export":
+                    from .procedures import export_file
+                    try:
+                        return self._json(export_file(brain.memory))
+                    except ValueError as error:
+                        return self._json({"error": str(error)}, 400)
+                    except OSError:
+                        return self._json({"error": "Couldn't write or verify the file. Check the exports folder."}, 500)
+                item_id = body.get("id")
+                if action not in ("enable", "disable", "forget") or type(item_id) is not int or not 0 < item_id < 2**63:
+                    return self._json({"error": "Choose a valid learned fix and action."}, 400)
+                ok, items = mutate_record(brain.memory, action, item_id)
+                if not ok:
+                    return self._json({"error": "No matching fix in this workspace."}, 404)
+                return self._json({"ok": True, "items": items})
+            if path == "/api/invoice-compare":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Inbox on this computer."},403)
+                import base64 as codec
+                from . import invoice_multiline as inv
+                try:
+                    if set(body)=={"pdf"} and isinstance(body["pdf"],str):
+                        raw = codec.b64decode(body["pdf"],validate=True)
+                        content = inv.extract_bytes(raw)
+                    elif set(body)=={"text"} and isinstance(body["text"],str):
+                        content = body["text"]
+                    else:
+                        return self._json({"error":"Choose one TXT or PDF invoice."},400)
+                    report = inv.compare_with_orders(m,inv.parse_invoice_text(content))
+                    return self._json({k:report[k] for k in ("status","summary","issues")})
+                except inv.InvoiceError as exc:
+                    return self._json({"error":str(exc)},400)
+                except ValueError:
+                    return self._json({"error":"Invalid file data."},400)
+            if path == "/api/auto-policy":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Extensions on this computer."}, 403)
+                from .auto_policy import PolicyError, evaluate, undo, update_policy
+                action = body.get("action")
+                try:
+                    if action == "save":
+                        kwargs = {
+                            k: body[k]
+                            for k in ("enabled", "actions", "max_per_day", "max_order_value", "currency")
+                            if k in body
+                        }
+                        return self._json(update_policy(brain.memory, **kwargs))
+                    if action == "undo":
+                        return self._json(undo(brain.memory, body.get("undo_token")))
+                    if action == "test":
+                        return self._json(evaluate(
+                            brain.memory,
+                            body.get("policy_action"),
+                            order_value=body.get("order_value", "0"),
+                            currency=body.get("currency", "USD"),
+                            reference=body.get("reference", ""),
+                            summary=body.get("summary", ""),
+                            dry_run=True,
+                        ))
+                    return self._json({"error": "Unknown auto-policy action."}, 400)
+                except PolicyError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/mail-watch":
+                if not self._studio_allowed():
+                    return self._json({"error": "Use Inbox on this PC."}, 403)
+                from .mail_watch import update, MailError
+                if body.get("action") not in ("enable", "ack", "pause", "nights", "anytime"):
+                    return self._json({"error": "Unknown mail action."}, 400)
+                try:
+                    return self._json(update(brain.memory, body["action"], body.get("revision")))
+                except MailError as exc:
+                    return self._json({"error": str(exc)}, 409)
             if path == "/api/services/setup":
                 from .service_setup import FORMS, clear_setup, save_setup
 
@@ -2062,8 +2288,17 @@ def make_handler(brain):
                     return self._json({"error": "This service has no setup form."}, 400)
                 try:
                     if body.get("clear") is True:
-                        return self._json(clear_setup(service))
-                    return self._json(save_setup(service, body.get("fields")))
+                        saved = clear_setup(service)
+                    else:
+                        saved = save_setup(service, body.get("fields"))
+                    if service == "gmail":
+                        from .mail_watch import update
+                        update(brain.memory, "pause")
+                    if service in ("gmail", "workspace") and hasattr(brain, "mail_conversation"):
+                        brain.mail_conversation.clear()
+                    if hasattr(brain, "app_conversation"):
+                        brain.app_conversation.clear()
+                    return self._json(saved)
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
                 except OSError:
@@ -2192,6 +2427,9 @@ def make_handler(brain):
                 aid = int(body.get("id") or 0)
                 if aid <= 0:
                     return self._json({"error": "Choose a valid approval."}, 400)
+                if ((m.get_approval(aid) or {}).get("kind") in ("tool_draft","tool_install","tool_forget","skill_run")
+                        and not self._studio_allowed()):
+                    return self._json({"error":"Review personal tools on the PC."},403)
                 reply = brain.handle(f"{'approve' if path == '/api/approve' else 'deny'} {aid}")
                 from .actions import action_result
 

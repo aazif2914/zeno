@@ -131,11 +131,13 @@ _REPEAT_GREETING_LINES = (
 
 
 def welcome(memory, state=None, now=None):
+    from .assistant_identity import current
+    identity = current(memory)
     moment = datetime.fromtimestamp(now) if now is not None else datetime.now()
     hour = moment.hour
     period = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
     profile = _profile(memory)
-    name = profile.get("name", "")
+    name = (identity or {}).get("address") or profile.get("name", "")
     hello = f"Good {period}, {name}." if name and len(name) <= 40 else f"Good {period}."
     pending_count = 0
     if memory is not None and hasattr(memory, "pending_actions"):
@@ -143,6 +145,15 @@ def welcome(memory, state=None, now=None):
             pending_count = len(memory.pending_actions())
         except Exception:
             pending_count = 0
+    if identity:
+        if pending_count:
+            detail = ("One decision awaits your approval." if pending_count == 1
+                      else f"{pending_count} decisions await your approval.")
+        elif project := profile.get("current project"):
+            detail = f"Shall we pick up where we left off with {project}?"
+        else:
+            detail = "What shall we tackle first?" if identity["jarvis"] else "What would you like to work on?"
+        return {"title": hello, "detail": identity["name"] + " here. " + detail}
     if pending_count > 0:
         detail = f"I'm right here — {pending_count} approval{'s' if pending_count != 1 else ''} waiting whenever you want to clear them."
     elif project := profile.get("current project"):
@@ -159,6 +170,10 @@ def greeting(memory, state=None, now=None):
     now = float(now if now is not None else time.time())
     last, age = _last_turn_age(memory, now)
     if last and age is not None and age < 180 and is_greeting(last["text"]):
+        from .assistant_identity import current as current_identity
+        identity = current_identity(memory)
+        if identity and identity["jarvis"]:
+            return "At your service" + (", " + identity["address"] if identity["address"] else "") + "."
         index = int(now)
         if isinstance(state, dict):
             current = decay_state(state, now)
@@ -167,7 +182,7 @@ def greeting(memory, state=None, now=None):
         return _REPEAT_GREETING_LINES[index % len(_REPEAT_GREETING_LINES)]
     message = welcome(memory, now=now)
     notice = suggestion(memory)
-    detail = notice["text"] if notice else message["detail"]
+    detail = "I'm here. " + notice["text"] if notice else message["detail"]
     return f"{message['title']} {detail}"
 
 

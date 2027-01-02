@@ -77,24 +77,37 @@ def list_schedules(memory) -> list[dict]:
 
 # ── rules ──────────────────────────────────────────────────────────────────
 
-def load_rules() -> list[dict]:
+def _rules_path(data_dir: Path | None = None) -> Path:
+    return Path(data_dir) / "rules.json" if data_dir is not None else RULES_FILE
+
+
+def load_rules(*, data_dir: Path | None = None) -> list[dict]:
+    path = _rules_path(data_dir)
     try:
-        return json.loads(RULES_FILE.read_text(encoding="utf-8")) \
-            if RULES_FILE.exists() else []
+        return json.loads(path.read_text(encoding="utf-8")) \
+            if path.exists() else []
     except Exception:
         return []
 
 
-def save_rules(rules: list[dict]) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    RULES_FILE.write_text(json.dumps(rules, indent=2), encoding="utf-8")
+def save_rules(rules: list[dict], *, data_dir: Path | None = None) -> None:
+    import uuid
+
+    path = _rules_path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(rules, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
-def add_rule(when: str, command: str) -> dict:
-    rules = load_rules()
+def add_rule(when: str, command: str, *, data_dir: Path | None = None) -> dict:
+    rules = load_rules(data_dir=data_dir)
     rule = {"when": when.strip(), "command": command.strip(), "created_at": time.time()}
     rules.append(rule)
-    save_rules(rules)
+    save_rules(rules, data_dir=data_dir)
     return rule
 
 
@@ -102,10 +115,10 @@ _WHEN_FILE_RE = re.compile(r"file changes in (.+)$", re.I)
 _WHEN_PRICE_RE = re.compile(r"price below ([\d.]+) for (.+)$", re.I)
 
 
-def check_rules(memory, brain=None) -> list[dict]:
+def check_rules(memory, brain=None, *, data_dir: Path | None = None) -> list[dict]:
     """Evaluate rules; execute command via brain when given. Returns fired."""
     fired = []
-    rules = load_rules()
+    rules = load_rules(data_dir=data_dir)
     changed = False
     for rule in rules:
         when = rule.get("when", "")
@@ -134,7 +147,7 @@ def check_rules(memory, brain=None) -> list[dict]:
             rule["last_hit"] = hit
             changed = True
     if changed:
-        save_rules(rules)
+        save_rules(rules, data_dir=data_dir)
     return fired
 
 
@@ -152,7 +165,7 @@ def _price_below(memory, needle: str, threshold: float) -> bool:
 
 # ── memory consolidation (nightly extractive summaries) ────────────────────
 
-def consolidate_memory(memory, min_facts: int = 6) -> dict:
+def consolidate_memory(memory, min_facts: int = 6, *, data_dir: Path | None = None) -> dict:
     """Summarize raw facts per topic into clean summary facts (source tag
     'consolidation'), so recall returns signal instead of transcript noise."""
     rows = memory.recall("", limit=500)
@@ -170,15 +183,17 @@ def consolidate_memory(memory, min_facts: int = 6) -> dict:
         summary = f"Summary[{topic}]: " + " ".join(ranked)
         if memory.remember(summary, source="consolidation", topic=f"summary:{topic}"):
             made += 1
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    CONSOLIDATE_STAMP.write_text(str(time.time()), encoding="utf-8")
+    stamp = Path(data_dir) / "consolidated_last.txt" if data_dir is not None else CONSOLIDATE_STAMP
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(str(time.time()), encoding="utf-8")
     memory.audit("consolidation", "run", f"summaries={made}")
     return {"ok": True, "summaries": made, "topics": len(by_topic)}
 
 
-def consolidation_due(interval_s: float = 86400) -> bool:
+def consolidation_due(interval_s: float = 86400, *, data_dir: Path | None = None) -> bool:
+    stamp = Path(data_dir) / "consolidated_last.txt" if data_dir is not None else CONSOLIDATE_STAMP
     try:
-        last = float(CONSOLIDATE_STAMP.read_text(encoding="utf-8"))
+        last = float(stamp.read_text(encoding="utf-8"))
         return time.time() - last >= interval_s
     except Exception:
         return True
@@ -192,7 +207,7 @@ def morning_settings() -> dict:
             "time": str(cfg.get("morning_time") or "08:00")}
 
 
-def morning_due(now: float | None = None) -> bool:
+def morning_due(now: float | None = None, *, data_dir: Path | None = None) -> bool:
     st = morning_settings()
     if not st["enabled"]:
         return False
@@ -204,8 +219,9 @@ def morning_due(now: float | None = None) -> bool:
         hh, mm = 8, 0
     if (lt.tm_hour, lt.tm_min) < (hh, mm):
         return False
+    stamp = Path(data_dir) / "morning_last.txt" if data_dir is not None else MORNING_STAMP
     try:
-        last = float(MORNING_STAMP.read_text(encoding="utf-8"))
+        last = float(stamp.read_text(encoding="utf-8"))
         if time.localtime(last)[:3] == lt[:3]:
             return False
     except Exception:
@@ -213,16 +229,17 @@ def morning_due(now: float | None = None) -> bool:
     return True
 
 
-def mark_morning_done() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    MORNING_STAMP.write_text(str(time.time()), encoding="utf-8")
+def mark_morning_done(*, data_dir: Path | None = None) -> None:
+    stamp = Path(data_dir) / "morning_last.txt" if data_dir is not None else MORNING_STAMP
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(str(time.time()), encoding="utf-8")
 
 
-def run_morning_routine(memory, speak: bool = False, brain=None) -> dict:
+def run_morning_routine(memory, speak: bool = False, brain=None, *, data_dir: Path | None = None) -> dict:
     from .brief import build_briefing
 
     text = build_briefing(memory)
-    mark_morning_done()
+    mark_morning_done(data_dir=data_dir)
     out = {"ok": True, "briefing": text[:500]}
     cfg = load_settings()
     if speak or cfg.get("morning_voice"):

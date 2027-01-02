@@ -43,12 +43,14 @@ def build_night_prep(
         pass
 
     # 1. Existing daily briefing
+    unavailable: list[str] = []
     brief_text = ""
     if briefing_fn is not None:
         try:
             brief_text = str(briefing_fn() or "").strip()
         except Exception:
             brief_text = ""
+            unavailable.append("briefing")
     elif memory is not None:
         try:
             from .brief import build_briefing
@@ -56,11 +58,13 @@ def build_night_prep(
             brief_text = str(build_briefing(memory) or "").strip()
         except Exception:
             brief_text = ""
+            unavailable.append("briefing")
     if brief_text:
         sections.append("## Daily Briefing\n" + brief_text)
 
     # 2. Pending approvals waiting for review
     pending_lines: list[str] = []
+    approvals_failed = False
     if memory is not None and hasattr(memory, "pending_actions"):
         try:
             for item in memory.pending_actions()[:10]:
@@ -68,9 +72,12 @@ def build_night_prep(
                 aid = item.get("id")
                 pending_lines.append(f"- [{aid}] {label}" if aid is not None else f"- {label}")
         except Exception:
-            pass
+            approvals_failed = True
+            unavailable.append("approvals")
     if pending_lines:
         sections.append("## Pending Approvals (Review First)\n" + "\n".join(pending_lines))
+    elif approvals_failed:
+        sections.append("## Pending Approvals\n- Unavailable — could not read pending approvals.")
     else:
         sections.append("## Pending Approvals\n- Nothing waiting for approval.")
 
@@ -83,7 +90,7 @@ def build_night_prep(
                 stage = d.get("stage") or "open"
                 due_lines.append(f"- {who} ({stage})")
         except Exception:
-            pass
+            unavailable.append("crm")
     if due_lines:
         sections.append("## Due Follow-Ups\n" + "\n".join(due_lines))
 
@@ -103,10 +110,12 @@ def build_night_prep(
                     if title:
                         news_lines.append(f"- {title}")
         except Exception:
-            pass
+            unavailable.append("news")
     if news_lines:
         sections.append("## Headlines to Watch\n" + "\n".join(news_lines))
 
+    if unavailable:
+        sections.append("## Unavailable Checks\n- Could not verify: " + ", ".join(unavailable) + ".")
     sections.append(
         "---\nNothing was sent, posted, or modified automatically. "
         "Review and approve anything you want executed."
@@ -120,14 +129,22 @@ def build_night_prep(
         path.write_text(markdown + "\n", encoding="utf-8")
         saved_path = str(path)
 
+    summary_bits: list[str] = []
+    if pending_lines:
+        summary_bits.append(f"{len(pending_lines)} approval{'s' if len(pending_lines) != 1 else ''}")
+    if due_lines:
+        summary_bits.append(f"{len(due_lines)} follow-up{'s' if len(due_lines) != 1 else ''}")
+    if summary_bits:
+        body_note = " and ".join(summary_bits) + " waiting."
+        if unavailable:
+            body_note += f" Unavailable (not checked): {', '.join(unavailable)}."
+    elif unavailable:
+        body_note = f"Some checks were unavailable ({', '.join(unavailable)}). Review before acting."
+    else:
+        body_note = "No pending approvals or due follow-ups — clean slate."
     spoken = (
         f"Tomorrow's pack for {tomorrow.strftime('%A')} is saved. "
-        + (
-            f"{len(pending_lines)} approval{'s' if len(pending_lines) != 1 else ''} "
-            f"and {len(due_lines)} follow-up{'s' if len(due_lines) != 1 else ''} waiting."
-            if (pending_lines or due_lines)
-            else "No pending approvals or due follow-ups — clean slate."
-        )
+        + body_note
         + " Nothing was sent automatically."
     )
     if saved_path:
@@ -135,6 +152,8 @@ def build_night_prep(
 
     return {
         "ok": True,
+        "status": "partial" if unavailable else "done",
+        "unavailable": unavailable,
         "date": tomorrow.isoformat(),
         "pending_count": len(pending_lines),
         "due_count": len(due_lines),

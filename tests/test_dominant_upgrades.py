@@ -82,6 +82,11 @@ class OpenJarvisTurfTests(unittest.TestCase):
             budget=0.01,
             ceilings={"groq": 0.05, "cool_only": 0.0, "ollama": 0.0, "bad_local": 0.0, "bad_ram": 0.0, "big_int_ram": 0.0, "bool_ram": 0.0, "neg_ram": 0.0, "nan_ram": 0.0, "huge_ram": 0.0, "sk-proj-secret1234567890": 0.0},
         )
+        # Route selection should not depend on the test host's live memory pressure.
+        ram = patch.object(outcomes, "system_memory", return_value={
+            "available_bytes": 512 * 1024**2, "total_bytes": 1024**3, "load_pct": 50})
+        ram.start()
+        self.addCleanup(ram.stop)
         exp = router.explain_route(
             "sk-proj-secret1234567890", "hi",
             candidates=[
@@ -109,8 +114,7 @@ class OpenJarvisTurfTests(unittest.TestCase):
         self.assertEqual(reasons["bad_local"], "local_only")
         for key in ("bad_ram", "big_int_ram", "bool_ram", "neg_ram", "nan_ram"):
             self.assertEqual(reasons[key], "invalid_ram", key)
-        if mem_info is not None:
-            self.assertEqual(reasons["huge_ram"], "low_ram")
+        self.assertEqual(reasons["huge_ram"], "low_ram")
         self.assertNotIn("sk-proj-secret1234567890", json.dumps(exp))
 
         # Secret route chosen + avail_mb is None branch

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from subprocess import Popen as launch_browser
 
@@ -332,7 +332,8 @@ def preview_snapshot(
                 else:
                     try:
                         p = Path(val)
-                        if not p.is_absolute() and ".." in p.parts:
+                        # A saved Windows app path can also be previewed on a POSIX host.
+                        if not p.is_absolute() and ".." in PureWindowsPath(val).parts:
                             state = "missing"
                         else:
                             state = "missing" if (p.is_absolute() and not p.is_file()) else "ready"

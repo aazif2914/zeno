@@ -373,10 +373,8 @@ class VoiceContinuityTests(unittest.TestCase):
         with patch.object(voice, "DATA_DIR", self.root), \
                 patch.object(voice, "voice_is_local", return_value=True), \
                 patch("zeno.cloud_speech.selected_provider", return_value=""), \
-                patch.object(voice, "_synth_sapi", side_effect=slow_synth), \
-                patch.object(voice, "kokoro_ready", return_value=False), \
-                patch.object(voice, "_synth_piper", return_value=False), \
-                patch.object(voice, "_synth_espeak", return_value=False):
+             patch.object(voice, "_ordered_engines", return_value=[("windows-sapi", slow_synth)]), \
+             patch.object(voice, "kokoro_ready", return_value=False):
             res = voice.synthesize("Test latency timing", "zeno", out_wav=self.root / "lat.wav")
         self.assertTrue(res["ok"])
         self.assertGreaterEqual(res["took_s"], 0.1)

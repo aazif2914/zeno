@@ -53,6 +53,7 @@ class TestHybridPersona(unittest.TestCase):
             alerter=lambda _s: "ok",
             listener=lambda: "thanks, bye",
             speaker=spoken.append,
+            answer_fn=lambda *_args, **_kwargs: {"content": "Sam ended the call."},
             user_name="Alex",
             contact_type="friend",
         )

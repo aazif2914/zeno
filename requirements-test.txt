@@ -1,0 +1,8 @@
+# Optional integration libraries exercised by offline tests on Linux and Windows.
+numpy>=1.24
+av>=11,<16
+faster-whisper>=1.2
+discord.py>=2.3
+openpyxl>=3.1
+pypdf>=4
+reportlab>=4

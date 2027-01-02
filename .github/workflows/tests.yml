@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -r requirements.txt numpy
+      - run: python -m pip install -r requirements.txt -r requirements-test.txt
       - run: python -m compileall -q zeno main.py zeno.py
       - run: python -m unittest discover -s tests
   windows:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt -r requirements-companion.txt pyinstaller
+      - run: python -m pip install -r requirements.txt -r requirements-companion.txt -r requirements-test.txt pyinstaller
       - run: python -m unittest discover -s tests
       - run: python -m PyInstaller --noconfirm Zeno.spec
       - name: Smoke-test the bundled dashboard

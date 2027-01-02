@@ -16,6 +16,12 @@ Close Zeno if it is running. Open the EXE, choose **Install** or **Update**, the
 
 A local-first desktop AI companion for voice and text conversation, personal memory, laptop control, and everyday work. Original codebase, written from scratch (see `PROVENANCE.md`).
 
+### What's new in v1.1.3
+
+The [Windows installer](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe) includes the Kokoro English model and nine voice choices. A fresh install uses Kokoro immediately. Open **Voice & Keys** to preview a different voice or select Studio. **Keep speech synthesis offline** prevents online speech synthesis. Chat models and microphone recognition have separate settings.
+
+Windows builds fetch two [checksum-pinned voice assets](scripts/prepare_kokoro.py) into the build cache. The installer needs no model download. See the [voice credits](docs/voice-licenses/README.md).
+
 ### What's new in v1.1.2
 
 - Windows setup shows progress and lets you choose a desktop shortcut and launch after installation.

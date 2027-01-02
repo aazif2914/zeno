@@ -6,6 +6,10 @@ av>=11,<16                   # faster-whisper decoder; 16+ removes metadata_erro
 vosk==0.3.45; sys_platform == "win32"  # offline wake phrase recognition
 sounddevice>=0.4.6           # continuous microphone stream
 onnxruntime>=1.17           # local voice matching and Whisper VAD
+kokoro-onnx==0.6.1           # bundled English voices, CPU runtime
+espeakng-loader==0.2.4       # offline phonemes and native library for Kokoro
+edge-tts>=7.0                # optional online Studio voices
+miniaudio>=1.6               # Studio decoding
 discord.py>=2.3              # Discord direct-message companion in Windows builds
 numpy>=1.24                  # VAD level math (pulled by sounddevice)
 pytesseract>=0.3.13,<0.4      # local screen OCR with the installed Tesseract executable

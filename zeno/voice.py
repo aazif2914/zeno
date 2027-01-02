@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
-from .config import CONFIG_DIR, DATA_DIR, ROOT, hidden_subprocess_kwargs, load_settings
+from .config import ASSET_ROOT, CONFIG_DIR, DATA_DIR, ROOT, hidden_subprocess_kwargs, load_settings
 
 TARGET_SR = 22050
 PITCH_FLOOR = 0.75
@@ -301,8 +301,8 @@ def _has_piper() -> bool:
 
 
 def _kokoro_model_paths() -> tuple[Path, Path] | None:
-    """Locate downloaded Kokoro ONNX model and voices binary."""
-    for base in (DATA_DIR / "kokoro_models", ROOT / "data" / "kokoro_models"):
+    """Keep model and voices together. Prefer the vetted pair shipped with the app."""
+    for base in (ASSET_ROOT / "kokoro_models", DATA_DIR / "kokoro_models", ROOT / "data" / "kokoro_models"):
         voices = base / "voices-v1.0.bin"
         if not voices.is_file():
             continue
@@ -323,6 +323,17 @@ def _has_kokoro() -> bool:
 
 def kokoro_ready() -> bool:
     return _has_kokoro() and _kokoro_model_paths() is not None
+
+
+def kokoro_preferred() -> bool:
+    """A fresh bundled install starts locally. Respect explicit Studio choices."""
+    state = _read_voice_state()
+    if "kokoro_voice" in state:
+        return str(state["kokoro_voice"]).strip().lower() in KOKORO_VOICES
+    if state.get("profile") or state.get("chosen"):
+        return False
+    paths = _kokoro_model_paths()
+    return bool(paths and paths[0].parent == ASSET_ROOT / "kokoro_models")
 
 
 def available_engines() -> dict:
@@ -1138,10 +1149,10 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
     if _TAMIL_SCRIPT.search(clean):
         local = True
         profile = {**profile,"kokoro_voice":""}
-    explicit_kokoro = str(_read_voice_state().get("kokoro_voice") or "").strip().lower() in KOKORO_VOICES
+    prefer_kokoro = kokoro_preferred()
     from .cloud_speech import selected_provider
     explicit_cloud = not local and bool(selected_provider("tts"))
-    if not explicit_cloud and kokoro_ready() and profile.get("kokoro_voice") and (local or explicit_kokoro):
+    if not explicit_cloud and kokoro_ready() and profile.get("kokoro_voice") and (local or prefer_kokoro):
         fd, tmp_k = tempfile.mkstemp(prefix="zeno-kokoro-", suffix=".wav")
         import os as _os
         _os.close(fd)
@@ -1229,7 +1240,8 @@ def synthesize(text: str, profile_name: str | None = None,
     if len(text or "") <= 240 and not selected_provider("tts"):
         try:
             payload = json.dumps(
-                [text, name, profile, current_kokoro_voice(name), current_kokoro_speed(), spoken_delivery.get(), bool(local)],
+                [text, name, profile, current_kokoro_voice(name), current_kokoro_speed(), spoken_delivery.get(),
+                 bool(local), kokoro_preferred(), kokoro_ready()],
                 sort_keys=True, default=str)
             digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
             cache_path = DATA_DIR / "voice_cache" / f"{digest}.wav"
@@ -1254,9 +1266,9 @@ def synthesize(text: str, profile_name: str | None = None,
     with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:
         raw = Path(folder) / "raw.wav"
         candidates = list(_ordered_engines(profile))
-        explicit_kokoro = str(_read_voice_state().get("kokoro_voice") or "").strip().lower() in KOKORO_VOICES
+        prefer_kokoro = kokoro_preferred()
         if kokoro_ready() and profile.get("kokoro_voice") and all(e != "kokoro-neural" for e, _ in candidates):
-            if local or explicit_kokoro:
+            if local or prefer_kokoro:
                 candidates.insert(0, ("kokoro-neural", _synth_kokoro))
             else:
                 # Online default: fast Edge BrianNeural first, Kokoro as offline/backup before SAPI.

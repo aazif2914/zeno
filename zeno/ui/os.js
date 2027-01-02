@@ -2731,7 +2731,8 @@
       const v = await api('/api/voice');
       const voices = v.kokoro_voices || [], curProf = v.current || 'zeno', kokoroOverride = v.kokoro_override || '';
       const curId = v.kokoro_voice || 'am_michael', curSpeed = Number(v.kokoro_speed || 1.04);
-      const ready = Boolean(v.kokoro_ready), local = Boolean(v.voice_is_local), usingStudio = !kokoroOverride && !local;
+      const ready = Boolean(v.kokoro_ready), local = Boolean(v.voice_is_local);
+      const usingStudio = !local && !(ready && (v.kokoro_preferred ?? Boolean(kokoroOverride)));
       $('os-private-voice').checked = !!v.private_voice;
       $('os-private-voice').disabled = false;
       $('os-voice-policy').textContent = local

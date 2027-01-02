@@ -13,11 +13,17 @@ app's voice setup.
 from os import environ
 from pathlib import Path
 from importlib.util import find_spec
+from runpy import run_path
 from xml.etree import ElementTree
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 if find_spec("pytesseract") is None:
     raise RuntimeError("Install requirements-companion.txt before building the Windows package (pytesseract is required).")
+for module in ("kokoro_onnx", "onnxruntime", "espeakng_loader", "phonemizer"):
+    if find_spec(module) is None:
+        raise RuntimeError(f"Missing {module}. Install requirements-companion.txt before building.")
+prepare = run_path(str(Path(SPECPATH) / "scripts/prepare_kokoro.py"))["prepare"]
+kokoro_assets = prepare(Path(SPECPATH) / "build/kokoro")
 
 _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
 # Edge TTS is imported lazily inside voice.py, so PyInstaller misses it
@@ -63,6 +69,8 @@ datas = [
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 datas += collect_data_files('faster_whisper')
 datas += collect_data_files('kokoro_onnx')
+datas += [(str(p), "kokoro_models") for p in kokoro_assets]
+datas.append(("docs/voice-licenses", "docs/voice-licenses"))
 if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
     model_path = Path(model)
     if not (model_path / "LICENSE").is_file() or not (model_path / "am/final.mdl").is_file():

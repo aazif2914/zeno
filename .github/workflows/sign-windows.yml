@@ -44,6 +44,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/check_bundle.py dist/Zeno
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/check_kokoro.py dist/Zeno
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./installer/Build-Setup.ps1 -MaintenanceOnly -OutDir dist/maintenance
       - uses: actions/upload-artifact@v4
         with:

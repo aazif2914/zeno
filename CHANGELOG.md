@@ -3,6 +3,11 @@
 All notable changes to ZENO are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [1.1.3]
+
+- Bundled the Kokoro speech engine, English model and voice bank for offline use from first launch on Windows.
+- Kept saved voice choices and separated speech cache entries when switching between Studio and Kokoro.
+
 ## [1.1.2]
 
 - Windows setup now includes progress, retry, an optional desktop shortcut and launch on finish. The latest Windows download is a single installer.

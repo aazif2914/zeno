@@ -54,7 +54,8 @@ class SheetTests(unittest.TestCase):
         self.addCleanup(self.case.doCleanups)
         self.fx = self.case.fx
         self.memory = self.fx.memory
-        self.path = self.fx.path.parent / "Invoice review.xlsx"
+        # Match the actual move destination even when TEMP uses a Windows 8.3 alias.
+        self.path = self.fx.path.parent.resolve() / "Invoice review.xlsx"
         workbook(self.path)
         self.before = self.path.read_bytes()
         self.ask = self.case.ask

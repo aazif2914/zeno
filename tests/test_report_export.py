@@ -16,7 +16,8 @@ class ReportExport(unittest.TestCase):
         self.fx = foundation.Foundation("test_real_phrasings_without_model")
         self.addCleanup(self.fx.doCleanups)
         self.fx.setUp()
-        self.report = self.fx.path.parent / "reports" / "report.md"
+        # Windows TEMP can use an 8.3 alias. Receipts show the resolved workspace.
+        self.report = self.fx.path.parent.resolve() / "reports" / "report.md"
         self.report.parent.mkdir()
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("Network")))
         self.step = self.enterContext(patch.object(desktop_tasks, "_step", side_effect=self.invoke))
